@@ -3,9 +3,9 @@
 // alone, and the colours of a view's picture.
 
 import { colorOf, userColor } from "@/lib/classes";
-import { familyOf, type PictureColors, ShadeBook } from "@/lib/classShades";
+import { familyOf, foldsOf, type PictureColors, ShadeBook } from "@/lib/classShades";
 import { CLASS_LEVELS, type ClassLevel, type ClassTree, levelNo, NONE } from "@/lib/classTree";
-import { themeName } from "@/lib/theme";
+import { classScheme, themeName } from "@/lib/theme";
 import { setViewSettings, updateSettings } from "@/state/actions";
 import { type AppState, get, patchView, set, setting } from "@/state/store";
 import { type RowShades, shadeRows } from "@/visual/kinds";
@@ -70,14 +70,20 @@ function bookOf(scanId: string, tree: ClassTree): ShadeBook {
 
 /** A class's five hues in the theme on screen, by its id. */
 export function huesOf(id: string, s: AppState = get()): readonly string[] {
+  return coloursOf(familyOf, id, s);
+}
+/** The five its folded folders have in 「一类一色」. */
+const foldsOfClass = (id: string, s: AppState): readonly string[] => coloursOf(foldsOf, id, s);
+function coloursOf(make: typeof familyOf, id: string, s: AppState): readonly string[] {
   const c = s.vocab?.classes.find((x) => x.id === id) ?? { id, color: "", color_light: "" };
-  return familyOf(id, colorOf(c), !!userColor(c));
+  return make(id, colorOf(c), !!userColor(c));
 }
 
 const made = new WeakMap<VisualFrame, Map<string, RowShades>>();
 
 /** The colours of a view's picture at the class level on the screen; null where the classes' own
- * ten apply: at 「粗」, in another colour mode, in a comparison, before the tree is known. */
+ * ten apply: at 「粗」 (but for 「一类一色」), in another colour mode, in a comparison, before the tree
+ * is known. */
 export function shadesFor(viewId: string, f: VisualFrame, s: AppState = get()): RowShades | null {
   const view = s.views[viewId];
   const tree = s.classTree;
@@ -86,22 +92,23 @@ export function shadesFor(viewId: string, f: VisualFrame, s: AppState = get()): 
   if (f.info.class_tree !== tree.version) return null;
   const only = view.onlyClass ? tree.index(view.onlyClass, 1) : NONE;
   const no = levelNo(classLevel(s));
-  if (no === 1 && only === NONE) return null;
-  const level = no === 3 ? 3 : 2;
+  const scheme = classScheme();
+  const one = scheme !== "several";
+  if (no === 1 && only === NONE && !one) return null;
+  const level = no === 1 && only !== NONE ? 2 : no;
   const classes = s.vocab?.classes ?? [];
   const theme = themeName();
-  const key = [theme, level, only, tree.version, ...classes.map((c) => userColor(c, theme))].join(" ");
+  const key = [scheme, theme, level, only, tree.version, ...classes.map((c) => userColor(c, theme))].join(" ");
   let all = made.get(f);
   if (!all) made.set(f, (all = new Map()));
   let out = all.get(key);
   if (!out) {
-    const families = new Map<number, readonly string[]>();
-    const family = (top: number): readonly string[] => {
-      let v = families.get(top);
-      if (!v) families.set(top, (v = huesOf(tree.at(top)?.id ?? "other", s)));
-      return v;
+    const kept = (of: (id: string, s: AppState) => readonly string[]) => {
+      const had = new Map<number, readonly string[]>();
+      return (top: number): readonly string[] => had.get(top) ?? (had.set(top, of(tree.at(top)?.id ?? "other", s)), had.get(top)!);
     };
-    all.set(key, (out = shadeRows(f, f.kinds, { tree, book: bookOf(view.state.scan_id, tree), level, only, family })));
+    const folds = one ? kept(foldsOfClass) : undefined;
+    all.set(key, (out = shadeRows(f, f.kinds, { tree, book: bookOf(view.state.scan_id, tree), level, only, family: kept(huesOf), folds })));
   }
   return out;
 }
@@ -114,13 +121,13 @@ export function colorsOf(viewId: string, s: AppState = get()): PictureColors {
   const f = s.views[viewId]?.frame;
   const shades = f ? shadesFor(viewId, f, s) : null;
   const tree = s.classTree;
-  const of = [shades, tree, s.vocab, themeName()];
+  const of = [shades, tree, s.vocab, themeName(), classScheme()];
   const had = besides.get(viewId);
   if (had?.of.every((x, i) => x === of[i])) return had.colors;
   const hues = (id: string) => huesOf(id, s);
   const colors: PictureColors = {
     tree,
-    plain: !shades,
+    plain: !shades || shades.level === 1,
     hues,
     hex: (n) => shades?.hex(n) ?? hues(tree?.at(tree.up(n, 1))?.id ?? "other")[0]!,
     top: (id) => (shades && shades.tree.index(id, 1) !== NONE ? shades.hex(shades.tree.index(id, 1)) : hues(id)[0]!),

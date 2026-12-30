@@ -12,7 +12,7 @@ import { hexOfRgb, tintOf } from "@/lib/classShades";
 import { palette } from "@/lib/theme";
 import { branchFill } from "@/visual/colors";
 import { BADGE_H, badgeInBlock, MINI } from "@/visual/changeBadge";
-import { type AlsoText, alsoText, DEPTH, type GlowBox, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "@/visual/known";
+import { type AlsoText, alsoText, BAR, barColor, DEPTH, type GlowBox, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "@/visual/known";
 import { foldedClass } from "@/visual/kinds";
 import { ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "@/visual/places";
 
@@ -74,6 +74,11 @@ export interface TextItem {
   maxWidth: number;
   /** in front of the text (visual/places.ts): `x`, `maxWidth` already leave room for it */
   icon?: { icon: LabelIcon; size: number; color: string; dx: number; dy: number };
+  /** in front of all of it, likewise: the short bar on a known place (visual/known.ts) */
+  bar?: { color: string; dx: number; dy: number; w: number; h: number };
+  /** cut to fewer letters than this it is left out: one or two of them name nothing, and are one more
+   * thing to look at (「一类一色」) */
+  least?: number;
   /** a header: the size goes right after the name */
   sub?: { text: string; font: string; color: string };
   /** after these, where there is room for all of it: what a known place is */
@@ -138,6 +143,15 @@ export function withIcon(item: TextItem, icon: LabelIcon | null, color: string, 
   // centred on the letters: their middle lies a third of the font size above the baseline
   const px = parseFloat(item.font.split(" ")[1] ?? "11");
   return { ...item, x: item.x + room, maxWidth: item.maxWidth - room, icon: { icon, size, color, dx: -room, dy: -0.36 * px - size / 2 } };
+}
+
+/** A label (with its icon) moved right to leave room for the short bar on a known place. */
+export function withBar(item: TextItem, color: string | undefined, scale: number): TextItem {
+  if (!color || item.maxWidth <= (BAR.room + 6) * scale) return item;
+  const [room, w, h] = [BAR.room * scale, BAR.w * scale, BAR.h * scale];
+  const px = parseFloat(item.font.split(" ")[1] ?? "11");
+  const before = item.icon ? item.icon.dx : 0;
+  return { ...item, x: item.x + room, maxWidth: item.maxWidth - room, bar: { color, dx: before - room, dy: -0.36 * px - h / 2, w, h } };
 }
 
 export interface Painted {
@@ -262,10 +276,18 @@ export function fillStripes(fill: RGBA, dpr: number): { pattern: number; pattern
 /** The height of an open folder's header, px. */
 const headerHeight = (o: PaintOptions): number => Math.round(palette().treemap.geometry.headerHeight * (o.fontScale ?? 1) * o.dpr);
 
+/** An open folder's ground or header (`part`: how much of what a ground takes), with some of its
+ * class's colour where it is of one (「一类一色」). */
+const tinged = (f: DrawFrame, i: number, o: PaintOptions, c: RGBA, part = 1): RGBA => (o.colorMode === "class" && f.shades?.one?.ground(i, c, part)) || c;
 /** An open folder's own ground. */
 export function levelGround(f: DrawFrame, i: number, o: PaintOptions): RGBA {
   const level = (k: number) => rgba((palette().treemap.level as unknown as Record<string, Level>)[String(k)]!.bg);
-  return mix(level(0), level(Math.min(f.depth[i]!, 4) - 1), o.levelContrast ?? 1);
+  return tinged(f, i, o, mix(level(0), level(Math.min(f.depth[i]!, 4) - 1), o.levelContrast ?? 1));
+}
+/** Its header's; `lit`: a block in it is hovered or selected. */
+export function headerGround(f: DrawFrame, i: number, o: PaintOptions, lit: boolean): RGBA {
+  const T = palette().treemap;
+  return lit ? rgba(T.halo.bg) : tinged(f, i, o, rgba((T.level as unknown as Record<string, Level>)[String(Math.min(f.depth[i]!, 4) - 1)]!.headerBg), 0.8);
 }
 
 /** An open folder's header: the band, inside the folder's border. */
@@ -312,9 +334,11 @@ export function headerLabel(f: DrawFrame, i: number, o: PaintOptions, lit: boole
     row: i,
   };
   const at = knownAt(f, i, o);
-  if (at?.part === "whole") title.also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, rgba(lit ? T.halo.bg : lvl.headerBg), title.color);
+  const ground = headerGround(f, i, o, lit);
+  if (at?.part === "whole") title.also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, ground, title.color, at.mark);
   if (f.tag[i] && w >= 22 * dpr) tags.push({ x: x + w - 18 * dpr, y: y + 2 * dpr, tag: f.tag[i]!, alpha, row: i });
-  return { text: place ? withIcon(title, place.icon, placeColor(place.tone), fsc * dpr) : title, tags };
+  const text = place ? withIcon(title, place.icon, placeColor(place.tone), fsc * dpr) : title;
+  return { text: withBar(text, barColor(at, ground, title.color), fsc * dpr), tags };
 }
 
 /** What a folder is, when it is one the program knows and is pointed out here (UI-VZ-36). */
@@ -324,7 +348,7 @@ const knownAt = (f: DrawFrame, i: number, o: PaintOptions): KnownRow | undefined
  *  and for the header that is lit while something in the folder is hovered (visual/treemap/hover.ts). */
 export function headerLight(f: DrawFrame, i: number, o: PaintOptions, lit: boolean): GlowBox | null {
   const at = knownAt(f, i, o);
-  if (!at) return null;
+  if (!at || at.mark) return null;
   const T = palette().treemap;
   const { dpr } = o;
   const band = headerBand(f, i, o);
@@ -333,7 +357,7 @@ export function headerLight(f: DrawFrame, i: number, o: PaintOptions, lit: boole
   const inks = lit ? [T.halo.text, T.halo.sub] : [lvl.headerText, lvl.headerSub];
   const texts = inks.map((ink, k) => ({ ink, x: k ? 40 : 6, away }));
   const s = strength(at);
-  const up = shedRoom(rgba(lit ? T.halo.bg : lvl.headerBg), texts, REACH[at.part], band.h / dpr, SHED.header * s);
+  const up = shedRoom(headerGround(f, i, o, lit), texts, REACH[at.part], band.h / dpr, SHED.header * s);
   return { ...band, h: f.h[i]! - 2 * (band.y - f.y[i]!), line: band.h - (LINE / 2) * dpr, lit: LINE_ALPHA * s, up, down: SHED.below * s, deep: DEPTH.below * dpr };
 }
 
@@ -353,6 +377,8 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
   const base = rgba(levels4[0]!.bg);
   const lc = o.levelContrast ?? 1;
   const levelBg = levels4.map((l) => mix(base, rgba(l.bg), lc));
+  // 「一类一色」: what is in a folder of one class belongs together
+  const one = o.colorMode === "class" ? (f.shades?.one ?? null) : null;
   const bcon = o.borderContrast ?? 1;
   const border = (hex: string) => {
     const c = rgba(hex);
@@ -391,14 +417,14 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
       const li = Math.min(f.depth[i]!, 4) - 1;
       const lvl = levels4[li]!;
       const alpha = dim ? 0.45 : 1;
-      b.push(x, y, w, h, levelBg[li]!, {
+      b.push(x, y, w, h, one ? one.ground(i, levelBg[li]!) : levelBg[li]!, {
         border: place ? rgba(placeColor(place.tone), 0.8) : border(lvl.border),
         borderWidth: bw,
         radius: T.geometry.folderRadius * dpr,
         alpha,
       });
       const lit = (levels === Infinity && (flags & Flag.ON_PATH) !== 0) || halo.has(i);
-      b.push(x + bw, y + bw, w - 2 * bw, headerH, rgba(lit ? T.halo.bg : lvl.headerBg), {
+      b.push(x + bw, y + bw, w - 2 * bw, headerH, headerGround(f, i, o, lit), {
         radius: (T.geometry.folderRadius - 1) * dpr,
         topOnly: true,
         alpha,
@@ -459,8 +485,11 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     } else {
       fill = fillOf(f, i, o.colorMode, o.classIds, o.diff?.tiers, o.classColors);
       const aggregate = kind === Kind.SMALL || kind === Kind.MORE;
-      const radius = blockRadius(kind, T.geometry) * dpr;
-      b.push(x, y, w, h, fill, {
+      // among its own class: half the gap to the next one, and corners to match
+      const up = f.parent[i]!;
+      const close = one && up >= 0 && one.uniform(up) >= 0 ? Math.round(dpr) : 0;
+      const radius = (blockRadius(kind, T.geometry) - (close ? 1.5 : 0)) * dpr;
+      b.push(x, y, w + close, h + close, fill, {
         border: place ? placeEdge(place.tone, fill) : undefined,
         borderWidth: place ? Math.max(1, Math.round(1.5 * dpr)) : 0,
         radius,
@@ -486,8 +515,8 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
     const ch = h / dpr;
     // a folded known place: the light falls into it from its upper edge
     const at = kind === Kind.COLLAPSED ? knownAt(f, i, o) : undefined;
-    const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, fill, text) : undefined;
-    if (at?.part === "whole") {
+    const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, fill, text, at.mark) : undefined;
+    if (at?.part === "whole" && !at.mark) {
       const s = strength(at);
       const down = shedRoom(fill, [{ ink: text, x: 6, away: 10 }, { ink: sub, x: 6, away: 24 }], REACH.whole, DEPTH.folded, SHED.folded * s);
       lights.push([{ x, y, w, h, line: (LINE / 2) * dpr, lit: LINE_ALPHA * s, up: 0, down, deep: DEPTH.folded * dpr, radius: T.geometry.folderRadius * dpr }, at]);
@@ -508,10 +537,12 @@ export function paint(f: DrawFrame, o: PaintOptions, reuse?: Float32Array): Pain
         font: `${weight} ${fs * fsc * dpr}px ${FONT_UI}`,
         color: text,
         maxWidth: w - 6 * dpr - right,
+        least: one ? 3 : undefined,
         alpha,
         row: i,
       };
-      texts.push(place ? withIcon(title, place.icon, place.hollow ? placeColor(place.tone) : text, fsc * dpr) : title);
+      const named = place ? withIcon(title, place.icon, place.hollow ? placeColor(place.tone) : text, fsc * dpr) : title;
+      texts.push(withBar(named, barColor(at, fill, text), fsc * dpr));
       const sizeLine = lbl & Label.SIZE || (kind >= Kind.SMALL && cw >= 42 && ch >= 31);
       // what it is: a line of its own where there is room, else after the size or the name
       const own = !!also && !short && !!sizeLine && ch >= 54;

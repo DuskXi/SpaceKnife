@@ -8,7 +8,7 @@ import { paint, Pattern, rgba, STRIDE } from "@/treemap/paint";
 import { paintFlame } from "./flame/paint";
 import { centreLabel } from "./flamePolar/labels";
 import { paintFrame, SLOT, STRIDE as SECTOR_STRIDE } from "./flamePolar/paint";
-import { alsoText, entering, inkColors, hasRoom, type KnownRow, type KnownSpot, layOver, lightAt, lightColors, MOST, onGround, type PickOptions, pickKnown, shedAt, shedRoom } from "./known";
+import { alsoText, BAR, barColor, entering, inkColors, hasRoom, type KnownRow, type KnownSpot, layOver, lightAt, lightColors, MOST, onGround, type PickOptions, pickKnown, shedAt, shedRoom } from "./known";
 import { Kind } from "./frame";
 import { encodeFrame, polarScene, rectScene } from "./testing/fixtures";
 import type { PaintSettings } from "./types";
@@ -186,5 +186,74 @@ describe("the pictures", () => {
     const rect = rectScene().frame;
     const p = paint({ ...rect, known: new Map([[0, row()]]) } as typeof rect, paintOptions);
     expect(p.texts.filter((t) => t.also).map((t) => t.also!.text)).toEqual(["Git repository"]);
+  });
+});
+
+describe("marked flat (appearance.known_mark)", () => {
+  const rect = rectScene().frame;
+  const flame = rectScene({ layout: "flame.v1" }).frame;
+  const polar = polarScene().frame;
+  const at = (f: { names: string[] }) => [...f.names].indexOf("sub");
+  const known = (i: number, mark: KnownRow["mark"]) => new Map([[i, row({ mark })]]);
+
+  it.each(["bar", "name"] as const)("%s: no light in any picture", (mark) => {
+    expect(glows(paint({ ...rect, known: known(at(rect), mark) } as typeof rect, paintOptions), STRIDE, 19)).toHaveLength(0);
+    expect(glows(paintFlame({ ...flame, known: known(at(flame), mark) } as typeof flame, settings), STRIDE, 19)).toHaveLength(0);
+    const p = paintFrame({ ...polar, known: known(at(polar), mark) } as typeof polar, settings);
+    expect(glows({ instances: p.instances, count: p.count }, SECTOR_STRIDE, SLOT.shape + 1)).toHaveLength(0);
+  });
+
+  it("the bar is in front of the name, which moves over for it, in every picture", () => {
+    const named = (mark: KnownRow["mark"]) => ({
+      rect: paint({ ...rect, known: known(at(rect), mark) } as typeof rect, paintOptions).texts.find((t) => t.row === at(rect) && t.text === "sub")!,
+      flame: paintFlame({ ...flame, known: known(at(flame), mark) } as typeof flame, settings).texts.find((t) => t.row === at(flame) && t.text === "sub")!,
+    });
+    const [bar, name] = [named("bar"), named("name")];
+    for (const k of ["rect", "flame"] as const) {
+      expect(bar[k].bar, k).toBeDefined();
+      expect(bar[k].x + bar[k].bar!.dx, k).toBe(name[k].x);
+      expect(bar[k].x, k).toBe(name[k].x + BAR.room);
+      expect(bar[k].maxWidth, k).toBe(name[k].maxWidth - BAR.room);
+      expect(name[k].bar, k).toBeUndefined();
+    }
+    const label = (mark: KnownRow["mark"]) => paintFrame({ ...polar, known: known(at(polar), mark) } as typeof polar, settings).labels.find((l) => l.row === at(polar));
+    expect(label("bar")?.bar).toMatchObject({ w: BAR.w, h: BAR.h, room: BAR.room });
+    // a sector has no room for the words: its own name has their colour
+    expect(label("name")?.bar).toBeUndefined();
+    expect(label("name")?.lines[0]!.color).toBe(inkColors()[0]);
+  });
+
+  it("the words have one colour, that can be read", () => {
+    for (const theme of ["dark", "light"] as ThemeName[]) {
+      applyTheme(theme);
+      for (const l of levels().filter((x) => x.headerBg)) {
+        const a = alsoText("x", "500 10px x", rgba(l.headerBg), l.headerText, "bar");
+        expect(a.inks).toBeUndefined();
+        expect(a.color).toBe(inkColors()[0]);
+        const bar = barColor(row({ mark: "bar" }), rgba(l.headerBg), l.headerText)!;
+        expect(bar).toBe(theme === "dark" ? palette().visual.known.light[1] : inkColors()[0]);
+        expect(onGround(bar, rgba(l.headerBg))).toBeGreaterThanOrEqual(3);
+      }
+      // on a ground that swallows them: in the block's own ink
+      const own = rgba(inkColors()[0]);
+      expect(alsoText("x", "500 10px x", own, "#010203", "bar").color).toBe("#010203");
+      if (theme === "dark") expect(barColor(row({ mark: "bar" }), own, "#010203")).toBe("#010203");
+    }
+    expect(barColor(row({ mark: "name" }), rgba("#000000"), "#fff")).toBeUndefined();
+    expect(barColor(row({ mark: "bar", part: "link" }), rgba("#000000"), "#fff")).toBeUndefined();
+    expect(barColor(undefined, rgba("#000000"), "#fff")).toBeUndefined();
+  });
+
+  it("picks what it can mark: the further folders have nothing, and words need room", () => {
+    const rows = [[1, -1, 40, [0, 0, 120, 200], "Tencent Files"], [2, 0, 38, [4, 20, 110, 170], "nt_qq"], [3, -1, 960, [130, 0, 900, 600], "the rest"]] as const;
+    const f = encodeFrame("drawlist.v1", rows.map(([node, parent, size, geo, name]) => ({ key: node, node, parent, kind: Kind.FOLDER, depth: parent < 0 ? 1 : 2, geo: [...geo] as [number, number, number, number], size: BigInt(size), name }))).frame;
+    const spots = new Map<number, KnownSpot>([
+      [0, { place: "qq", id: "qq", kind: "chat", name: "the chat files of QQ", part: "whole", project: false }],
+      [1, { place: "qq", id: "qq", kind: "chat", name: "the chat files of QQ", part: "link", project: false }],
+    ]);
+    const pick = (mark: "light" | "bar" | "name") => [...pickKnown(f, spots, { fontScale: 1, mark, was: new Set(), several: (n) => n }).rows].map(([i, k]) => [i, k.part, k.mark, k.fresh]);
+    expect(pick("light")).toEqual([[0, "whole", undefined, true], [1, "link", undefined, true]]);
+    expect(pick("bar")).toEqual([[0, "whole", "bar", undefined]]);
+    expect(pick("name")).toEqual([]);
   });
 });

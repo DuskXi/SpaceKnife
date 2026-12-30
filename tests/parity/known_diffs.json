@@ -280,6 +280,22 @@
     {
       "path": "**/defaults/appearance.point_lights",
       "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.point_lights, whether pointing at a row of a list lights its blocks."
+    },
+    {
+      "path": "**/values/appearance.class_colors",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.class_colors, how the file classes are coloured."
+    },
+    {
+      "path": "**/defaults/appearance.class_colors",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.class_colors, how the file classes are coloured."
+    },
+    {
+      "path": "**/values/appearance.known_mark",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.known_mark, how the folders the program knows are marked."
+    },
+    {
+      "path": "**/defaults/appearance.known_mark",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.known_mark, how the folders the program knows are marked."
     }
   ]
 }

@@ -146,6 +146,8 @@ test("the light theme sets every colour itself", () => {
 const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
 const SAME_AS_DARK = new Set([
   ...["audio", "doc", "exec", "game", "image", "video"].map((c) => `treemap.class.${c}`),
+  // teal programs: a mid-tone as the green they have else
+  "treemap.classTeal.file.exec",
   "treemap.diff.stripe.onDark",
   "treemap.diff.stripe.onLight",
   "treemap.dot.onDark",
@@ -361,6 +363,8 @@ function treemapPairs(T) {
 const LABELLED = [
   ...CLASSES.map((c) => `treemap.class.${c}`),
   ...CLASSES.flatMap((c) => range(1, 5).map((i) => `treemap.classShade.${c}.${i}`)),
+  ...CLASSES.map((c) => `treemap.classFold.${c}`),
+  ...["file", "fold"].flatMap((k) => ["exec", "data"].map((c) => `treemap.classTeal.${k}.${c}`)),
   "treemap.collapsed",
   ...range(0, 4).map((i) => `treemap.diff.grow.${i}`),
   ...range(0, 3).map((i) => `treemap.diff.shrink.${i}`),

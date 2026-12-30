@@ -143,8 +143,8 @@ export function colorMeaning(mode: ColorModeName, f: VisualFrame, row: number, v
   }
   // down to the group or kind its colour stands for (「类别粗细」)
   const at = mode === "class" ? f.shades?.tree.at(f.shades.node(row)) : undefined;
-  if (kind === Kind.COLLAPSED && at?.level === 1) return t("几种混着，八成以上是「{cls}」", { cls: at.name });
-  if (kind === Kind.COLLAPSED && mode === "class" && !f.shades) {
+  if (kind === Kind.COLLAPSED && at?.level === 1 && f.shades!.level !== 1) return t("几种混着，八成以上是「{cls}」", { cls: at.name });
+  if (kind === Kind.COLLAPSED && mode === "class" && (!f.shades || f.shades.level === 1)) {
     const cls = vocab?.classes[foldedClass(f, row)];
     return cls ? t("大部分是「{cls}」", { cls: cls.name }) : null;
   }

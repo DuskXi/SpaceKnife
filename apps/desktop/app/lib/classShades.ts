@@ -7,7 +7,7 @@
 // detail and the other view of a split don't make a class change its colour. Another scan starts
 // afresh.
 
-import { palette, themeName } from "@/lib/theme";
+import { type ClassScheme, classScheme, palette, paletteOf, themeName } from "@/lib/theme";
 import { labelColors, type RGBA, rgba } from "@/treemap/paint";
 import { fromLch, toLch } from "@/visual/oklch";
 
@@ -95,11 +95,57 @@ function shadeOf(base: string, slot: number): string {
   });
 }
 
+/** 「一类一色」: the four others are the same hue, darker or lighter by turns, the last one duller. */
+function sameHue(base: string, slot: number): string {
+  return once(`hue ${base} ${slot}`, () => {
+    const [L, C, h] = toLch(rgba(base));
+    const far = STEPS.filter((s) => Math.abs(s - L) >= 0.075).sort((a, b) => Math.abs(a - L) - Math.abs(b - L));
+    const one = far[0]!;
+    const two = far.find((s) => Math.sign(s - L) !== Math.sign(one - L)) ?? far[1]!;
+    const three = far.find((s) => Math.abs(s - one) > 0.06 && Math.abs(s - two) > 0.06) ?? far[2]!;
+    const to = slot === 4 ? L + (L > 0.6 ? -0.05 : 0.05) : [one, two, three][slot - 1]!;
+    // (as strong as the class's own, a lighter one would glare)
+    const c = slot === 4 ? 0.65 : to > L ? 0.78 : 0.92;
+    return readable(hexOfRgb(fromLch([to, C * c, h])));
+  });
+}
+
 /** A class's five hues; `own`: the colour the user gave it in this theme (null: the theme's). */
-export function familyOf(id: string, base: string, own: boolean): readonly string[] {
-  const T = palette().treemap;
-  const shades = (T.classShade as unknown as Record<string, Record<string, string>>)[id];
-  return [0, 1, 2, 3, 4].map((i) => (i === 0 ? base : !own && shades ? shades[String(i)]! : shadeOf(base, i)));
+export function familyOf(id: string, base: string, own: boolean, scheme: ClassScheme = classScheme()): readonly string[] {
+  const shades = scheme === "several" && !own ? (paletteOf(scheme).treemap.classShade as unknown as Record<string, Record<string, string>>)[id] : undefined;
+  return [0, 1, 2, 3, 4].map((i) => (i === 0 ? base : scheme !== "several" ? sameHue(base, i) : shades ? shades[String(i)]! : shadeOf(base, i)));
+}
+
+/** The colour, as much darker or lighter as a block's name and size need to be read on it. */
+export function readable(hex: string): string {
+  if (labelContrast(hex) >= READABLE) return hex;
+  return once(`read ${hex}`, () => {
+    const [L, C, h] = toLch(rgba(hex));
+    for (let step = 1; step < 60; step++)
+      for (const way of [-1, 1]) {
+        const out = hexOfRgb(fromLch([L + way * 0.008 * step, C, h]));
+        if (labelContrast(out) >= READABLE) return out;
+      }
+    return hex;
+  });
+}
+
+/** 「一类一色」: what a class's folded folders are drawn in, for each of its five hues. A colour made
+ * for them (deeper than the files' on dark, paler on light: they step back from them), not the
+ * files' mixed into the grey, which takes from every class what tells it from the others. */
+export function foldsOf(id: string, base: string, own: boolean, scheme: ClassScheme = classScheme()): readonly string[] {
+  const token = own ? undefined : (paletteOf(scheme).treemap.classFold as Record<string, string>)[id];
+  const dark = themeName() === "dark";
+  return [0, 1, 2, 3, 4].map((i) =>
+    once(`fold ${dark} ${token ?? base} ${token ? "" : "own"} ${i}`, () => {
+      let [L, C, h] = toLch(rgba(token ?? base));
+      if (!token) {
+        const t = Math.min(1, Math.max(0, (L - 0.42) / 0.46));
+        [L, C] = dark ? [0.36 + 0.15 * t, C * 0.75] : [0.7 + 0.19 * t, C * 0.65];
+      }
+      return readable(hexOfRgb(fromLch([L + (dark ? [0, -0.05, 0.05, -0.025, 0.025] : [0, -0.05, 0.03, -0.025, -0.02])[i]!, C * (i === 4 ? 0.8 : 1), h])));
+    }),
+  );
 }
 
 /** How far apart two colours look (OKLab). */
@@ -186,8 +232,8 @@ export interface PictureColors {
 export interface ShadeInput {
   tree: ClassTree;
   book: ShadeBook;
-  /** 2 groups, 3 kinds */
-  level: 2 | 3;
+  /** 1 the classes alone, 2 groups, 3 kinds */
+  level: 1 | 2 | 3;
   /** bytes drawn per group or kind (at 3 also per group, where no one kind takes most of a row) */
   weights: ReadonlyMap<number, number>;
   /** the class's family, by its node */
@@ -198,7 +244,9 @@ export interface ShadeInput {
 
 /** Gives the picture's groups or kinds their colours. What the book already has stays as it is. */
 export function shade(o: ShadeInput): Shades {
-  return o.only >= 0 ? shadeOnly(o) : o.level === 2 ? shadeGroups(o) : shadeKinds(o);
+  if (o.only >= 0) return shadeOnly(o);
+  if (o.level === 1) return { hex: (n) => o.family(o.tree.up(n, 1))[0]!, own: new Set(o.tree.nodes.flatMap((n, i) => (n.level === 1 ? [i] : []))) };
+  return o.level === 2 ? shadeGroups(o) : shadeKinds(o);
 }
 
 const bySize = (w: ReadonlyMap<number, number>) => [...w].sort((a, b) => b[1] - a[1] || a[0] - b[0]);

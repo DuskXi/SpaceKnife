@@ -7,13 +7,20 @@ import { isGeneral, isProject } from "@/lib/knownPath";
 import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { fmtSize } from "@/lib/format";
 import { type AppState, get, setting } from "@/state/store";
-import { type KnownRows, type KnownSpot, pickKnown } from "@/visual/known";
+import { KNOWN_MARKS, type KnownMark, type KnownRows, type KnownSpot, pickKnown } from "@/visual/known";
 import type { VisualFrame } from "@/visual/types";
 
 export const KNOWN_KEY = "appearance.known_places";
 export const showsKnown = (s: AppState = get()): boolean => setting(s, KNOWN_KEY, true);
 
-const made = new WeakMap<VisualFrame, { fontScale: number; rows: KnownRows }>();
+/** How they are marked in the picture: with the light, a short bar, or their name alone. */
+export const MARK_KEY = "appearance.known_mark";
+export function knownMark(s: AppState = get()): KnownMark {
+  const v = setting<string>(s, MARK_KEY, KNOWN_MARKS[0]);
+  return KNOWN_MARKS.find((m) => m === v) ?? KNOWN_MARKS[0];
+}
+
+const made = new WeakMap<VisualFrame, { fontScale: number; mark: KnownMark; rows: KnownRows }>();
 /** What was lit in a view's last picture: what is new in this one lights up, and what is nearly as
  * large as before stays lit. */
 const before = new Map<string, { generation: number; lit: Set<string> }>();
@@ -38,8 +45,9 @@ function ems(text: string, mono: boolean): number {
 export function knownFor(viewId: string, f: VisualFrame, s: AppState = get()): KnownRows | null {
   if (!f.places || f.delta || !showsKnown(s)) return null;
   const fontScale = setting(s, "treemap.font_scale", 100) / 100;
+  const mark = knownMark(s);
   const had = made.get(f);
-  if (had?.fontScale === fontScale) return had.rows.size ? had.rows : null;
+  if (had?.fontScale === fontScale && had.mark === mark) return had.rows.size ? had.rows : null;
   const spots = new Map<number, KnownSpot>();
   for (let i = 0; i < f.count; i++) {
     const p = f.places.of[i] ? f.info.known[f.places.of[i]! - 1] : undefined;
@@ -49,11 +57,11 @@ export function knownFor(viewId: string, f: VisualFrame, s: AppState = get()): K
   const last = before.get(viewId);
   // (another numbering: the places' nodes are other ones, nothing can be said to be new)
   const same = !last || last.generation === f.info.generation;
-  const { rows, lit } = pickKnown(f, spots, { fontScale, was: (same && last?.lit) || new Set(), several: (name, projects) => (projects ? t("放项目的文件夹") : t("好几处：{name}", { name })), size: (b) => fmtSize(b), ems });
+  const { rows, lit } = pickKnown(f, spots, { fontScale, mark, was: (same && last?.lit) || new Set(), several: (name, projects) => (projects ? t("放项目的文件夹") : t("好几处：{name}", { name })), size: (b) => fmtSize(b), ems });
   if (!same) for (const k of rows.values()) k.fresh = false;
   before.delete(viewId);
   before.set(viewId, { generation: f.info.generation, lit });
   if (before.size > 32) before.delete(before.keys().next().value!); // views long closed
-  made.set(f, { fontScale, rows });
+  made.set(f, { fontScale, mark, rows });
   return rows.size ? rows : null;
 }

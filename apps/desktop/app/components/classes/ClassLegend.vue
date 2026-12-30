@@ -17,7 +17,7 @@ import { colorLegend, MIXED } from "@/lib/colorLegend";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { pageName } from "@/lib/settingsPages";
-import { palette } from "@/lib/theme";
+import { classScheme, palette } from "@/lib/theme";
 import { vPoint } from "@/lib/vPoint";
 import { openSettingsTab } from "@/state/actions";
 import { lookOnlyAt, shadesFor } from "@/state/classLevel";
@@ -31,9 +31,12 @@ const vocab = useApp((s) => s.vocab);
 const leveled = useApp((s) => s.classTree !== null);
 const only = useApp((s) => s.views[props.viewId]?.onlyClass ?? null);
 const theme = useApp((s) => s.theme);
+const scheme = computed(classScheme);
 const shades = useApp((s) => {
   const f = s.views[props.viewId]?.frame;
-  return void s.theme, f ? shadesFor(props.viewId, f, s) : null;
+  const now = (void s.theme, f ? shadesFor(props.viewId, f, s) : null);
+  // (at 「粗」 there are the ten classes and nothing in them)
+  return now && now.level > 1 ? now : null;
 });
 const legend = computed(() => (void theme.value, colorLegend("class", vocab.value, null)));
 const classes = computed(() => (void theme.value, (vocab.value?.classes ?? []).map((c) => ({ id: c.id, name: c.name, color: colorOf(c) }))));
@@ -89,7 +92,10 @@ const say = (id: string, name: string) => (only.value === id ? t("看回所有�
     </div>
   </div>
   <div class="lt-note muted">
-    {{ shades ? t("占得多的先有自己的颜色；空心的没有，和别的合用。折叠的文件夹里八成以上是同一种或同一大类时，带一点那种颜色。") : legend.notes[0] }}
+    <template v-if="scheme !== 'several' && !only">
+      {{ shades ? t("一类只有一种颜色，用深浅分；空心的和别的合用。") : "" }}{{ t("小块用大类的颜色：在同一类的文件夹里跟着周围走，在别处退成灰的。") }}
+    </template>
+    <template v-else>{{ shades ? t("占得多的先有自己的颜色；空心的没有，和别的合用。折叠的文件夹里八成以上是同一种或同一大类时，带一点那种颜色。") : legend.notes[0] }}</template>
     {{ leveled ? t("点一个大类只看它。") : "" }}
   </div>
   <div class="lt-hint">

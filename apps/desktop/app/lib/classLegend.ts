@@ -1,9 +1,7 @@
 // The legend of the class levels (UI-VZ-35): which groups or kinds are in the picture, a class to a
 // line, and which of them have a colour that stands for them alone.
 
-import { palette } from "@/lib/theme";
-
-import { LEAST, tintOf } from "./classShades";
+import { LEAST } from "./classShades";
 import type { ClassNode } from "./classTree";
 import type { RowShades } from "@/visual/kinds";
 
@@ -48,7 +46,7 @@ export function legendOf(s: RowShades): LegendClass[] {
   const all = [...tops.values()].reduce((a, c) => a + c.bytes, 0);
   for (const [top, m] of s.mixed) {
     const c = classOf(top);
-    if (m.folded && (m.bytes >= LEAST * all || !c.items.length)) c.mixed = tintOf(palette().treemap.collapsed, s.hex(top));
+    if (m.folded && (m.bytes >= LEAST * all || !c.items.length)) c.mixed = s.fold(top);
   }
   const large = (a: LegendItem, b: LegendItem) => b.bytes - a.bytes || a.node - b.node;
   const out = [...tops.values()].sort((a, b) => Number(b.node === s.only) - Number(a.node === s.only) || large(a, b));

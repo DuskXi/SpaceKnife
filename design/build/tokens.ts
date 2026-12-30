@@ -184,6 +184,18 @@ export const tokens = {
       "other": "#2B2F38",
       "video": "#E07A1F"
     },
+    "classFold": {
+      "archive": "#796703",
+      "audio": "#743E5A",
+      "code": "#496083",
+      "data": "#197553",
+      "doc": "#2B2976",
+      "exec": "#0F483B",
+      "game": "#741008",
+      "image": "#12457D",
+      "other": "#232731",
+      "video": "#7C4100"
+    },
     "classShade": {
       "archive": {
         "1": "#AB8341",
@@ -244,6 +256,16 @@ export const tokens = {
         "2": "#864300",
         "3": "#E69073",
         "4": "#9E8169"
+      }
+    },
+    "classTeal": {
+      "file": {
+        "data": "#8BE6AA",
+        "exec": "#06AD9E"
+      },
+      "fold": {
+        "data": "#327352",
+        "exec": "#07453C"
       }
     },
     "collapsed": "#232731",
@@ -681,6 +703,18 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
         "other": "#C7D1E5",
         "video": "#E07A1F"
       },
+      "classFold": {
+        "archive": "#F7E489",
+        "audio": "#C38CAF",
+        "code": "#B3BDD1",
+        "data": "#A1DEA9",
+        "doc": "#8F95CE",
+        "exec": "#6EC09F",
+        "game": "#D07977",
+        "image": "#71AFE7",
+        "other": "#D8DBE0",
+        "video": "#EEA46B"
+      },
       "classShade": {
         "archive": {
           "1": "#B38A47",
@@ -741,6 +775,16 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
           "2": "#864200",
           "3": "#E38D73",
           "4": "#A0806B"
+        }
+      },
+      "classTeal": {
+        "file": {
+          "data": "#65D18E",
+          "exec": "#06AD9E"
+        },
+        "fold": {
+          "data": "#98D6A3",
+          "exec": "#46A49A"
         }
       },
       "collapsed": "#D8DBE0",
@@ -1084,6 +1128,16 @@ export const cssVar = {
   "treemap.class.image": "var(--sk-treemap-class-image)",
   "treemap.class.other": "var(--sk-treemap-class-other)",
   "treemap.class.video": "var(--sk-treemap-class-video)",
+  "treemap.classFold.archive": "var(--sk-treemap-class-fold-archive)",
+  "treemap.classFold.audio": "var(--sk-treemap-class-fold-audio)",
+  "treemap.classFold.code": "var(--sk-treemap-class-fold-code)",
+  "treemap.classFold.data": "var(--sk-treemap-class-fold-data)",
+  "treemap.classFold.doc": "var(--sk-treemap-class-fold-doc)",
+  "treemap.classFold.exec": "var(--sk-treemap-class-fold-exec)",
+  "treemap.classFold.game": "var(--sk-treemap-class-fold-game)",
+  "treemap.classFold.image": "var(--sk-treemap-class-fold-image)",
+  "treemap.classFold.other": "var(--sk-treemap-class-fold-other)",
+  "treemap.classFold.video": "var(--sk-treemap-class-fold-video)",
   "treemap.classShade.archive.1": "var(--sk-treemap-class-shade-archive-1)",
   "treemap.classShade.archive.2": "var(--sk-treemap-class-shade-archive-2)",
   "treemap.classShade.archive.3": "var(--sk-treemap-class-shade-archive-3)",
@@ -1124,6 +1178,10 @@ export const cssVar = {
   "treemap.classShade.video.2": "var(--sk-treemap-class-shade-video-2)",
   "treemap.classShade.video.3": "var(--sk-treemap-class-shade-video-3)",
   "treemap.classShade.video.4": "var(--sk-treemap-class-shade-video-4)",
+  "treemap.classTeal.file.data": "var(--sk-treemap-class-teal-file-data)",
+  "treemap.classTeal.file.exec": "var(--sk-treemap-class-teal-file-exec)",
+  "treemap.classTeal.fold.data": "var(--sk-treemap-class-teal-fold-data)",
+  "treemap.classTeal.fold.exec": "var(--sk-treemap-class-teal-fold-exec)",
   "treemap.collapsed": "var(--sk-treemap-collapsed)",
   "treemap.diff.grow.0": "var(--sk-treemap-diff-grow-0)",
   "treemap.diff.grow.1": "var(--sk-treemap-diff-grow-1)",

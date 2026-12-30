@@ -11,7 +11,7 @@ import { fillOf, fillStripes, labelColors, Pattern, placeEdge, rgba, type RGBA, 
 import { badgeInSector } from "../changeBadge";
 import { branchFill, center, folderFill, haloOverlay } from "../colors";
 import { Flag, Kind } from "../frame";
-import { DEPTH, lightColors, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "../known";
+import { BAR, barColor, DEPTH, flatInk, lightColors, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "../known";
 import { placeColor, rowPlace } from "../places";
 import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame } from "../types";
 import { discRadius, polarGeometry, polarOf, TURN } from "./geometry";
@@ -208,6 +208,13 @@ export function paintFrame(f: PolarFrame, s: PaintSettings, reuse?: Float32Array
     if (f.flags[i]! & Flag.SELECTED) selected = i;
     const { alpha, text, sub } = pushRow(b, f, g, i, s);
     const label = rowLabel(f, i, s, text, sub, alpha);
+    // a known place marked flat: with the bar in front of its name, or by the colour of that
+    const k = known?.get(i);
+    if (label && k?.mark && !(f.flags[i]! & Flag.DIM)) {
+      const [fill, px] = [sectorFill(f, i, s), dpr * s.fontScale];
+      if (k.mark === "bar") label.bar = { color: barColor(k, fill, text) ?? text, w: BAR.w * px, h: BAR.h * px, room: BAR.room * px };
+      else label.lines[0]!.color = flatInk(fill, text);
+    }
     if (label) labels.push(label);
     if (f.tag[i]) tagAt(i, f.tag[i]!, alpha);
     // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 where the sector holds a 70 × 40 box (UI-W6-16)
@@ -217,6 +224,7 @@ export function paintFrame(f: PolarFrame, s: PaintSettings, reuse?: Float32Array
   }
   // the light on the known folders: along the outer arc, where what is in them is
   for (const [i, k] of known ?? []) {
+    if (k.mark) continue;
     if ((f.a1[i]! - f.a0[i]!) * (TURN / g.unit) * f.r1[i]! < 8 * dpr || (f.flags[i]! & Flag.DIM) !== 0) continue;
     const [c1, c2, c3] = lightColors();
     const p = strength(k);

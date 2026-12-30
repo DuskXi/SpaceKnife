@@ -6,12 +6,20 @@
 // lower edge of its header, the side of a bar its children are on, the outer arc of a sector), comes
 // from where the name is and fades away from there, from cyan to pink; nothing else has a gradient.
 // The rectangle and the sector shader draw it (Pattern.GLOW): no image, no layer of its own.
+//
+// Or it is marked flat (appearance.known_mark, UI-VZ-40): a short bar in front of the folder's name and
+// what it is in the same colour after it, or the words alone. Then there is no light: a row says which
+// (`KnownRow.mark`), the painters ask it, and the label layer draws the bar with the label.
 
 import { palette, themeName } from "@/lib/theme";
 import { type RGBA, rgba } from "@/treemap/paint";
 
 import { isPolarFrame, Kind } from "./frame";
 import type { PolarFrame, VisualFrame } from "./types";
+
+/** The values of appearance.known_mark. */
+export const KNOWN_MARKS = ["light", "bar", "name"] as const;
+export type KnownMark = (typeof KNOWN_MARKS)[number];
 
 export interface KnownRow {
   /** what it is, in the interface language */
@@ -22,6 +30,8 @@ export interface KnownRow {
   power: number;
   /** it was not in the picture before: it lights up for a moment */
   fresh?: boolean;
+  /** marked flat, not with the light */
+  mark?: Exclude<KnownMark, "light">;
 }
 /** The known folders of a frame, by row. */
 export type KnownRows = ReadonlyMap<number, KnownRow>;
@@ -48,6 +58,7 @@ export interface KnownSpot {
 }
 export interface PickOptions {
   fontScale: number;
+  mark?: KnownMark;
   /** what was lit in the picture before this one (as `lit`), to stay while it is nearly as large */
   was: ReadonlySet<string>;
   /** several of a kind in one folder: what is written on that */
@@ -76,13 +87,14 @@ const arcOf = (f: PolarFrame, row: number): number => (((f.a1[row]! - f.a0[row]!
 
 /** Whether what a folder is can be written on it: the places treemap/paint.ts and flame/paint.ts have
  * for it. A sector never has any (hovering it writes it in the middle): it has to be a wide one. */
-export function hasRoom(f: VisualFrame, row: number, name: string, o: Pick<PickOptions, "fontScale" | "size" | "ems">): boolean {
+export function hasRoom(f: VisualFrame, row: number, name: string, o: Pick<PickOptions, "fontScale" | "size" | "ems" | "mark">): boolean {
   const px = f.info.dpr * o.fontScale;
   const ems = o.ems ?? about;
   if (isPolarFrame(f)) return arcOf(f, row) >= 90 * px;
   const { w, h } = f as unknown as { w: Int32Array; h: Int32Array };
+  const bar = o.mark === "bar" ? BAR.room : 0;
   const [own, title, size] = [10.5 * ems(name, false), 11 * ems(f.names[row] ?? "", false), 10.5 * ems(o.size?.(Number(f.size[row])) ?? "100.0 GB", true)];
-  if (f.kind[row] === Kind.FOLDER && f.layout === "drawlist.v1") return w[row]! >= (6 + title + 6 + size + 8 + own + (f.tag[row] ? 22 : 5)) * px;
+  if (f.kind[row] === Kind.FOLDER && f.layout === "drawlist.v1") return w[row]! >= (6 + bar + title + 6 + size + 8 + own + (f.tag[row] ? 22 : 5)) * px;
   return w[row]! >= (11 + own + (h[row]! >= 54 * px ? 0 : size + 8)) * px && h[row]! >= 31 * px;
 }
 
@@ -123,7 +135,10 @@ export function pickKnown(f: VisualFrame, spots: ReadonlyMap<number, KnownSpot>,
     const [minW, minH] = f.layout === "flame.v1" ? LARGE.bar : LARGE.block;
     return w[row]! >= minW * f.info.dpr && h[row]! >= minH * f.info.dpr;
   };
-  const large = (l: Light) => !l.several && Number(f.size[l.row]) >= LARGE.share * all && seen(l.row);
+  // (the words alone: where there is no room for them there is nothing to see)
+  const silent = o.mark === "name" && !isPolarFrame(f);
+  const large = (l: Light) => !silent && !l.several && Number(f.size[l.row]) >= LARGE.share * all && seen(l.row);
+  const flat = o.mark && o.mark !== "light" ? o.mark : undefined;
   const rows = new Map<number, KnownRow>();
   const kinds = new Map<number, Light>();
   const lit = new Set<string>();
@@ -137,10 +152,10 @@ export function pickKnown(f: VisualFrame, spots: ReadonlyMap<number, KnownSpot>,
     const power = (lit.size < FULL && !l.several ? 1 : 0.75) * (around ? 0.8 : 1);
     lit.add(l.key);
     kinds.set(l.row, l);
-    rows.set(l.row, { name: l.name, part: "whole", power, fresh: !o.was.has(l.key) });
+    rows.set(l.row, flat ? { name: l.name, part: "whole", power, mark: flat } : { name: l.name, part: "whole", power, fresh: !o.was.has(l.key) });
   }
   // the line goes on through the further folders of a lit place
-  for (const [i, k] of spots) if (k.part === "link" && lit.has(k.place) && !rows.has(i)) rows.set(i, { name: k.name, part: "link", power: 0.45, fresh: !o.was.has(k.place) });
+  if (!flat) for (const [i, k] of spots) if (k.part === "link" && lit.has(k.place) && !rows.has(i)) rows.set(i, { name: k.name, part: "link", power: 0.45, fresh: !o.was.has(k.place) });
   return { rows, lit };
 }
 
@@ -170,6 +185,8 @@ export function inkColors(): [string, string, string] {
 /** How bright a place's light is laid on: on white it shows less. */
 export const strength = (k: KnownRow): number => k.power * (themeName() === "dark" ? 1 : 1.15);
 
+/** The short bar in front of the name, CSS px; `room`: with the space after it. */
+export const BAR = { w: 3, h: 11, room: 8 } as const;
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (x: number) => x * x * (3 - 2 * x);
 /** What the shaders work out (GLOW_GLSL), for telling what a text lies on: how much of the light is
@@ -237,16 +254,29 @@ export function shedRoom(ground: RGBA, texts: readonly Under[], reach: number, d
 }
 
 /** The words that say what a place is: in the light's gradient where that can be read on the
- * ground, else in the block's own ink. */
+ * ground, else in the block's own ink. Marked flat, in one colour. */
 export interface AlsoText {
   text: string;
   font: string;
   color: string;
   inks?: readonly [string, string, string];
 }
-export function alsoText(name: string, font: string, ground: RGBA, ink: string): AlsoText {
+export function alsoText(name: string, font: string, ground: RGBA, ink: string, mark?: KnownRow["mark"]): AlsoText {
+  if (mark) return { text: name, font, color: flatInk(ground, ink) };
   const inks = inkColors();
   return { text: name, font, color: ink, inks: inks.every((c) => onGround(c, ground) >= READABLE) ? inks : undefined };
+}
+/** The one colour of the words marked flat, the block's own ink where it can't be read. */
+export function flatInk(ground: RGBA, ink: string): string {
+  const own = inkColors()[0];
+  return onGround(own, ground) >= READABLE ? own : ink;
+}
+/** The colour of the short bar on a known place, undefined where it has none: the light's, on a
+ * ground it doesn't stand out from (3:1; so on the light theme's headers) the words', else the
+ * block's own ink. */
+export function barColor(k: KnownRow | undefined, ground: RGBA, ink: string): string | undefined {
+  if (k?.mark !== "bar" || k.part !== "whole") return undefined;
+  return [palette().visual.known.light[1], inkColors()[0]].find((c) => onGround(c, ground) >= 3) ?? ink;
 }
 
 // ------------------------------------------------------------------ as an instance of the rectangle shader
