@@ -5,12 +5,12 @@
 # how the newest version is used, and nobody can download that one before. (Published, not tagged:
 # when a tag is pushed its files are still to be built.) Always from main, see from-main.
 #
-# The download buttons point at the newest release, read from the GitHub API at build time. So this
-# runs twice for a release: at once, with the files on GitHub; and again when the Download mirror
-# workflow (download-mirror.yml) has the files on the mirror, with those (repository variable
-# DOWNLOAD_BASE_URL; unset, or without the mirror's copy: GitHub's).
+# The download buttons point at the newest release, read from the GitHub API at build time. With the
+# repository variable DOWNLOAD_BASE_URL they link to its files through Cloudflare (workers/download),
+# which has them as soon as the release is out; without it, and for a file that isn't to be had there,
+# to GitHub's.
 #
-# To change the website in between:
+# To change the website in between, or after setting that variable:
 #
 #   gh workflow run pages.yml --ref main
 #

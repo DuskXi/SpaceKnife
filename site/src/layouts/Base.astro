@@ -62,6 +62,7 @@ const ogImage = abs(`og-${c.lang}.png`);
     <meta name="twitter:description" content={c.description} />
     <meta name="twitter:image" content={ogImage} />
 
+    <script is:inline defer src={`${import.meta.env.BASE_URL}from.js`}></script>
     {jsonLd.map((data) => <script type="application/ld+json" set:html={JSON.stringify(data)} />)}
   </head>
   <body>

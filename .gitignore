@@ -27,6 +27,14 @@ Thumbs.db
 .idea/
 .vscode/
 
+# Wrangler's working files (workers/)
+.wrangler/
+
+# Local secrets (tokens for release chores); an example file may be committed
+.env
+.env.*
+!.env.example
+
 # Local tooling
 .claude/settings.local.json
 

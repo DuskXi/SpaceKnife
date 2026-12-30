@@ -1,0 +1,22 @@
+{
+  // The Worker behind the download links (worker.js; docs/packaging.md, section 9).
+  // Deployed by hand: `pnpm dlx wrangler@4 deploy` here (4.107 or later), with CLOUDFLARE_API_TOKEN set.
+  "name": "spaceknife-download",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  // Cloudflare's cache stands in front of `Files` alone: the default entry sees every request and
+  // counts. A deployment starts with an empty cache: that is also how to clear it, purging in the
+  // dashboard doesn't reach it.
+  "cache": { "enabled": true },
+  "exports": {
+    "default": { "type": "worker", "cache": { "enabled": false } },
+    "Files": { "type": "worker", "cache": { "enabled": true } },
+    "Counter": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "durable_objects": { "bindings": [{ "name": "COUNTER", "class_name": "Counter" }] },
+  // A custom domain, not a route: it comes with its own certificate, Cloudflare's free one covers
+  // only one level (*.kaltsit.dev). The DNS record is made with it.
+  "routes": [{ "pattern": "dl.spaceknife.kaltsit.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

@@ -79,7 +79,7 @@ while IFS= read -r path; do
       | UNRELEASED.md | .github/ISSUE_TEMPLATE/* | .github/pull_request_template.md \
       | .github/workflows/macos.yml | .github/workflows/portable.yml | .github/workflows/release.yml \
       | .github/workflows/windows-installer.yml | .github/workflows/installer-experiments.yml \
-      | .github/workflows/release-check.yml | release-notes/*) ;;
+      | .github/workflows/release-check.yml | .github/workflows/download-check.yml | release-notes/*) ;;
     *)
       rust=true
       ;;
