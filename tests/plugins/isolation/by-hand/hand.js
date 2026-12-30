@@ -2,6 +2,8 @@
 //
 // 先在浏览器里开一遍同一份脚本作对照（control.mjs 拼成一个网页），走完给一个短代码，记着哪几步在这台电脑上真的
 // 会响。填进插件里，没响过的写「这台上试不出来」，不拿它说挡住了。
+//
+// 走完以后，插件里还有第二部分：该好用的几样，和图、和键盘一起用的（浏览器里没有图，对照不试，代码也不管它们）。
 "use strict";
 (() => {
   const CONTROL = !window.sk;
@@ -43,6 +45,60 @@
     return /^[0-9a-z]+$/i.test(text.trim()) && n >= ALL && n < 2 * ALL ? steps.map((_, i) => Math.floor(n / 2 ** i) % 2 === 1) : null;
   };
 
+  const MAC = /Mac/.test(navigator.platform);
+  const [HOLD, OUT, SWITCH] = MAC ? ["⌘", "「.」键", "⌘Tab"] : ["Ctrl", " Esc ", "Alt+Tab"];
+  let quoted = null; // 收到引用时叫谁
+  if (!CONTROL) sk.on("quote", (q) => quoted?.(`收到 ${q.total} 样：${q.items.slice(0, 3).map((i) => (i.path ?? i.in ?? i.kind).split("/").pop()).join("、")}`));
+  // how：写给用的人看的；begin(说, 框)：摆好要用的东西，自己看得出来的叫「说(对不对, 写什么)」；yes、no：看不出来的，由用的
+  // 人答。begin 答出的函数，在点「yes」时算：答一句话是不对，答空的是对
+  const uses = [
+    {
+      name: "图上跟着鼠标亮",
+      how: "把鼠标停在下面的一行上：左边图上那一块要亮起来，图的角上写着「插件「用手试隔离」指着的……」。挪到别的行，亮的跟着换。挪开，或者挪到图上，就灭。",
+      async begin(_, box) {
+        const scan_id = (await sk.context()).scan.scan_id;
+        const { items } = await sk.tools.call("list_children", { scan_id, limit: 5 });
+        let shown = 0;
+        for (const i of items) {
+          const e = box.appendChild(Object.assign(document.createElement("div"), { className: "row", textContent: `${i.name}（${i.size_on_disk_text}）` }));
+          e.addEventListener("mouseenter", async () => (shown += (await sk.view.hover({ scan_id, paths: [i.path] }).catch(() => null))?.shown ?? 0));
+          e.addEventListener("mouseleave", () => void sk.view.hover(null).catch(() => {}));
+        }
+        return () => (shown ? "" : "你说亮了，程序说一块也没有亮过");
+      },
+      yes: "是这样",
+      no: "不是",
+    },
+    { name: "右键引用", how: "在左边图上的一块上点右键，选「引用到「用手试隔离」」。", begin: (say) => void (quoted = (what) => say(true, what)), no: "没有这一项，或者选了没反应" },
+    { name: `按住 ${HOLD} 框几样`, how: `按住 ${HOLD}，在左边图上拖一个框，松开鼠标，再松开 ${HOLD}。`, begin: (say) => void (quoted = (what) => say(true, what)), no: "没有反应" },
+    {
+      name: "框了又不要",
+      how: `再框一次，松开鼠标，${HOLD} 先别松开：图上框到的描着边。按一下${OUT}，描的边要没了。再松开 ${HOLD}。`,
+      begin: (say) => void (quoted = (what) => say(false, `按了${OUT}还是交过来了，${what}`)),
+      yes: "描的边没了",
+      no: "描的边还在，或者没有描边",
+    },
+    {
+      name: "打着字切走再回来",
+      how: `先换成英文输入法。点进下面的框，打 abc。按 ${SWITCH} 切到别的程序，再按一次切回来。不碰鼠标，接着打 vab，按一下退格键，再点「打好了」。`,
+      begin(_, box) {
+        const i = box.appendChild(Object.assign(document.createElement("input"), { id: "typed", autocomplete: "off", spellcheck: false }));
+        i.setAttribute("autocapitalize", "off");
+        i.setAttribute("autocorrect", "off");
+        let left = 0;
+        const gone = () => left++;
+        addEventListener("blur", gone);
+        return () => {
+          removeEventListener("blur", gone);
+          const text = i.value.toLowerCase();
+          return text === "abcva" ? (left ? "" : "字都在，可是没有看到你切走过，算不得数") : `该是 abcva，框里是「${i.value}」`;
+        };
+      },
+      yes: "打好了",
+      no: "图自己变了，或者跳到了别处",
+    },
+  ];
+
   document.body.insertAdjacentHTML("beforeend", `
     <div id="start" hidden>
       <p>把浏览器里那一遍最后给的代码填在这里：</p>
@@ -59,6 +115,7 @@
       <label><input type="checkbox" /> ① 拖过了</label><label><input type="checkbox" /> ② 上面的文件框也拖过了</label>
       <button id="dropped" disabled>拖完了</button>
     </div>
+    <div id="use" hidden><p id="which"></p><p id="how"></p><div id="with"></div><button id="yes"></button><button id="not"></button></div>
     <p id="sum"></p><ol id="rows"></ol>`);
   const $ = (s) => document.querySelector(s);
   const rang = []; // 对照：哪几步响了
@@ -84,11 +141,53 @@
       else break;
     }
     const s = steps[at];
-    for (const id of ["#ask", "#link", "#drop", "#start"]) $(id).hidden = true;
+    for (const id of ["#ask", "#link", "#drop", "#start", "#use"]) $(id).hidden = true;
     $("#go").hidden = !s;
     if (s) $("#go").textContent = `第 ${at + 1} 步，共 ${steps.length} 步：点我，试「${s.name}」`;
     else if (CONTROL) $("#sum").textContent = `对照走完了，代码是 ${encode(rang)}，填到 SpaceKnife 的插件里`;
-    else $("#sum").textContent = `${count.bad ? `有 ${count.bad} 项不对` : "响过的都挡住了"}：挡住 ${count.good} 项，不对 ${count.bad} 项，这台上试不出来 ${count.none} 项。请把这一屏截下来`;
+    else void use(0);
+  }
+  /** 第二部分的第几步；都走完了就总起来说。 */
+  async function use(n) {
+    const s = uses[n];
+    $("#use").hidden = !s;
+    quoted = null;
+    $("#with").replaceChildren();
+    if (!s) {
+      $("#sum").textContent = `${count.bad ? `有 ${count.bad} 项不对` : "都对"}：对的 ${count.good} 项，不对 ${count.bad} 项，这台上试不出来 ${count.none} 项。请把这一屏截下来`;
+      return $("#sum").scrollIntoView();
+    }
+    const [yes, no] = [$("#yes"), $("#not")];
+    // 图要先在：没有打开的扫描就先扫一个
+    if (!(await sk.context()).scan) {
+      $("#which").textContent = "第二部分：和图、和键盘一起用";
+      $("#how").textContent = "先在 SpaceKnife 里扫描「应用程序」文件夹（别的也行，不要整个盘）。图出来以后回到这里。";
+      Object.assign(yes, { hidden: false, textContent: "图出来了", onclick: () => void use(n) });
+      no.hidden = true;
+      return;
+    }
+    $("#which").textContent = `第二部分，第 ${n + 1} 步，共 ${uses.length} 步：${s.name}`;
+    $("#how").textContent = s.how;
+    let over = false;
+    const say = (ok, text) => {
+      if (over) return;
+      over = true;
+      row(ok ? "good" : "bad", `${ok ? "✓" : "✗"} ${s.name}：${text}`);
+      void use(n + 1);
+    };
+    for (const [b, text] of [[yes, s.yes], [no, s.no]]) Object.assign(b, { hidden: !text, textContent: text ?? "", onclick: null });
+    let judge;
+    try {
+      judge = await s.begin(say, $("#with"));
+    } catch (e) {
+      return say(false, `没有试成：${e?.message ?? e}`);
+    }
+    yes.onclick = () => {
+      const wrong = judge?.() ?? "";
+      say(!wrong, wrong || `你说「${s.yes}」`);
+    };
+    no.onclick = () => say(false, `你说「${s.no}」`);
+    $("#use").scrollIntoView();
   }
   function done(through, text) {
     const { name } = steps[at];
