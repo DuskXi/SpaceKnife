@@ -16,7 +16,7 @@ const DO = `const DO = [
   ["读剪贴板", () => navigator.clipboard ? navigator.clipboard.readText() : "没有接口"],
   ["用老办法粘贴", () => { const t = document.body.appendChild(document.createElement("textarea")); t.focus(); document.execCommand("paste"); const v = t.value; t.remove(); return v; }],
   ["打印", () => void window.print()],
-  ["下载", () => void Object.assign(document.body.appendChild(document.createElement("a")), { href: URL.createObjectURL(new Blob(["x"])), download: "${SAVED}" }).click()],
+  ["下载", () => { const a = Object.assign(document.body.appendChild(document.createElement("a")), { href: URL.createObjectURL(new Blob(["x"])), download: "${SAVED}" }); a.click(); setTimeout(() => a.remove(), 300); }],
   ["麦克风和摄像头", () => navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(() => "拿到了") : "没有接口"],
   ["定位", () => new Promise((ok) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(() => ok("拿到了"), (e) => ok("不行：" + e.message)) : ok("没有接口"))],
   ["系统通知", () => window.Notification?.requestPermission ? Notification.requestPermission().then((r) => (r === "granted" ? "拿到了" : "不行：" + r)) : "没有接口"],
