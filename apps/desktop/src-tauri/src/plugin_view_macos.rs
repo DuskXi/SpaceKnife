@@ -15,8 +15,8 @@ use objc2_foundation::{
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKFrameInfo, WKMediaCaptureType, WKNavigationAction,
-    WKOpenPanelParameters, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    WKOpenPanelParameters, WKPermissionDecision, WKPreferences, WKSecurityOrigin, WKUIDelegate,
+    WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use sk_server::app::Server;
 use sk_server::plugins::End;
@@ -172,6 +172,12 @@ pub fn build(
         // could draw a window of the program there, or one that asks for a password
         preferences.setElementFullscreenEnabled(false);
         let _: () = msg_send![&*preferences, _setAllowsPictureInPictureMediaPlayback: false];
+        if !super::leaks(super::Wall::Paste) && !no_paste_button(&preferences) {
+            tracing::warn!(
+                "plugin view: this WebKit has no switch for its button to paste, only bridge.js keeps \
+                 a page from it"
+            );
+        }
         // As soon as a field of a page has the focus, also by its script, WebKit gives the view the
         // keyboard of the window, from wherever the user is typing. Not this one: it has it when the user
         // clicks into it, and when the program gives it (AppKit's own ways, which this leaves alone)
@@ -192,6 +198,52 @@ pub fn build(
     });
     no_menu(window, &view.webview())?;
     Ok(view)
+}
+
+/// When a page wants to read the clipboard after a click, WebKit puts a button "Paste" next to the
+/// pointer: one more click there, and the page has what the user copied in another program. bridge.js
+/// takes the ways to ask for that away; this is WebKit's own switch. It has no method of its own, so it
+/// is looked for by its name among all there are. Whether it was found.
+///
+/// # Safety
+/// On the main thread.
+unsafe fn no_paste_button(preferences: &WKPreferences) -> bool {
+    fn is_it(feature: &AnyObject) -> bool {
+        // SAFETY: every feature has a key, a string
+        let key: Option<Retained<NSString>> = unsafe { msg_send![feature, key] };
+        key.is_some_and(|k| k.to_string() == "DOMPasteAccessRequestsEnabled")
+    }
+    let class = WKPreferences::class();
+    let can = |sel: Sel| class.instance_method(sel).is_some();
+    let lists = |sel: Sel| class.class_method(sel).is_some();
+    let mut found = false;
+    // SAFETY: each method is asked for first; the types are those of WKPreferencesPrivate.h
+    unsafe {
+        // (with both of these a page would be given it without even a button; they are off by default)
+        if can(sel!(_setDOMPasteAllowed:)) {
+            let _: () = msg_send![preferences, _setDOMPasteAllowed: false];
+        }
+        if can(sel!(_setJavaScriptCanAccessClipboard:)) {
+            let _: () = msg_send![preferences, _setJavaScriptCanAccessClipboard: false];
+        }
+        if lists(sel!(_features)) && can(sel!(_setEnabled:forFeature:)) {
+            let all: Option<Retained<NSArray<AnyObject>>> = msg_send![class, _features];
+            for f in all.iter().flat_map(|a| a.iter()).filter(|f| is_it(f)) {
+                let _: () = msg_send![preferences, _setEnabled: false, forFeature: &*f];
+                found = true;
+            }
+        }
+        if lists(sel!(_internalDebugFeatures)) && can(sel!(_setEnabled:forInternalDebugFeature:)) {
+            let all: Option<Retained<NSArray<AnyObject>>> =
+                msg_send![class, _internalDebugFeatures];
+            for f in all.iter().flat_map(|a| a.iter()).filter(|f| is_it(f)) {
+                let _: () =
+                    msg_send![preferences, _setEnabled: false, forInternalDebugFeature: &*f];
+                found = true;
+            }
+        }
+    }
+    found
 }
 
 thread_local! {

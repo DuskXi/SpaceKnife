@@ -156,23 +156,43 @@ enum Wall {
     /// macOS: what stops the connections that the rules for the requests don't see (part of the first)
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Hosts,
+    /// macOS: that WebKit offers no button to paste (not the network: what the user copied elsewhere)
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Paste,
+    /// and that a page can't ask for it (bridge.js)
+    PasteScript,
 }
 
 /// A build for the tests can be told to leave one of the walls out (`requests`, `webrtc`), or all of
 /// them, to see that the check says so; or what the first is made of but for [`Wall::Hosts`] (`rules`), to
-/// see that this one alone holds, or that one alone (`hosts`).
+/// see that this one alone holds, or that one alone (`hosts`). The same for the clipboard: `paste`,
+/// `pastejs`, and `pastes` for both.
 fn leaks(wall: Wall) -> bool {
     if !cfg!(feature = "probe") {
         return false;
     }
     match std::env::var("SPACEKNIFE_PROBE_LEAK").as_deref() {
-        Ok("requests") => wall != Wall::WebRtc,
+        Ok("requests") => matches!(wall, Wall::Requests | Wall::Hosts),
         Ok("rules") => wall == Wall::Requests,
         Ok("hosts") => wall == Wall::Hosts,
         Ok("webrtc") => wall == Wall::WebRtc,
+        Ok("paste") => wall == Wall::Paste,
+        Ok("pastejs") => wall == Wall::PasteScript,
+        Ok("pastes") => matches!(wall, Wall::Paste | Wall::PasteScript),
         Ok(_) => true,
         Err(_) => false,
     }
+}
+
+/// What runs in every frame before anything of the page's.
+fn bridge() -> String {
+    if !leaks(Wall::PasteScript) {
+        return BRIDGE.to_owned();
+    }
+    let open = BRIDGE.replace(r#"["read", "readText"]"#, "[]");
+    let open = open.replace(r#"["paste"]"#, r#"["(nothing)"]"#);
+    assert_eq!(open.len(), BRIDGE.len() - 18 + 4, "bridge.js was changed");
+    open
 }
 
 thread_local! {
@@ -599,7 +619,7 @@ fn make(
         })
         // files dropped on it would hand it their contents
         .with_drag_drop_handler(|_| true)
-        .with_initialization_script_for_main_only(BRIDGE, false)
+        .with_initialization_script_for_main_only(bridge(), false)
         .with_incognito(true)
         .with_devtools(false)
         .with_hotkeys_zoom(false)

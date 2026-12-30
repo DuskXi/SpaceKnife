@@ -141,7 +141,7 @@ Python 后端时期做过一套（分支 `plugin-integrate`、`dev-plugin`，没
     - **右键菜单**：里面有「下载链接文件」「共享」「搜索」「翻译」。Linux 和 Windows 上本来就关着；macOS 上 wry 没有开关，在它的视图类上加一个 `willOpenMenu:withEvent:`，只对插件的视图清空。
     - **分享、朗读、听写、画中画、投屏、取色**：每个框架里最先跑的 `bridge.js` 拿掉这些接口，`Permissions-Policy` 里也写上（WebKit 不看这个头）。分享点一下就弹出系统的菜单；有的系统声音是在线的，念的字会发给做那个声音的公司；画中画能浮在别的程序上面；取色能读屏幕上任何一点。
     - **全屏**：wry 给每个视图都开着，点一下就能铺满屏幕，画得像程序的窗口，或者像要密码的框。各外壳的视图上关掉，`bridge.js` 也拿掉接口。macOS 上画中画同样关在视图上（`_setAllowsPictureInPictureMediaPlayback:`）；`document.pictureInPictureEnabled` 只说系统会不会，不看关没关，要问视频元素。
-    - **读剪贴板**：里面是用户在别的程序里复制的，可能是密码。macOS 上页面在点一下以后要读，WebKit 就在指针正下方放一个「粘贴」小按钮，再点一下（比如双击）页面就拿到了，策略头和 wry 的 `with_clipboard(false)` 都管不到（2026-12-30 在 CI 的 Mac 上用真的鼠标点出来的）。`bridge.js` 拿掉 `Clipboard` 的 `read`、`readText`，`execCommand` 里 `paste` 开头的不做。用户自己按 ⌘V 粘贴、插件写剪贴板照旧。
+    - **读剪贴板**：里面是用户在别的程序里复制的，可能是密码。macOS 上页面在点一下以后要读，WebKit 就在指针正下方放一个「粘贴」小按钮，再点一下（比如双击）页面就拿到了，策略头和 wry 的 `with_clipboard(false)` 都管不到（2026-12-30 在 CI 的 Mac 上用真的鼠标点出来的）。两层都关（安全审查 64-01）：`bridge.js` 拿掉 `Clipboard` 的 `read`、`readText`，`execCommand` 里 `paste` 开头的不做；macOS 上再把网页组件自己的开关 `DOMPasteAccessRequestsEnabled` 关掉，它没有单独的接口，要在 WebKit 列出的功能里按名字找，哪一版找不到就靠前一层，写进日志。用户自己按 ⌘V 粘贴、插件写剪贴板照旧。验收里的 `clip` 六台机器都真的点，macOS 上两层各拆一次。
     - 打印、弹窗、下载由 `sandbox` 挡着；定位没有人答，WebKit 不会去问用户。
     - 没有管的：输入框里选中文字以后，macOS 15 的「写作工具」。那是用户自己点的，插件叫不动它，在哪个程序里都一样。
     - 链接预览和右键菜单只对过 WebKit 的源码，**没有工具能试**，手试的步骤里有。
