@@ -148,7 +148,8 @@ function outdated(viewId: string): boolean {
   return !!hint && (hint.generation !== info?.generation || hint.nodes.some((k) => frame?.rowOf(k) === -1));
 }
 
-/** So long for word that the pointer isn't here any more, before the plugin is told no because it is. */
+/** So long for word that the pointer isn't here any more, before the plugin is told no. Whatever the no is
+ *  for: from how soon it comes a page could tell what the user has just done here. */
 const LATE_MS = 40;
 /** how often a page asked so far */
 let asked = 0;
@@ -159,9 +160,12 @@ let asked = 0;
 export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<void> {
   const h = ev.hover;
   const mine = ++asked;
-  if (h?.view_id && pointerHere && !theirs && saysNothing()) {
+  const answer = async (lit: boolean): Promise<void> => {
+    if (!h!.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit } }).catch(() => undefined);
+  };
+  if (h?.view_id && !may(h) && saysNothing()) {
     await new Promise((r) => setTimeout(r, LATE_MS));
-    if (mine !== asked) return; // it asked for something else since: the backend goes by that one too
+    if (mine !== asked) return answer(false); // it asked for something else since
   }
   clearTimeout(after);
   if (!h?.view_id) {
@@ -177,7 +181,7 @@ export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<
   if (!ok || (lit && lit !== h.view_id)) endHover(); // (or it was another picture)
   if (ok && (h.finding || !flickers(blocks(h)))) light(h.view_id, what, h.again);
   else if (!lit) ok = false; // (it went on and out too often: not again for a moment)
-  if (!h.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit: ok } }).catch(() => undefined);
+  await answer(ok);
 }
 
 // put away, closed, or another tab

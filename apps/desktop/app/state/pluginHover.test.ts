@@ -119,14 +119,14 @@ describe("what the pointer is on in a plugin", () => {
     await vi.advanceTimersByTimeAsync(40);
     await late;
     expect([said, hint()]).toMatchObject([[{ lit: true }], { nodes: [6] }]);
-    // it asks for another meanwhile: only that one is answered
+    // it asks for another meanwhile: that one is lit
     move(PICTURE);
     said.length = 0;
     const both = [ask({ nodes: [7] }), ask({ nodes: [8] })];
     move(PLUGIN);
     await vi.advanceTimersByTimeAsync(60);
     await Promise.all(both);
-    expect([said, hint()]).toMatchObject([[{ lit: true }], { nodes: [8] }]);
+    expect([said, hint()]).toMatchObject([[{ lit: false }, { lit: true }], { nodes: [8] }]);
     move([700, 80]);
     expect(hint()).toBeUndefined();
     // and back to the picture it goes out, however often
@@ -142,6 +142,47 @@ describe("what the pointer is on in a plugin", () => {
     move(PLUGIN);
     expect((await hover({ nodes: [5] }))!.lit).toBe(false);
     expect(focus).not.toHaveBeenCalled(); // where the keyboard is has nothing to do with it
+  });
+
+  it("says no after the same time whatever it is for, also to one that something came after (WebKitGTK)", async () => {
+    const reasons: Record<string, () => unknown> = {
+      "the pointer is here": () => move(PICTURE),
+      "and has clicked": () => (move(PICTURE), user("pointerdown"), move(PICTURE)),
+      "and turned the wheel": () => (move(PICTURE), user("wheel")),
+      "a key, the pointer on the plugin": () => (move(PLUGIN), user("keydown")),
+      "something is open over it": () => (move(PLUGIN), set({ paletteOpen: true })),
+      "another picture": () => (move(PLUGIN), set({ plugin: { hidden: true } as never })),
+    };
+    for (const [why, first] of Object.entries(reasons)) {
+      for (const after of [[], [{ view_id: "" }], [{ finding: true }]] as Partial<PluginHover>[][]) {
+        pointerAway();
+        set({ paletteOpen: false, plugin: { hidden: false } as never });
+        setPage();
+        window.sk = { platform: "linux" } as never;
+        first();
+        said.length = 0;
+        const all = [ask({ nodes: [5] })];
+        await vi.advanceTimersByTimeAsync(25);
+        all.push(...after.map(ask));
+        await vi.advanceTimersByTimeAsync(14);
+        expect([why, after, said]).toEqual([why, after, []]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect([why, after, said]).toEqual([why, after, [{ lit: false }]]);
+        await vi.advanceTimersByTimeAsync(40);
+        await Promise.all(all);
+        expect(said.length).toBe(1);
+      }
+    }
+    set({ paletteOpen: false, plugin: { hidden: false } as never });
+    // clicked in the picture and then over to the plugin: the first that it points at is lit
+    move(PICTURE);
+    user("pointerdown");
+    const late = ask({ nodes: [5] });
+    await vi.advanceTimersByTimeAsync(18);
+    move(PLUGIN);
+    await vi.advanceTimersByTimeAsync(40);
+    await late;
+    expect(said.at(-1)).toEqual({ lit: true });
   });
 
   it("takes the pointer for the plugin's from the page's first pixel to its last, and not while something is dragged (WebKitGTK)", async () => {
