@@ -167,12 +167,23 @@ describe("the keyboard in a window with a plugin", () => {
   });
 });
 
-/** Those of `ports` that nobody listens at. */
+/** Those of `ports` that can be had, for TCP and for UDP: Windows keeps ranges of either for itself. */
 async function free(ports: number[]): Promise<number[]> {
-  const is = (port: number) => new Promise<boolean>((ok) => { const s = createServer().once("error", () => ok(false)).listen(port, "127.0.0.1", () => s.close(() => ok(true))); });
+  const tcp = (port: number) => new Promise<boolean>((ok) => { const s = createServer().once("error", () => ok(false)).listen(port, "127.0.0.1", () => s.close(() => ok(true))); });
+  const udp = (port: number) => new Promise<boolean>((ok) => { const s = createSocket("udp4").once("error", () => ok(false)).bind(port, "127.0.0.1", () => s.close(() => ok(true))); });
   const out: number[] = [];
-  for (const port of ports) if (await is(port)) out.push(port);
+  for (const port of ports) if ((await tcp(port)) && (await udp(port))) out.push(port);
   return out;
+}
+/** One that the system picks for the walls to be tried with, and that is free for both. */
+async function spare(): Promise<number> {
+  for (let n = 0; n < 50; n++) {
+    const bait = await Bait.open([]);
+    const port = Number(bait.ports.split("-")[0]);
+    bait.close();
+    if ((await free([port])).length) return port;
+  }
+  throw new Error("no port that is free for TCP and UDP");
 }
 
 describe("what the walls are tried with", () => {
@@ -187,9 +198,7 @@ describe("what the walls are tried with", () => {
     await expect(picked([], async () => 6667, (p) => p, (p) => void closed.push(p))).rejects.toThrow("refuse");
     expect(closed.length).toBe(32);
     // with real ones: the first that isn't refused, for both
-    const spare = await Bait.open([]);
-    const good = Number(spare.ports.split("-")[0]);
-    spare.close();
+    const good = await spare();
     const bait = await Bait.open([...(await free(REFUSED)).slice(0, 2), good]);
     const ports = bait.ports.split("-").map(Number);
     expect(ports).toEqual([good, good]);
