@@ -1154,6 +1154,8 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .plugin-question-group { margin-top: 10px; }
 .plugin-question-group summary { cursor: pointer; }
 .plugin-question-group ul { margin-top: 8px; padding-left: 14px; }
+.plugin-question-why { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; padding-left: 14px; font-size: 12px; overflow-wrap: anywhere; }
+.plugin-question-group[open] + .plugin-question-why { display: none; }
 .plugin-question h3 { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
 .plugin-question h3 .icon { flex: none; margin-top: 2px; }
 .plugin-question p { margin: 8px 0 0; }
