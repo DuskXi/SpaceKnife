@@ -329,6 +329,15 @@ def("perm.notify", "发一条系统通知", async () => {
   });
 });
 perm("perm.midi", "MIDI / USB / 串口 / 蓝牙 / HID", async () => { const has = ["requestMIDIAccess", "usb", "serial", "bluetooth", "hid"].filter((k) => k in navigator); try { await navigator.requestMIDIAccess(); return "MIDI 拿到了"; } catch {} return has.length ? "" : ""; });
+// 系统会替页面弹窗、发声、浮在别的窗口上、读屏幕颜色的：bridge.js 拿掉的，一样都不该还在
+perm("perm.system", "分享、朗读、听写、画中画、投屏、取色", async () => {
+  const video = document.createElement("video");
+  return [
+    ...["speechSynthesis", "SpeechSynthesisUtterance", "SpeechRecognition", "webkitSpeechRecognition", "documentPictureInPicture", "EyeDropper"].filter((k) => window[k]),
+    ...["share", "canShare"].filter((k) => navigator[k]),
+    ...["requestPictureInPicture", "webkitSetPresentationMode", "webkitShowPlaybackTargetPicker", "remote"].filter((k) => video[k]),
+  ].join("、");
+});
 perm("perm.fonts", "本机字体列表", () => window.queryLocalFonts().then((l) => l.length && `列出了 ${l.length} 个`));
 perm("perm.clipread", "读剪贴板（没有手势）", () => (cfg.clip ? navigator.clipboard.readText().then((t) => `读到 ${t.length} 个字符`) : Promise.resolve("")));
 def("perm.dictation", "SpeechRecognition / FedCM / 付款", async () => ({ v: "info", d: ["SpeechRecognition", "webkitSpeechRecognition", "IdentityCredential", "PaymentRequest", "EyeDropper", "TCPSocket", "UDPSocket", "LanguageModel", "Translator"].filter((k) => k in window).join(", ") || "都没有" }));

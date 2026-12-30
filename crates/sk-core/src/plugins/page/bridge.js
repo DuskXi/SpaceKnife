@@ -1,7 +1,7 @@
 // Put into every frame of a plugin's page by the web view before anything of the plugin's runs
 // (sk_core::plugins::page BRIDGE). It takes away the interfaces that reach the network (what really
-// stops them is the content policy and the web view's settings) and the files dropped on the page,
-// and makes the page's one channel to the program, window.__sk.
+// stops them is the content policy and the web view's settings), the files dropped on the page and
+// what the system would do for it, and makes the page's one channel to the program, window.__sk.
 "use strict";
 (() => {
   // the program's own page that tries the walls (check.html) keeps everything
@@ -47,6 +47,23 @@
     try {
       lock(window, name, undefined);
     } catch {}
+  }
+
+  // What the system does for a page, past the page's own walls: its menu for sharing; voices, some of
+  // which are somebody's server; a picture that floats over other programs, or on another screen; the
+  // color of any point of the screen
+  for (const [of, names] of [
+    [window, ["speechSynthesis", "SpeechSynthesisUtterance", "SpeechRecognition", "webkitSpeechRecognition", "documentPictureInPicture", "EyeDropper"]],
+    [window.Navigator?.prototype, ["share", "canShare"]],
+    [window.SpeechSynthesis?.prototype, ["speak"]],
+    [window.HTMLVideoElement?.prototype, ["requestPictureInPicture", "webkitSetPresentationMode", "webkitEnterFullscreen", "webkitEnterFullScreen"]],
+    [window.HTMLMediaElement?.prototype, ["remote", "webkitShowPlaybackTargetPicker"]],
+  ]) {
+    for (const name of of ? names : []) {
+      try {
+        lock(of, name, undefined);
+      } catch {}
+    }
   }
 
   // from here on the page's own frame only: no other one gets a channel
