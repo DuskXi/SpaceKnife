@@ -19,10 +19,10 @@ The model can still be wrong. Look before you delete.
 
 ## What it sees
 
-- **It sees** the names, sizes, dates and kinds of the files in your scans and snapshots, your drives and their free space, what is in the Delete basket, and where you are: the open folder, the selected item and the filter (you can turn that last part off).
+- **It sees** the names, sizes, dates and kinds of the files in your scans and snapshots, your drives and their free space, what is in the Delete basket, and where you are: the open folder, the selected item and the filter (you can turn all three of these off).
 - **It never sees** what is inside your files, or your API keys: SpaceKnife adds the key to the request itself.
 - **What it looks up goes to the service you choose**, with your question. File names can say a lot about you. With a model running in Ollama on your own computer, SpaceKnife sends them no further than Ollama. Your user folder is written as `~` unless you change that.
-- **Conversations stay on your computer**, not encrypted, with the file names in them. You can delete them in the panel; uninstalling the plugin deletes them too, unless you choose to keep its data.
+- **Conversations are saved on your computer**, not encrypted, with the file names in them. You can delete them in the panel; uninstalling the plugin deletes them too, unless you choose to keep its data.
 
 ## Services
 
