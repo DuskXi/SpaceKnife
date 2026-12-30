@@ -9,6 +9,8 @@
 //
 // 还有一组只在 Linux、macOS 上跑、要写明才跑的 --group names：名字里有换行、反斜杠、引号，或者不是 UTF-8。
 // --group view：切换用户正在看的视图。
+// --group tour：从头到尾走一遍最要紧的几步（打开、问一句、画图、指着亮、放进删除篮先问、关掉重开），不靠别的组，几分钟；
+// 换一个系统、换一种外壳，先跑它。
 // --group quote：用户在图上指给它：右键、框选、拖过去、命令面板（plugins.md 第 5.5 节）。
 // --group busy：程序画的加载画面、进度条和「停下」，面板收起来以后回答不变慢（plugins.md 第 5.7 节）；AI 正在看哪里，图上描哪里（第 5.8 节）。
 // 几组互不依赖，各起一份程序、一份数据、一个假服务；不写 --group 时一组接一组。要同时跑就各用一个桌面：
@@ -43,7 +45,7 @@ const ID = "lenny.ai-chat";
 const KEY = "sk-test-0123456789abcdef";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** 有哪些组，不写 --group 时跑哪几组。 */
-const ALL = ["openai", "ollama", "places", "busy", "view", "quote", "names", "claude"];
+const ALL = ["tour", "openai", "ollama", "places", "busy", "view", "quote", "names", "claude"];
 if (!o.group) {
   const [now, bad] = [["openai", "ollama", "claude", "view"], []];
   for (const group of now) {
@@ -60,6 +62,8 @@ const report = new Report(
   process.platform === "linux"
     ? {}
     : {
+        // （看机器：给不出显卡画面的虚拟机上，程序自己写着画不出图）
+        ...(process.platform === "darwin" && { "tour：指着图表的一行，图上亮": { why: "这台机器给不出画图要的显卡画面", sometimes: true } }),
         "ollama：点「扫描」去扫用户文件夹": "用户真的文件夹在这台电脑上，不拿它来试；容器里的是空的，在那里走",
         "view：点「切过去」": "调试口点过主界面以后，它一直自称有焦点，点了会怎样看不准：在 Linux 的容器里用真的鼠标看",
       },
@@ -1689,6 +1693,126 @@ async 不带位置() {
     check(text.includes("找到了") && !(await requests()).some((r) => r.status >= 400), "Gemini 走通：接着 Claude 的对话，每一步的签名都带回去了");
     check(/^SIG/.test(fake.chats().at(-1).body.messages.findLast((m) => m.tool_calls).tool_calls[0].extra_content.google.thought_signature), "签名是原样的");
     await ui.shot("23-Gemini");
+  },
+}, tour: {
+  /** 从头到尾走一遍最要紧的几步，几分钟跑完，不靠别的组：每个系统、每种外壳都先跑它。服务是本机的假 Ollama，不用密钥，
+   *  不碰系统的钥匙串。只用 Page 的那几样（求值、鼠标、键盘），位置都从页面里量。 */
+  async 打得开() {
+    await install();
+    await scan();
+    await endpoint("ollama");
+    fake.models.push({ name: "fake:35b", size: 20e9, params: "35B", capabilities: ["completion", "tools", "thinking"] }); // （大的才自己设计图）
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    check(await ui.has("选模型服务"), "面板打得开，说明它做什么");
+    // 样式、字体、图标真的画出来了：只看有没有这个元素，缺了字体也看不出
+    const seen = await ui.eval(`(() => {
+      const look = getComputedStyle(document.body);
+      const icons = [...document.querySelectorAll("header svg, .composer svg")].map((e) => e.getBoundingClientRect());
+      const ink = (text) => {
+        const c = Object.assign(document.createElement("canvas"), { width: 40, height: 40 });
+        const g = c.getContext("2d", { willReadFrequently: true });
+        g.font = "28px " + look.fontFamily;
+        g.fillText(text, 4, 32);
+        return [...g.getImageData(0, 0, 40, 40).data].filter((_, i) => i % 4 === 3);
+      };
+      // 没有字体的字画成同一个方框：几个字各画各的，才是真的有
+      const drawn = ["空", "间", "删", "A"].map((x) => ink(x).map((v) => (v > 60 ? 1 : 0)).join(""));
+      return {
+        font: look.fontFamily,
+        colours: [look.color, look.backgroundColor, getComputedStyle(document.documentElement).getPropertyValue("--surface").trim()],
+        icons: icons.map((r) => Math.round(Math.min(r.width, r.height))),
+        glyphs: new Set(drawn).size,
+        inked: drawn.every((x) => x.includes("1")),
+        wide: document.documentElement.scrollWidth - innerWidth,
+      };
+    })()`);
+    check(seen.icons.length >= 3 && seen.icons.every((n) => n >= 10), `图标都有大小（${seen.icons.join("、")}）`);
+    check(seen.inked && seen.glyphs === 4, `汉字和字母都画得出来，不是方框（字体 ${seen.font.slice(0, 60)}）`);
+    check(!!seen.colours[2] && seen.colours[0] !== seen.colours[1] && seen.wide <= 0, `样式载入了，没有横着超出去（${seen.colours.join("；")}）`);
+    await ui.shot("80-打开");
+    await ui.click("设置");
+    await until(() => ui.has("Ollama"), "设置页");
+    await pickService("Ollama");
+    await pickModel("fake:35b");
+    await ui.click("回到对话");
+    check(fake.requests.length > 0 && !fake.chats().length, "选好了服务和模型：列过模型，还没有提过问");
+  },
+
+  async 问一句画得出图() {
+    const { scan_id } = (await context()).scan;
+    fake.answer = ({ turn }) =>
+      [
+        { thinking: "先看里面有什么。", calls: [{ name: "list_children", args: { scan_id } }] },
+        { calls: [{ name: "design_chart", args: { scan_id, title: "空间用在哪", panels: [{ mark: "strip", data: [{ from: "total", name: "写代码", paths: [under("web-app"), under("tool")] }, { from: "total", name: "相册", paths: [under("photos")] }], rest_of: "" }] } }] },
+      ][turn] ?? { text: `多半是写代码用的，最大的是 \`${under("web-app")}\`。`, pause: 25 };
+    const text = await ask("空间都去哪了？", 60);
+    check(text.includes("多半是写代码用的"), "问得通：想、查、画图、回答");
+    const chart = await ui.text(".chart.design");
+    check((await ui.eval(`document.querySelectorAll(".chart.design").length`)) === 1 && chart.includes("web-app、tool") && chart.includes("photos"), "画出了一张图，起了名字的一类写着真的是哪几个文件夹");
+    const bars = await ui.eval(`[...document.querySelectorAll(".chart.design .strip > span")].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), getComputedStyle(e).backgroundColor]; })`);
+    check(bars.length >= 2 && bars.slice(0, 2).every(([w, h, ink]) => w > 4 && h > 4 && !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(ink)), `分段条真的有宽有高有颜色（${bars.map((x) => x.join("×")).join("；")}）`);
+    const [code, album] = [4.7, 3].map((mb) => (mb * 1e6) / 2 ** 20);
+    const shown = [...chart.matchAll(/([\d.]+) MB/g)].map((m) => Number(m[1]));
+    check([code, album].every((n) => shown.some((x) => Math.abs(x - n) < 0.11)), `图上的数就是扫描的数（${shown.join("、")} MB）`);
+    check(!(await ui.eval(`document.querySelectorAll(".chart.design .unsure").length`)), "问的是去了哪，没有在说能删：图上没有「?」");
+    await ui.shot("81-回答和图");
+    await app.main.shot("81-回答和图-主界面");
+  },
+
+  async 指着就亮() {
+    const says = () => app.main.eval(`document.querySelector(".mark-from")?.textContent ?? ""`);
+    // 有的机器给不出画图要的显卡画面：程序自己写着画不出来，就不算没过
+    const no = await app.main.eval(`document.querySelector(".no-picture, .no-marks")?.innerText ?? ""`);
+    if (no) return report.skip(`${o.group}：指着图表的一行，图上亮`, `这台机器画不出图：${no.replace(/\s+/g, " ").slice(0, 160)}`);
+    await app.main.eval(`document.documentElement.dispatchEvent(new PointerEvent("pointerleave"))`); // （鼠标不在主界面里）
+    const row = `[...document.querySelectorAll('.chart.design [role="row"]')].find((r) => r.innerText.trim().startsWith("相册"))`;
+    await ui.point(`document.querySelector(".composer textarea")`);
+    await ui.point(row);
+    const said = await until(says, "主图亮了", 8).catch(() => "");
+    check(said.includes("插件「AI 助手」指着"), `指着图表的一行，主图上亮：${said || "没有亮"}`);
+    await app.main.shot("82-指着就亮");
+    await ui.point(`document.querySelector(".composer textarea")`);
+    check(await until(async () => !(await says()), "灭了", 8).catch(() => false), "移开就灭");
+  },
+
+  async 放进删除篮先问() {
+    const { scan_id } = (await context()).scan;
+    const paths = [under("tool", "__pycache__"), under("web-app", "node_modules")];
+    fake.answer = ({ turn }) => (turn ? { text: "放进去了。" } : { calls: [{ name: "stage_for_deletion", args: { scan_id, paths } }] });
+    await ask("把缓存放进删除篮", 60, async () => {
+      await until(question, "程序先问用户", 30);
+      check(!(await basket()).length, "用户没点之前，删除篮是空的");
+      const text = await answerAs("放进删除篮");
+      check(text.includes("node_modules") && !text.includes("把缓存放进删除篮"), "框里写的是程序自己查到的，不是模型的话");
+    });
+    const mine = (await basket()).filter((i) => i.plugin === ID).map((i) => i.path).sort();
+    check(JSON.stringify(mine) === JSON.stringify([...paths].sort()), `点了才放进去，标着是插件放的（${mine.length} 项）`);
+    check((await ui.text(".card")).includes("还没有删除任何东西"), "面板上写明还没有删除");
+    check(JSON.stringify(listing(data)) === JSON.stringify(before), "硬盘上什么都没少");
+    await ui.shot("83-放进删除篮");
+  },
+
+  async 关掉重开() {
+    const kept = async (when) => {
+      await until(async () => (await ui.text(".log")).includes("空间都去哪了？"), `${when}，对话还在`, 30);
+      const text = await ui.text(".log");
+      check(text.includes("多半是写代码用的") && text.includes("放进去了。") && (await ui.eval(`document.querySelectorAll(".chart.design").length`)) === 1, `${when}：两句问答和那张图都在`);
+    };
+    await closePanel();
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    await kept("关掉面板再打开");
+    ui.close();
+    await stop(app);
+    app = await start(work);
+    await app.backend.call("plugin.show", { id: ID });
+    ui = await plugin(app);
+    await kept("整个程序重开");
+    // 接着问得通：服务、模型、地址都记着
+    fake.answer = () => ({ text: "还在。" });
+    check((await ask("你还在吗", 60)).includes("还在。"), "重开以后接着问得通");
+    await ui.shot("84-重开以后");
   },
 } };
 
