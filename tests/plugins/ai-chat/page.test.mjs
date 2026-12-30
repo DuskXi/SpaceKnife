@@ -844,7 +844,7 @@ const CASES = {
   async "用户文件夹写成 ~，模型写的是完整的路径：放进去、取出来、放到一半停下，说的都是实情"() {
     // 照程序的样子：两种写法都收，答的时候一律写成 ~
     const HOME = "C:\\Users\\lenny";
-    const full = (p) => p.replace(/^~/, HOME);
+    const full = (p) => p.replace(/^~/, HOME).replace(/\\+/g, "\\"); // （写成两个反斜杠的也收）
     const told = (p) => (p.startsWith(HOME) ? `~${p.slice(HOME.length)}` : p);
     let basket = [{ path: `${HOME}\\Pictures`, mine: false }];
     const inside = () => ({ items: basket.map((i) => ({ ...i, path: told(i.path) })) });
@@ -892,6 +892,15 @@ const CASES = {
     assert.match(p.all(".card").at(-1).textContent, /可能已经放进删除篮/);
     p.click(p.all("button").filter((b) => b.textContent === "取出来").at(-1));
     await until(() => /取出来了 1 项/.test(p.all(".card").at(-1).textContent) && !basket.length, "取得出来");
+
+    // 反斜杠写成两个的（AI-104）：放到一半停下，一样不能说没有放
+    fake.answer = ({ turn }) => (turn ? { text: "放好了。" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: [old.replaceAll("\\", "\\\\")] } }] });
+    p.ask("第四次");
+    await until(() => basket.length && p.button("停下"), "在放");
+    p.click("停下");
+    await p.idle();
+    await sleep(2300);
+    assert.match(p.all(".card").at(-1).textContent, /可能已经放进删除篮/);
   },
   async "图：点一行就定位，方向键走得动，名字里的怪字写出来"() {
     const p = await open("claude");
