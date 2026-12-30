@@ -1,6 +1,6 @@
 # 官方插件「AI 助手」
 
-状态：四家服务（Ollama、Claude、Gemini、OpenAI 兼容）和全部功能都写好了，Claude 用真的服务测过（第 10 节）；Ollama 由用户在自己电脑上用一个 350 亿参数的模型试过（2026-12-28，到 0.3.7 为止），之后的改动只对着假服务测过；Gemini 和 OpenAI 兼容的只对着假服务测过。0.3.26 和 SpaceKnife 0.3.8 一起进了官方目录；给用户看的介绍在 [README](../plugins/spaceknife.ai-chat/README.zh-CN.md)。安全审查做到第八轮，已经通过，每一轮提的都改了（[plugin-ai-chat-review.md](plugin-ai-chat-review.md)）；之后的改动还要再看。它有自己的审查，和插件系统的分开（[plugins.md](plugins.md) 第 13.2 节）；审查要看的都写在第 2–8 节。
+状态：四家服务（Ollama、Claude、Gemini、OpenAI 兼容）和全部功能都写好了，Claude 用真的服务测过（第 10 节）；Ollama 由用户在自己电脑上用一个 350 亿参数的模型试过（2026-12-28，到 0.3.7 为止），之后的改动只对着假服务测过；Gemini 和 OpenAI 兼容的只对着假服务测过。0.3.26 和 SpaceKnife 0.3.8 一起进了官方目录；给用户看的介绍在 [README](../plugins/spaceknife.ai-chat/README.zh-CN.md)。每次改动都经过安全审查，结论和还没改的在 [plugin-ai-chat-review.md](plugin-ai-chat-review.md)。它有自己的审查，和插件系统的分开（[plugins.md](plugins.md) 第 13.2 节）；审查要看的都写在第 2–8 节。
 
 源码在 `plugins/spaceknife.ai-chat/`，就是成品：没有构建步骤，没有第三方代码。只用 [plugins.md](plugins.md) 第 5 节的接口，和别人写的插件一样。
 
