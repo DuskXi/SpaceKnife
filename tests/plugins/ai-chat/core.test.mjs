@@ -2009,6 +2009,50 @@ test("设计图表 · 时间、累计、散点、热力、瀑布：数字都从�
   near(p.rows.at(-2).end, all); // 一步步加减，正好走到现在
 });
 
+test("macOS 上按 1000 进位，和程序、访达一样：写的、核对的、算的、估的、按大小分档的都是", async () => {
+  Object.assign(host.tools, disk.tools);
+  const i18n = await core("i18n.js");
+  const [{ numbersOf }, { bytesIn }, { work }, { ticks }] = [await core("numbers.js"), await core("mend.js"), await core("calc.js"), await import(`file://${join(PLUGIN, "web/ui/design.js").replaceAll("\\", "/")}`)];
+  // 照浏览器自己说的系统认
+  const own = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const baseOn = async (userAgent, n) => {
+    Object.defineProperty(globalThis, "navigator", { value: { userAgent }, configurable: true });
+    try {
+      return (await import(`file://${join(PLUGIN, "web/core/i18n.js").replaceAll("\\", "/")}?on=${n}`)).units.base;
+    } finally {
+      if (own) Object.defineProperty(globalThis, "navigator", own);
+      else delete globalThis.navigator;
+    }
+  };
+  assert.equal(await baseOn("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", 1), 1000);
+  assert.equal(await baseOn("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", 2), 1024);
+  assert.equal(await baseOn("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15", 3), 1024);
+  assert.equal(i18n.units.base, 1024);
+  const all = disk.tools.describe.run({}).size_on_disk;
+  i18n.units.base = 1000;
+  try {
+    // 和 sk-core 的 fmt.rs 在 macOS 上写的一样
+    assert.deepEqual([999, 1000, 3_000_000, 3_005_000, 836e9, 2e12].map(i18n.size), ["999 B", "1.0 KB", "3.0 MB", "3.0 MB", "836 GB", "2.0 TB"]);
+    assert.equal(numbersOf("占 3.0 MB")[0].value, 3e6);
+    assert.equal(bytesIn("40 GB"), 40e9);
+    assert.equal((await work([{ name: "x", formula: "3 GB + 500 MB" }], "s1", { now: disk.NOW }))[0].x.value, 3.5e9);
+    assert.ok(ticks(3e9).every((v) => Number.isInteger(v / 1e8)), `刻度是整数：${ticks(3e9).map(i18n.size)}`);
+    // 分档的名字写着 1 MB，就得是 1000 × 1000；程序的过滤式里 mb 总是 1024 × 1024，所以问的是字节数
+    const before = host.calls.length;
+    const [p] = (await drawn({ mark: "histogram", data: [{ from: "sizes" }] })).panels;
+    const asked = host.calls.slice(before).map((c) => JSON.stringify(c)).join("\n");
+    assert.ok(asked.includes(">=1000000b") && asked.includes(">=100000000000b") && !/>=\d+mb/.test(asked), asked.slice(0, 600));
+    assert.deepEqual([p.rows.at(-1).name, p.rows.at(-1).of], ["100 GB 以上", { min: 100e9 }]);
+    assert.ok(Math.abs(p.rows.reduce((n, r) => n + r.value, 0) - all) < 2 ** 21);
+  } finally {
+    i18n.units.base = 1024;
+  }
+  // 除了过滤式和上下文长度，哪里都不自己写 1024
+  const files = readdirSync(join(PLUGIN, "web"), { recursive: true }).filter((f) => f.endsWith(".js") && !f.endsWith("pricelist.js"));
+  const own1024 = files.flatMap((f) => readFileSync(join(PLUGIN, "web", f), "utf8").split("\n").filter((l) => /\b1024\b/.test(l) && !/^\s*(?:\/\/|\/?\*)/.test(l) && !/matching\(|token|\}k`|units = /.test(l)).map((l) => `${f}：${l.trim().slice(0, 120)}`));
+  assert.deepEqual(own1024, []);
+});
+
 test("设计图表 · 大小分布、日历、流向、容量条：数字对得上，没画进来的写明", async () => {
   Object.assign(host.tools, disk.tools);
   const near = (a, b) => assert.ok(Math.abs(a - b) < 2 ** 21, `${a} ${b}`);
