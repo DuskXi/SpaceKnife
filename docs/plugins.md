@@ -691,6 +691,7 @@ for (let page = r; ; ) { …; if (!page.next) break; page = await sk.tools.call(
 
 - 打包时（`vite.js`）：模块来源的注释、框架在开发模式下写的文件位置、源码映射，都写成项目里的相对路径；项目以外的从 `node_modules` 开始，或只写文件名。
 - `spaceknife-cli plugin check` 和 `plugin pack`（`sk-plugin` 的三个命令都先过它，不用 SDK 的人也一样）：文件里有当前用户的用户文件夹、用户名，或者某个用户的文件夹（`C:\Users\…`、`/home/…/`、`/Users/…/`），就停，说出在哪个文件第几行。各种斜杠、转义、大小写和写在文件里的源码映射都认。作者确认是有意写的，加 `--allow "报出来的那段"` 才放行，一次只放行那一段。
+- **只有官方插件能用的名字，新建时就说**：`plugin new --id spaceknife.x` 直接拒绝，写明换成什么样的；`plugin check`、`plugin pack` 和安装时看的是同一条规则（`manifest::id_for`、`passed_off`），名字里有 SpaceKnife 的也一样，不会等到别人装的时候才知道。`plugins/` 里的官方插件加 `--official`（不写进帮助）：规则反过来，id 必须以 `spaceknife.` 开头。CI、发布的工作流和试用目录都带着它。
 - 不报的：举例常用的名字（`lenny`、`alice`、`you` 等）和 `Public` 这类公用的；说明不了是谁（`root`、`runner`）或者代码里到处都有（`max`、`mark`、`jan`）的用户名，还有不到三个字母的，它们的用户文件夹照样报；插件编号、作者、主页里本来就公开的名字，按整个词比。
 - 发布时（`sk-plugin release`）标签里不放程序会略过的文件（`.git` 开头的、`.DS_Store` 这类）：检查没看过它们。
 

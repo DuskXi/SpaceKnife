@@ -35,6 +35,10 @@ pub enum PluginCommand {
         /// checked this way: [`PluginCommand::Pack`] goes by the version this is.
         #[arg(long, hide = true)]
         next: bool,
+        /// It is one of this program's own (plugins/ in its repository): those have ids and names that
+        /// no other may have.
+        #[arg(long, hide = true)]
+        official: bool,
     },
     /// Check a plugin's folder and pack it as <id>-<version>.skplugin.
     Pack {
@@ -48,6 +52,9 @@ pub enum PluginCommand {
         /// As for `check`.
         #[arg(long, value_name = "TEXT")]
         allow: Vec<String>,
+        /// As for `check`.
+        #[arg(long, hide = true)]
+        official: bool,
     },
     /// Write two snapshots of a made-up disk, for a plugin's preview, into a data folder of its own.
     #[command(hide = true)]
@@ -84,17 +91,23 @@ pub fn plugin(cmd: PluginCommand) -> i32 {
                 1
             }
         },
-        PluginCommand::Check { path, allow, next } => {
+        PluginCommand::Check {
+            path,
+            allow,
+            next,
+            official,
+        } => {
             let mut host = this_program();
             host.version.patch += u64::from(next);
-            check(&path, &host, &allow, false).map_or(1, |_| 0)
+            check(&path, &host, official, &allow, false).map_or(1, |_| 0)
         }
         PluginCommand::Pack {
             path,
             out,
             json,
             allow,
-        } => pack(&path, out, json, &allow),
+            official,
+        } => pack(&path, out, json, official, &allow),
         PluginCommand::Paper { paper, file, text } => done(paper_of(&paper, &file, text)),
         PluginCommand::Toml { file } => done(toml_of(&file)),
     }
@@ -167,10 +180,11 @@ fn this_program() -> Host {
 fn check(
     path: &Path,
     host: &Host,
+    official: bool,
     allow: &[String],
     quiet: bool,
 ) -> Option<(Manifest, plugins::package::Files)> {
-    let (found, problems) = plugins::check(path, host);
+    let (found, problems) = plugins::check(path, host, official);
     if let Some((m, content, files)) = found.as_ref().filter(|_| !quiet) {
         let kind = match m.has_code() {
             true => tr!("带代码的插件"),
@@ -238,8 +252,8 @@ fn print_traces(told: &[Trace]) {
     }
 }
 
-fn pack(path: &Path, out: Option<PathBuf>, json: bool, allow: &[String]) -> i32 {
-    let Some((m, files)) = check(path, &this_program(), allow, json) else {
+fn pack(path: &Path, out: Option<PathBuf>, json: bool, official: bool, allow: &[String]) -> i32 {
+    let Some((m, files)) = check(path, &this_program(), official, allow, json) else {
         return 1;
     };
     let name = format!("{}-{}.skplugin", m.id, m.version);

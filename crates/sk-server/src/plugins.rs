@@ -1321,7 +1321,13 @@ impl PluginHost {
             return;
         };
         let need = api::needs(&call, &args);
+        // (what goes by the order they came in is settled here: the tasks run in any)
         let place = call.starts_with("store.").then(|| v.line_up());
+        let hover = if call == "view.hover" {
+            v.hovers.line_up()
+        } else {
+            0
+        };
         let to = args["endpoint"].as_str().filter(|_| call == "net.fetch");
         let to = to.map(|to| {
             let p = server.plugins.get(&v.plugin);
@@ -1334,7 +1340,7 @@ impl PluginHost {
             // (a tool's own work says for itself whether it stops half way: `Toolbox::run`)
             let caller = view.toolbox.caller();
             tokio::time::sleep(turn).await;
-            let work = api::call(&s, &view, id, &call, args, place);
+            let work = api::call(&s, &view, id, &call, args, place, hover);
             let done = crate::compute::on_behalf(caller, true, work).await;
             let scan = done.as_ref().ok().filter(|_| opens);
             let scan = scan.and_then(|v| Some(v["scan_id"].as_str()?.to_owned()));

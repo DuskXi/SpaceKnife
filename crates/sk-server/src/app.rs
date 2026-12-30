@@ -131,7 +131,8 @@ pub struct Tuning {
     #[doc(hidden)]
     pub fast_read: Option<crate::scans::FastRead>,
     /// Test seam: called before what a plugin keeps is read or written ("store": a slow one is a slow
-    /// disk), and when a plugin's page is made and nobody knows of it yet ("open").
+    /// disk), when a plugin's page is made and nobody knows of it yet ("open"), and as the task of a
+    /// `view.hover` begins ("hover").
     #[doc(hidden)]
     pub plugin_fault: Option<sk_core::scan::ScanFault>,
     /// Test seam: the disk-load sampler (None: the platform's,

@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use clap::ValueEnum;
+use sk_core::plugins::manifest;
 use sk_core::tr;
 
 use crate::cli::{eprint_line, print_line};
@@ -88,10 +89,13 @@ pub fn files(folder: &str, id: Option<&str>, template: Template) -> Vec<(String,
 }
 
 pub fn new_plugin(to: &Path, id: Option<&str>, template: Template) -> i32 {
-    if let Some(id) = id
-        && !sk_core::plugins::manifest::id_ok(id)
-    {
-        let why = tr!("插件的 id 要像 yourname.plugin-name：小写字母、数字和连字符，中间有一个点");
+    let id_is = |id: &str| match manifest::id_ok(id) {
+        true => manifest::id_for(id, false),
+        false => Err(tr!(
+            "插件的 id 要像 yourname.plugin-name：小写字母、数字和连字符，中间有一个点"
+        )),
+    };
+    if let Some(Err(why)) = id.map(id_is) {
         eprint_line(&why);
         return 1;
     }
@@ -160,7 +164,7 @@ mod tests {
                 std::fs::write(path, bytes).unwrap();
             }
             let host = Host::new(env!("CARGO_PKG_VERSION"));
-            let (found, problems) = sk_core::plugins::check(folder.path(), &host);
+            let (found, problems) = sk_core::plugins::check(folder.path(), &host, false);
             assert_eq!(problems.len(), 1, "{t:?}: {problems:?}");
             assert!(problems[0].contains("src/main.ts"), "{t:?}: {problems:?}");
             let m = found.unwrap().0;

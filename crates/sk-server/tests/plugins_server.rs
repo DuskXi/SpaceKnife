@@ -403,6 +403,67 @@ fn cli(home: &Path, args: &[&str]) -> (i32, String, String) {
     )
 }
 
+/// Nobody could install these but from the official catalog, so their authors are told before they
+/// have written anything. The official ones themselves say that they are.
+#[test]
+fn names_that_only_the_official_plugins_may_have() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let at = |name: &str| home.join(name).display().to_string();
+    // new
+    let new = |name: &str, id: &str| cli(home, &["plugin", "new", &at(name), "--id", id]);
+    let (code, out, err) = new("mine", "spaceknife.mine");
+    assert_eq!((code, home.join("mine").exists()), (1, false), "{out}{err}");
+    let told = "Ids starting with spaceknife. are for official plugins only";
+    assert!(err.contains(told) && err.contains("yourname.mine"), "{err}");
+    let (code, _, err) = new("mine", "spaceknifer.mine");
+    assert_eq!((code, home.join("mine").exists()), (0, true), "{err}");
+
+    // check, pack: the same words
+    let dir = pack(&home.join("pack"));
+    let write = |id: &str, name: &str| {
+        let text = MANIFEST.replace("lenny.pack", id);
+        let text = text.replacen("name = \"", &format!("name = \"{name}"), 1);
+        std::fs::write(dir.join("plugin.toml"), text).unwrap();
+    };
+    let dir_at = dir.to_str().unwrap();
+    let packed = home.join("packed");
+    std::fs::create_dir(&packed).unwrap();
+    let to = packed.to_str().unwrap();
+    let count = || packed.read_dir().unwrap().count();
+    let run = |official: bool| {
+        let more = if official { &["--official"][..] } else { &[] };
+        let check = [&["plugin", "check", dir_at][..], more].concat();
+        let pack = [&["plugin", "pack", dir_at, "--out", to][..], more].concat();
+        [cli(home, &check), cli(home, &pack)]
+    };
+    write("spaceknife.pack", "");
+    for (code, out, err) in run(false) {
+        assert_eq!((code, count()), (1, 0), "{out}{err}");
+        assert!(err.contains(told) && err.contains("yourname.pack"), "{err}");
+    }
+    for (code, out, err) in run(true) {
+        assert_eq!(code, 0, "{out}{err}");
+    }
+    assert_eq!(count(), 1);
+    // the name, which is the same rule where it is installed; and one that says it is official
+    write("lenny.pack", "SpaceKnife ");
+    for (code, _, err) in run(false) {
+        assert!(code == 1 && err.contains("contain SpaceKnife"), "{err}");
+    }
+    write("lenny.pack", "");
+    for (code, _, err) in run(true) {
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("official plugin's id starts with spaceknife."),
+            "{err}"
+        );
+    }
+    for (code, out, err) in run(false) {
+        assert_eq!(code, 0, "{out}{err}");
+    }
+}
+
 #[test]
 fn check_and_pack_on_the_command_line() {
     let tmp = tempfile::tempdir().unwrap();

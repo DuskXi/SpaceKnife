@@ -150,7 +150,7 @@ async function main() {
     const packed = folders.map((d) => {
       const to = join(work, d.name);
       mkdirSync(to);
-      const made = cli("pack", "--json", "--out", to, join(o.plugins, d.name));
+      const made = cli("pack", "--official", "--json", "--out", to, join(o.plugins, d.name));
       if (made.listing.id !== d.name) throw new Error(`plugins/${d.name} says it is ${made.listing.id}`);
       return made;
     });

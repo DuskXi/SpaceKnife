@@ -230,6 +230,22 @@ describe("what the open plugin asks of the window", () => {
     expect(asked.calls.filter(([m, a]) => m === "plugin.context" && a.touched)).toHaveLength(1);
   });
 
+  it("says where the user is once what it said before has arrived", async () => {
+    await up();
+    await settle();
+    asked.calls.length = 0;
+    let arrived!: () => void;
+    asked.answers["plugin.context"] = new Promise<object>((ok) => (arrived = () => ok({})));
+    const said = () => asked.calls.filter(([m]) => m === "plugin.context").length;
+    tell({ news: "answers" });
+    tell({ news: "answers" });
+    await settle();
+    expect(said()).toBe(1);
+    arrived();
+    await settle();
+    expect(said()).toBe(2);
+  });
+
   it("opens the settings at the field it needs", async () => {
     await up();
     await ask({ what: "fill", name: "key" });

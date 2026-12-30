@@ -435,6 +435,9 @@ export async function switchOffPlugin(): Promise<void> {
 // ------------------------------------------------------------------ where the user is
 
 let told = "";
+/** One after the other: of two on their way together the backend may handle the later one first, and the
+ *  plugin would go by the one before until something changes again. */
+let telling: Promise<unknown> = Promise.resolve();
 /** Tells the backend which view the user looks at, for the open plugin (it hears what it may). */
 async function tellWhere(always = false, touched = false): Promise<void> {
   const s = get();
@@ -446,7 +449,8 @@ async function tellWhere(always = false, touched = false): Promise<void> {
   const now = JSON.stringify([p.view, theme, view, v?.state.zoom_node, v?.state.selected, v?.filter?.text]);
   if (now === told && !always) return;
   told = now;
-  await call("plugin.context", { theme, view_id: view, touched }).catch(() => undefined);
+  telling = telling.then(() => call("plugin.context", { theme, view_id: view, touched }).catch(() => undefined));
+  await telling;
 }
 let queued: ReturnType<typeof setTimeout> | null = null;
 subscribe((s) => {
