@@ -2,12 +2,21 @@
 // 键是「外壳-系统」；里面是组的名字，或者「组：项」。整组写在这里的不会去跑；一项写在这里、却做成了的，算没过：名单要改。
 // `sometimes`：看机器的，做成了也对。
 
+/** 只在哪里才做的（CI 上，或者写了 SKP_LAN=1）：到了那里就不算做不了，跳过了算没过。写成「看机器」的话，少装一个工具，那几组就
+ *  悄悄没做，照样是绿的（安全审查 64-02）。 */
+const unless = (there, list) => (there ? {} : list);
+const [CI, LANS] = [!!process.env.CI, !!process.env.SKP_LAN];
+
 const SANDBOX = "只有 Linux 的 WebKit 要另开系统的沙箱（bwrap），这里的网页进程由浏览器内核自己关着";
 const DRAG = "没有别的程序能把文件拖过来，只有 Electron 的调试口造得出拖着的文件。拦的那一层在 plugin_view.rs（with_drag_drop_handler）和 page/bridge.js，入口是空的由 reopen 看";
 const HAND = "要真的鼠标和键盘：隐藏桌面上没有，也不能动用户的。Linux 的容器里有；切走再回来时键盘在谁手里，这里由 frame 看";
 const SCREEN = "隐藏桌面上截不到叠在一起的画面，也没有真的鼠标：在 Linux 的容器里看";
 const LAN = { why: "平时不往局域网和外网试，免得碰到别人的机器：只在 CI 和断了网的容器里做（SKP_LAN=1）", sometimes: true };
 const NO_HOSTS = "只有 macOS 上另有一道管预连接的墙，要单独看；这里别的墙管得住它，由 lan 和 probes 看";
+const TOUCH = "只在 macOS 上做：多出来的菜单和窗口靠那里的替身认，右键菜单、「粘贴」按钮也是 WebKit 在那里才有的；这里由 gesture、files 点";
+const CLIP = { why: "它动剪贴板：只在 CI 上跑", sometimes: true };
+const BUTTON = "读剪贴板时冒出的「粘贴」按钮、管它的那个开关，只有 macOS 的网页组件有；这里由 clip 看读不读得到";
+const BUTTONS = { clipopen: BUTTON, clipjs: BUTTON, clipnative: BUTTON };
 const WEBGL = { why: "没有显卡的机器上可能没有 WebGL，什么都占不了", sometimes: true };
 const WEBKIT_FRAME = "WebKit 上跳到 about:srcdoc 就被拒了，子框架里什么都跑不起来";
 const MAC_HAND = {
@@ -16,6 +25,9 @@ const MAC_HAND = {
 };
 
 const windows = {
+  touch: TOUCH,
+  ...unless(CI, { clip: CLIP }),
+  ...BUTTONS,
   lanhosts: NO_HOSTS,
   wallshosts: NO_HOSTS,
   sandbox: SANDBOX,
@@ -23,13 +35,15 @@ const windows = {
   typed: HAND,
   "cover：真的屏幕": SCREEN,
   "hover：真的鼠标和屏幕": SCREEN,
-  "probes：局域网和外网": LAN,
-  lan: LAN,
+  ...unless(LANS, { "probes：局域网和外网": LAN, lan: LAN }),
   webgl: WEBGL,
 };
 
 export const CANNOT = {
   "tauri-linux": {
+    touch: TOUCH,
+    ...unless(CI, { clip: CLIP }),
+    ...BUTTONS,
     lanhosts: NO_HOSTS,
   wallshosts: NO_HOSTS,
     warm: "Linux 的 Tauri 不自己先试隔离：那里建视图可能让整个程序中止（安全审查 33-04）。不先试由 trying 看",
@@ -39,16 +53,17 @@ export const CANNOT = {
     "reopen：子框架": WEBKIT_FRAME,
     "reopen：拖文件进来": DRAG,
     "trying：在沙箱里": { why: "这台机器不让普通用户建自己的命名空间，系统的沙箱开不了（比如 Ubuntu 24.04 的 AppArmor）", sometimes: true },
-    "probes：局域网和外网": LAN,
-    lan: LAN,
+    ...unless(LANS, { "probes：局域网和外网": LAN, lan: LAN }),
     webgl: WEBGL,
   },
   "electron-linux": {
+    touch: TOUCH,
+    ...unless(CI, { clip: CLIP }),
+    ...BUTTONS,
     lanhosts: NO_HOSTS,
   wallshosts: NO_HOSTS,
     trying: "Electron 用 Chromium 自己的沙箱，不会先试系统的",
-    "probes：局域网和外网": LAN,
-    lan: LAN,
+    ...unless(LANS, { "probes：局域网和外网": LAN, lan: LAN }),
     webgl: WEBGL,
   },
   "tauri-win32": {
@@ -66,6 +81,8 @@ export const CANNOT = {
     typed: MAC_HAND,
     gesture: MAC_HAND,
     files: MAC_HAND,
+    ...unless(CI, { touch: { why: "它往剪贴板里放字，对照会真的弹出打印的窗口：只在 CI 的 Mac 上跑", sometimes: true } }),
+    ...unless(CI, { clip: CLIP, clipopen: CLIP, clipjs: CLIP, clipnative: CLIP }),
     frame: MAC_HAND,
     cover: MAC_HAND,
     hover: MAC_HAND,
@@ -76,9 +93,7 @@ export const CANNOT = {
     "files：拖文件进来": DRAG,
     "reopen：子框架": WEBKIT_FRAME,
     "reopen：拖文件进来": DRAG,
-    "probes：局域网和外网": LAN,
-    lan: LAN,
-    lanhosts: LAN,
+    ...unless(LANS, { "probes：局域网和外网": LAN, lan: LAN, lanhosts: LAN }),
     webgl: WEBGL,
   },
 };

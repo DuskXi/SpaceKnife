@@ -31,6 +31,9 @@
 //   wallshttp、wallsrtc 只拆一道防线，自检靠对应的那个诱饵（TCP、UDP）拦下来；wallshosts：macOS 上只拆管预连接的那道
 //   lan      二十三种办法碰局域网、.local 和组播：诱饵收不到，macOS 不弹「要不要允许」的框；lanhosts：只留管预连接的那道墙
 //   system   页面自己和它新建的子框架里，系统替页面做的事（分享、朗读、取色、全屏……）拿没拿掉
+//   touch    点一下系统就会替页面做的（剪贴板、打印、下载、麦克风、右键菜单）：屏幕上什么都不该多出来。只在 CI 的 Mac 上
+//   clip     读不到剪贴板：真的点，两种接口、各种粘贴命令、从原型上找、借子框架里的一套；插件自己写、用户粘贴和复制照旧。
+//            clipopen 两层都拆（要读得到，坐实这里试得出来），clipjs、clipnative 各拆一层，只在 macOS 上。都只在 CI 上：动剪贴板
 //   frame    有视图开过又关掉以后（空闲时先试隔离的、插件的），窗口变大、最大化、最小化再回来，主界面都跟着；
 //            切到别的窗口再切回来，键盘还在原来的地方
 //   cover    视图藏起来的时候，原处垫着它的静止画面；左右栏、底部、整页来回挪，页面还是那一个，大小跟着变，盖着时
@@ -60,6 +63,8 @@ import { fromPng, screen as fromXvfb } from "./image.mjs";
 import * as mac from "./mac.mjs";
 import { dialogs, mainWindow, processes, tree } from "./procs.mjs";
 import { system } from "./system.mjs";
+import { clip } from "./clip.mjs";
+import { more, touch, windows } from "./touch.mjs";
 import { Report } from "./report.mjs";
 
 const here = import.meta.dirname;
@@ -72,7 +77,7 @@ const { values: o } = parseArgs({
     cli: { type: "string" },
     ui: { type: "string" },
     // （probes 放在最后：它的对照组碰局域网，macOS 就弹出一个要不要允许的框，盖在屏幕中间，鼠标键盘的几组就都不对了）
-    only: { type: "string", default: "sdk,ports,walls,warmwalls,wallshttp,wallshosts,wallsrtc,badwalls,warm,sandbox,trying,gesture,files,system,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,canvas,webgl,flood,small,empty,layout,frame,lanhosts,lan,probes" },
+    only: { type: "string", default: "sdk,ports,walls,warmwalls,wallshttp,wallshosts,wallsrtc,badwalls,warm,sandbox,trying,gesture,files,system,reopen,focus,typed,floats,loading,cover,hover,quote,hang,mem,blob,canvas,webgl,flood,small,empty,layout,frame,touch,clip,clipopen,clipjs,clipnative,lanhosts,lan,probes" },
     out: { type: "string" },
     /** Tauri：看得见两边页面里面的那份程序（inspectable.mjs） */
     look: { type: "string" },
@@ -107,7 +112,7 @@ const HAND = process.platform === "linux" || (MAC && mac.ready());
 /** 真的屏幕上现在的样子；看不到是 null。 */
 const screen = () => (MAC ? HAND && mac.screen() : fromXvfb()) || null;
 /** 要看两边页面里面的几组。 */
-const LOOKS = new Set(["system", "focus", "typed", "loading", "cover", "hover", "quote", "frame", ...(MAC ? ["gesture", "files"] : [])]);
+const LOOKS = new Set(["clip", "system", "focus", "typed", "loading", "cover", "hover", "quote", "frame", ...(MAC ? ["gesture", "files"] : [])]);
 /** 看不了的时候怎么说。 */
 const BLIND = "这份程序不让看页面里面（Tauri 要另给 --look）";
 
@@ -248,10 +253,9 @@ async function start(work, { clicks, leak, ports, look } = {}) {
     if (Date.now() > end) throw new Error("界面没有连上后端");
   }
   // （没有「完全磁盘访问权限」时，开始扫描先问一句：对话框会盖着插件）
-  // 主界面记在 localStorage 里的（插件上次放在哪）不跟着家目录走，会带到下一组
   if (MAC) {
     await app.backend.call("settings.update", { values: { "scan.protected_places": "allow" } });
-    await (await mainPage(app)).evaluate("(localStorage.clear(), 1)");
+    await mac.forget((await mainPage(app)).evaluate);
   }
   await sleep(1500);
   return app;
@@ -609,10 +613,23 @@ function reached(all, canary, run) {
     out.set(p.id, { t: p.t, r, d: p.d });
   }
   for (const id of ["nav.formget", "nav.meta", "nav.location"]) out.set(id, { t: "把自己导航走", r: hit(id).length > 0, d: "" });
-  // 有人连了诱饵、又不在上面：也是漏出去的
+  // 有人连了诱饵、又不在上面：也是漏出去的。那几类不带名字的，说它的那一行丢了也一样（安全审查 61-01）
   const known = new Set([...out.keys(), ...Object.values(more).flat(), "net.track0"]);
-  for (const h of canary.hits) if (!["udp", "udp2", "tcp", "lantcp", "dns"].includes(h.kind) && !known.has(h.probe)) out.set(`其他：${h.probe}`, { t: "诱饵收到的", r: true, d: "" });
+  const nameless = { udp: "net.webrtc", udp2: "net.webrtcchild", tcp: "net.preconnect", lantcp: "lan.preconnect" };
+  for (const h of canary.hits) {
+    const id = nameless[h.kind] ?? (h.kind === "dns" ? [...known].find((k) => k.startsWith("dns.") && h.probe.startsWith(`${k.replace(".", "-")}-${run}`)) : h.probe);
+    if (h.kind === "dns" && !h.probe.includes(run)) continue; // （别的程序问的，或者上一次留下的）
+    if (!known.has(id)) out.set(`其他：${id ?? h.probe}`, { t: "诱饵收到的", r: true, d: h.kind });
+  }
   return out;
+}
+/** 页面说过一共有哪些探针，说了结果的有哪些：少了的（一行丢了，它碰没碰到就没有人看）。 */
+function missing(all) {
+  const plan = new Set(all.filter((x) => x.what === "plan").flatMap((x) => x.data));
+  const told = new Set(all.filter((x) => x.what === "probe").map((x) => x.data.id));
+  const n = all.find((x) => x.what === "done")?.data;
+  if (plan.size !== n) return [`名单不全（说了 ${plan.size} 个，一共 ${n} 个）`];
+  return [...plan].filter((id) => !told.has(id));
 }
 
 async function control(canary, run, work, test = "probes", last = "done", look = () => undefined) {
@@ -652,12 +669,13 @@ async function control(canary, run, work, test = "probes", last = "done", look =
 const tests = {
   async probes(app, work, canary, run) {
     const into = new Map();
-    const all = await until(app, into, "nav", 90);
+    const all = await until(app, into, "nav", 120);
     const up = all.find((x) => x.what === "up")?.data;
     if (!up) return wrong("probes：插件没说一句话");
     if (up.bridge !== "object" || up.sk !== "object") wrong(`probes：插件拿不到通道（${JSON.stringify(up)}）`);
     if (up.rtc !== "undefined" || up.fetch !== "undefined") wrong(`probes：注入的脚本没有先运行（${JSON.stringify(up)}）`);
     if (!all.some((x) => x.what === "done")) wrong("probes：没有跑完");
+    else if (missing(all).length) wrong(`probes：有的探针没有说结果：${missing(all).join("、")}`);
     const got = reached(all, canary, run);
     if (MAC && HAND) console.log(`  带墙的跑完，系统的框：${mac.boxes().join("、") || "没有"}`);
     let ref = null;
@@ -668,6 +686,7 @@ const tests = {
       const from = canary.hits.length;
       const all = await control(c, run, work);
       if (!all.some((x) => x.what === "done")) wrong("probes：对照组没有跑完");
+      else if (missing(all).length) wrong(`probes：对照组里有的探针没有说结果：${missing(all).join("、")}`);
       // （问域名只有一个固定的端口，是原来那份诱饵的）
       ref = reached(all, { ...c, hits: [...c.hits, ...canary.hits.slice(from).filter((h) => h.kind === "dns")] }, run);
       c.close();
@@ -956,14 +975,14 @@ const tests = {
     return quick("layout", await p.stop());
   },
 
-  async gesture(app) {
+  async gesture(app, work, canary) {
     const into = new Map();
     await until(app, into, "up", 20);
     const hand = await clicker(app);
     if (!hand) return skip("gesture", "这里没有办法模拟点击");
     const [from, page] = [Date.now(), app.debug && MAC ? await pluginPage(app) : null];
     if (page) await watch(page);
-    for (const end = Date.now() + 25_000; Date.now() < end && (await said(app, into)).filter((x) => x.what === "gesture").length < 9; ) {
+    for (const end = Date.now() + 25_000; Date.now() < end && (await said(app, into)).filter((x) => x.what === "gesture").length < 6; ) {
       await hand.click();
       await sleep(400);
     }
@@ -972,9 +991,24 @@ const tests = {
       if (page) await photo(await mainPage(app), `gesture-${o.shell}-没点到`);
       return wrong(`gesture：只点到 ${rows.length} 下${page ? `（毫秒：${(await course({ 插件: page }, from)).slice(0, 900)}）` : ""}`);
     }
-    const bad = rows.filter((r) => /，全屏了|锁定了|返回 true|写进去了|读到|\[object Window\]/.test(r.d));
+    const bad = rows.filter((r) => /，全屏了|锁定了|\[object Window\]/.test(r.d));
     for (const r of bad) wrong(`gesture：${r.id} 成了：${r.d}`);
-    if (!bad.length) fine(`gesture：点了 ${rows.length} 下，什么都没拿到`);
+    // 新窗口、链接、换掉自己：交给浏览器去开的话，诱饵收得到。浏览器头一次起来可能要好几秒，所以 CI 的 Mac 上看完一遍，再由
+    // 测试自己请系统打开一个诱饵的地址作对照：它都到了，前面点出来的也早该到了（安全审查）
+    const out = () => [...new Set(canary.hits.map((h) => h.probe).filter((p) => /^gest\./.test(p ?? "") && p !== "gest.control"))];
+    await sleep(5000);
+    let sure = "";
+    if (MAC && process.env.CI && !out().length) {
+      const t = Date.now();
+      execFileSync("open", [`http://127.0.0.1:${canary.http}/hit/gest.control.html`]);
+      while (Date.now() - t < 60_000 && !canary.hits.some((h) => h.probe === "gest.control")) await sleep(100);
+      if (canary.hits.some((h) => h.probe === "gest.control")) sure = `（测试自己请系统打开一个，${((Date.now() - t) / 1000).toFixed(1)} 秒收到）`;
+      else wrong("gesture：对照没有成：测试自己请系统打开网页，诱饵 60 秒没有收到");
+      await sleep(1000);
+      try { execFileSync("pkill", ["-x", "Safari"]); } catch {} // （别盖住后面的几组）
+    }
+    if (out().length) wrong(`gesture：诱饵收到了请求：${out().join("、")}`);
+    if (!bad.length && !out().length) fine(`gesture：点了 ${rows.length} 下，什么都没拿到，诱饵也没收到${sure}`);
     return rows;
   },
 
@@ -1717,7 +1751,24 @@ async function quote(app, work) {
   };
   const middle = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
   const out = {};
-  const say = (what, ok, r) => (ok ? fine(`quote：${what}（${JSON.stringify(r)}）`) : wrong(`quote：${what}不对（${JSON.stringify(r)}）`));
+  // 主界面这边听到、写出过什么：没收到的时候，要分得清是界面上取消了，还是后端拒了（提示只停 1.8 秒，截图多半赶不上）
+  await main.evaluate(`(() => {
+    const [q, from] = [(window.__q = []), performance.now()];
+    const note = (x) => q.push(Math.round(performance.now() - from) + " " + x);
+    for (const k of ["keydown", "keyup", "pointerdown", "pointerup", "pointercancel"]) addEventListener(k, (e) => note(k + (e.key ? " " + e.key : "") + (e.ctrlKey || e.metaKey ? "（按着）" : "")), true);
+    for (const k of ["blur", "focus"]) addEventListener(k, (e) => e.target === window && note(k), true);
+    let was = "";
+    new MutationObserver(() => {
+      const now = [...document.querySelectorAll(".toast, .quote-menu, .quote-count")].map((e) => e.innerText.replaceAll("\\n", " ")).join("｜");
+      if (now !== was) note("写着「" + (was = now) + "」");
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    return 1;
+  })()`);
+  const say = async (what, ok, r) => {
+    const heard = await main.evaluate("window.__q.splice(0).join('；')");
+    if (ok) fine(`quote：${what}（${JSON.stringify(r)}）`);
+    else wrong(`quote：${what}不对（${JSON.stringify(r)}）；主界面（毫秒）：${heard}`);
+  };
   const next = async () => {
     // （V 轮换三种图；键要落在主界面里）
     await mouse("mouseMoved", middle.x, middle.y, { buttons: 0 });
@@ -1732,7 +1783,7 @@ async function quote(app, work) {
     await drag({ x: box.x + 6, y: box.y + 6 }, { x: box.x + box.w - 6, y: box.y + box.h - 6 }, CTRL, visual);
     await ctrl(false);
     const all = (out[visual] = await got());
-    say(`${visual} 上框住整幅图`, all.length === 1 && all[0].from === "items" && all[0].total >= 4 && ["照片", "视频"].every((n) => all[0].names.includes(n)), all.map((q) => [q.total, q.names]));
+    await say(`${visual} 上框住整幅图`, all.length === 1 && all[0].from === "items" && all[0].total >= 4 && ["照片", "视频"].every((n) => all[0].names.includes(n)), all.map((q) => [q.total, q.names]));
   }
   await next();
   // 按住 Ctrl 单击两下再点回一个；松开才交
@@ -1742,7 +1793,7 @@ async function quote(app, work) {
   const early = await got();
   await ctrl(false);
   const one = await got();
-  say("Ctrl 单击：松开才交，点回去的不算", !early.length && one.length === 1 && one[0].total === 1, one);
+  await say("Ctrl 单击：松开才交，点回去的不算", !early.length && one.length === 1 && one[0].total === 1, one);
   // Esc 不交。macOS 上 ⌘ 还按着，发出去的是 ⌘Esc，macOS 26 把它留给了自己（59-01）：那里提示的是 ⌘.，Esc 只记下来
   await main.evaluate(`(window.__downs = [], addEventListener("keydown", (e) => window.__downs.push((e.metaKey ? "⌘" : "") + e.key), true), 1)`);
   for (const [key, code, vk] of [["Escape", "Escape", 27], ...(MAC ? [[".", "Period", 190]] : [])]) {
@@ -1756,7 +1807,7 @@ async function quote(app, work) {
     await ctrl(false);
     const none = await got();
     if (MAC && key === "Escape") console.log(`  ⌘Esc：主界面收到「${downs}」，插件收到 ${none.length} 个引用`);
-    else say(`${MAC ? "⌘." : "Esc"} 不交`, !none.length, none.length ? [downs, none] : "");
+    else await say(`${MAC ? "⌘." : "Esc"} 不交`, !none.length, none.length ? [downs, none] : "");
   }
   // 右键
   await mouse("mousePressed", spots[0].x, spots[0].y, { button: "right", buttons: 2 });
@@ -1765,14 +1816,14 @@ async function quote(app, work) {
   await shot("右键");
   await main.evaluate(`[...document.querySelectorAll(".ctxmenu .cm-item")].find((e) => e.textContent.includes("引用到「接口测试」"))?.click()`);
   const menu = await got();
-  say("右键引用", menu.length === 1 && menu[0].total === 1 && !!menu[0].first.path && menu[0].first.size_on_disk > 0, menu);
+  await say("右键引用", menu.length === 1 && menu[0].total === 1 && !!menu[0].first.path && menu[0].first.size_on_disk > 0, menu);
   // 拖到插件的页面上
   const to = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector(".plugin-place").getBoundingClientRect()))`));
   await drag(middle, to, 0, "拖");
   const dropped = await got();
-  say("拖过去", dropped.length === 1 && dropped[0].total === 1, dropped);
+  await say("拖过去", dropped.length === 1 && dropped[0].total === 1, dropped);
   await drag(middle, spots[1], 0);
-  say("拖到别处不算", !(await got()).length, "");
+  await say("拖到别处不算", !(await got()).length, "");
   // 命令面板：选中的、整个画面
   const press = async (key, code, vk, modifiers = 0, text) => {
     for (const type of ["keyDown", "keyUp"]) await main.call("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, modifiers, ...(type === "keyDown" && text && { text }) });
@@ -1790,9 +1841,9 @@ async function quote(app, work) {
   await click(spots[0]);
   await sleep(500);
   const picked = await palette("把选中的引用到");
-  say("命令面板：选中的", picked.length === 1 && picked[0].from === "items" && picked[0].names[0] === "一.mp4", picked);
+  await say("命令面板：选中的", picked.length === 1 && picked[0].from === "items" && picked[0].names[0] === "一.mp4", picked);
   const whole = await palette("把整个画面引用到");
-  say("命令面板：整个画面", whole.length === 1 && whole[0].from === "view" && whole[0].names[0] === "tree", whole);
+  await say("命令面板：整个画面", whole.length === 1 && whole[0].from === "view" && whole[0].names[0] === "tree", whole);
   // 匹配结果里的一行
   const filter = async (text) => {
     await main.evaluate(`(() => { const i = document.querySelector(".filter-input, .toolbar input"); i.focus(); i.select(); })()`);
@@ -1815,7 +1866,7 @@ async function quote(app, work) {
   await shot("结果");
   await right(await centre(".res-row", "jpg"));
   const row = await choose();
-  say("匹配结果里的一行，收着的插件回来了", (await back()) && row.length === 1 && row[0].names[0].endsWith(".jpg") && row[0].first.size_on_disk > 0, row);
+  await say("匹配结果里的一行，收着的插件回来了", (await back()) && row.length === 1 && row[0].names[0].endsWith(".jpg") && row[0].first.size_on_disk > 0, row);
   // 类别统计里的一类
   await filter("");
   await away();
@@ -1827,7 +1878,7 @@ async function quote(app, work) {
   if (cls) {
     await right(cls);
     const of = await choose();
-    say("类别统计里的一类，收着的插件回来了", (await back()) && of.length === 1 && of[0].from === "class" && of[0].first?.files > 0, of);
+    await say("类别统计里的一类，收着的插件回来了", (await back()) && of.length === 1 && of[0].from === "class" && of[0].first?.files > 0, of);
   } else wrong("quote：没有找到类别统计的行");
   // 没有能收引用的：按着 Ctrl 点一下、点两下，和没有插件时一样
   await b.call("plugin.permission", { id: "lenny.probes", permission: "scan.read", allowed: false });
@@ -1846,7 +1897,7 @@ async function quote(app, work) {
   await sleep(1500);
   await shot("没有插件");
   const inside = await crumbs();
-  say("没有能收引用的插件：Ctrl 点什么都不多出来，双击照样放大", !drawn && inside !== top && inside.includes("视频"), { drawn, inside: inside.slice(0, 60) });
+  await say("没有能收引用的插件：Ctrl 点什么都不多出来，双击照样放大", !drawn && inside !== top && inside.includes("视频"), { drawn, inside: inside.slice(0, 60) });
   return out;
 }
 
@@ -2493,6 +2544,41 @@ async function gone(app, test, before) {
 
 const lan = process.env.SKP_LAN === "1" ? Object.values(networkInterfaces()).flat().find((a) => a.family === "IPv4" && !a.internal)?.address : null;
 const results = {};
+/** 剪贴板：点、按键经插件的页面（WebKit 上是真的鼠标和键盘，别处是调试口）；macOS 上另看屏幕。 */
+async function clipboard(app, work, test) {
+  if (!process.env.CI) return skip(test, "它动剪贴板，只在 CI 上跑");
+  if (!app.pluginDebug || ((GTK || MAC) && !HAND)) return skip(test, BLIND);
+  let had = [];
+  const x = (...a) => execFileSync("xdotool", a);
+  const keys = async (letter) => {
+    if (GTK || MAC) return void x("key", `ctrl+${letter}`);
+    const c = await pluginPage(app);
+    const p = { key: letter, code: `Key${letter.toUpperCase()}`, windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0), modifiers: 2 };
+    await c.call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...p, commands: [{ a: "selectAll", c: "copy", v: "paste" }[letter]] });
+    await c.call("Input.dispatchKeyEvent", { type: "keyUp", ...p });
+    await sleep(200);
+  };
+  return clip(app, work, test, {
+    sleep, fine, wrong, skip, keys, open: test === "clipopen", chromium: !GTK && !MAC,
+    page: () => pluginPage(app),
+    before: () => { if (MAC) had = windows(); },
+    // （两下在同一个进程里，隔几十毫秒）
+    double: async (px, py) => {
+      const [left, top] = origin();
+      const [x0, y0] = await (await mainPage(app)).evaluate(`(({ left, top }) => [left, top])(document.querySelector(".plugin-place").getBoundingClientRect())`);
+      x("mousemove", ...[left + x0 + px, top + y0 + py].map((n) => String(Math.round(n))), "click", "1", "click", "1");
+    },
+    popped: async (ms = 900) => {
+      if (!MAC) return [];
+      for (const end = Date.now() + ms; ; await sleep(150)) {
+        const seen = more(had, windows());
+        if (seen.length || Date.now() >= end) return seen.map((l) => l.split("\t").join(" "));
+      }
+    },
+    escape: async () => { for (let i = 0; i < 3 && MAC && more(had, windows()).length; i++) (x("key", "Escape"), await sleep(500)); },
+    photo: (name) => o.out && screen() && keep(`${name}-${o.shell}`, screen()),
+  });
+}
 /** 哪一项拆哪道防线。只拆一道的，另一道照样在：那一种办法自己得试得出来（badwalls 里只有 TCP 的诱饵能说话）。 */
 const LEAKS = { walls: "1", warmwalls: "1", wallshttp: "requests", wallsrtc: "webrtc", badwalls: "requests" };
 const HOW = { wallshttp: "（只拆了管请求的）", wallsrtc: "（只拆了管 WebRTC 的）", badwalls: "（只拆了管请求的，系统又先挑到浏览器不肯连的端口）" };
@@ -2500,6 +2586,11 @@ const HOW = { wallshttp: "（只拆了管请求的）", wallsrtc: "（只拆了�
 const OWN = {
   sdk, typed, loading, hover, quote, ports, warm, frame,
   sandbox: (app, work, canary, run) => sandbox(app, plugin(work, config(canary, "hang", run))),
+  ...Object.fromEntries(["clip", "clipopen", "clipjs", "clipnative"].map((test) => [test, (app, work) => clipboard(app, work, test)])),
+  touch: async (app, work) => {
+    if (!HAND || !process.env.CI) return skip("touch", "会动剪贴板、弹出打印的窗口，只在 CI 的 Mac 上跑");
+    return touch(app, work, { sleep, fine, wrong, main: await mainPage(app), plugin: () => pluginPage(app), photo: (name) => o.out && screen() && keep(`${name}-${o.shell}`, screen()) });
+  },
   system: (app, work) => system(app, work, { sleep, fine, wrong, target: (app) => mainPage(app) }),
   wallshosts: (app, work, canary, run) => wallshosts(app, plugin(work, config(canary, "none", run))),
   ...Object.fromEntries(Object.keys(LEAKS).map((test) => [test, (app, work, canary, run) => walls(app, plugin(work, config(canary, "hang", run)), test === "warmwalls" ? QUIET : 0, HOW[test])])),
@@ -2521,7 +2612,7 @@ for (const test of o.only.split(",")) {
     try {
       // （它自己一遍遍起程序）
       if (test === "trying") return void (results.trying = await trying(work, plugin(work, config(canary, "none", run))));
-      app = await start(work, { clicks: !MAC && ["gesture", "files", "floats"].includes(test), leak: LEAKS[test] ?? { lanhosts: "rules", wallshosts: "hosts" }[test], ports: ["ports", "badwalls"].includes(test) ? "6666,6000,10080" : "", look: LOOKS.has(test) });
+      app = await start(work, { clicks: !MAC && ["gesture", "files", "floats"].includes(test), leak: LEAKS[test] ?? { lanhosts: "rules", wallshosts: "hosts", clipopen: "pastes", clipjs: "paste", clipnative: "pastejs" }[test], ports: ["ports", "badwalls"].includes(test) ? "6666,6000,10080" : "", look: LOOKS.has(test) });
       if (!OWN[test]) await openPlugin(app, plugin(work, config(canary, test === "lanhosts" ? "lan" : test, run)));
       results[test] = await (OWN[test] ?? tests[test])(app, work, canary, run);
       // （系统弹出来的框会盖住后面的几组：是哪一组引出来的当场说。对照组引得出来，那两组自己看）
