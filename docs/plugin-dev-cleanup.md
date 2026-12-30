@@ -200,6 +200,7 @@
 - 从哪一层看进去都一样：`core.test.mjs` 对找到的每一项、它的每一层上级各看一次，名字、日期、归属要和看整个扫描时相同。
 - `node tests/plugins/dev-cleanup/run.mjs`：在真的 Electron 和 Tauri 外壳里走一遍，最后核对硬盘上一个文件没少、没有联网请求。
 - `tests/plugins/dev-cleanup/short.mjs`：最要紧的几步（装上、扫描、列出、勾选、放进删除篮、取出），16 个文件、12 MB。不看图，不用坐标，只在两边的页面里求值，给跑不了 `run.mjs` 的系统用（Mac）。
+  2026-12-30 在 GitHub 的机器上跑过，都全过：macOS 15（Apple 芯片、Intel）和 26（Apple 芯片）的 Tauri，Ubuntu 22.04 和 24.04 的 Tauri、Electron。那几个系统上没有试过的：真的大盘，这三类（`node_modules`、Rust、Python）以外的种类，「共用缓存」那一页，存成 CSV，真的删除，真的鼠标和键盘。
 - `ui.test.mjs` 里也有：图表点了只筛不勾，查的时候没有什么可勾的、查完一次列全，查不成能再试，后到的详情不把勾选框顶开。
 - `node tests/plugins/dev-cleanup/many.mjs`：大扫描的速度；`run.mjs --many <文件夹>`：同一棵树在真的面板里。`many.mjs --snapshot <SPACEKNIFE_HOME>` 量一份快照：看整个扫描、一个项目、它最大的文件夹，各多久、有没有被拒绝。
 - `tests/plugins/dev-cleanup/big-snapshot`：造那样的快照，盘上不建文件；每个前端项目几个包、每个包几个文件都能指定。它单独编译，不在主工作区里。日期从造的那一刻算，用的时候现造。

@@ -31,6 +31,6 @@
 
 ## 怎么装
 
-需要 SpaceKnife 0.3.8 或更新的版本：**设置 › 插件 › 官方插件 › 开发者清理 › 安装…**。装好以后扫描放代码的盘或文件夹，再按图上方的按钮。在 Windows 上用整个程序走过一遍，Linux 和 macOS 上还没有。
+需要 SpaceKnife 0.3.8 或更新的版本：**设置 › 插件 › 官方插件 › 开发者清理 › 安装…**。装好以后扫描放代码的盘或文件夹，再按图上方的按钮。在 Windows 上用整个程序走过一遍；在 macOS 和 Ubuntu 上走过最要紧的几步：扫描、列出来、放进删除篮、再取出来。
 
 每一种凭什么认出来，见 [docs/plugin-dev-cleanup.md](../../docs/plugin-dev-cleanup.md)。图里是编出来的数据（`crates/sk-store/examples/mock_dev_pc.rs`），不是谁的电脑。MIT 许可证。

@@ -31,6 +31,6 @@ What you tick goes into SpaceKnife's Delete basket. SpaceKnife asks you first, w
 
 ## Installing it
 
-SpaceKnife 0.3.8 or newer: **Settings › Plugins › Official plugins › Developer cleanup › Install…** Then scan a drive or folder with your projects and press the button above the picture. It has been tried in the whole program on Windows, not yet on Linux and macOS.
+SpaceKnife 0.3.8 or newer: **Settings › Plugins › Official plugins › Developer cleanup › Install…** Then scan a drive or folder with your projects and press the button above the picture. It has been tried in the whole program on Windows; on macOS and Ubuntu the main steps have been: scanning, the list, putting folders into the Delete basket and taking them out again.
 
 How it recognises each kind: [docs/plugin-dev-cleanup.md](../../docs/plugin-dev-cleanup.md) (Chinese). The pictures show made-up data (`crates/sk-store/examples/mock_dev_pc.rs`), nobody's computer. MIT License.
