@@ -119,6 +119,31 @@ pub struct Insight {
     pub path: String,
     /// matched through an ancestor folder (`path` is that folder)
     pub inside: bool,
+    /// the extension pack whose words these are, by its name; "" for SpaceKnife's and the user's
+    pub pack: String,
+}
+
+impl Insight {
+    /// The id of the extension pack whose words these are; "" for SpaceKnife's and the user's.
+    pub fn pack_id(&self) -> &str {
+        match self.pack.is_empty() {
+            true => "",
+            false => self.rule.split(PACK_SEP).next().unwrap_or(""),
+        }
+    }
+}
+
+/// What a rule for cleaning up says of an item itself, not of a folder it is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Word {
+    /// it can be cleaned up
+    Clean = 1,
+    /// so, but the rule goes by nothing but the name
+    CleanByName = 2,
+    Keep = 4,
+    /// a rule knows its name, and leaves it out at this place
+    LeftOut = 8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -523,7 +548,7 @@ fn literal(seg: &str) -> bool {
     !seg.contains(['*', '?', '['])
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Anchor {
     Name(String, Option<String>),
     Parent(String),
@@ -1178,6 +1203,8 @@ pub struct RuleSet {
     sub: Index,
     /// patterns tested on every lookup (keep at 0)
     pub unanchored: usize,
+    /// patterns tried for one path at most (extension packs only)
+    most: usize,
 }
 
 impl std::fmt::Debug for RuleSet {
@@ -1279,6 +1306,7 @@ impl RuleSet {
             host,
             by_id,
             win_host,
+            most: usize::MAX,
             posix_mask,
             matchers,
             own,
@@ -1365,6 +1393,37 @@ impl RuleSet {
         self.match_path(&nodes.path_lossy(node), kind, Some(size), lang)
     }
 
+    /// What these rules say of a node itself, whatever they say of a folder it is in.
+    pub fn word_on(&self, nodes: &Nodes, node: NodeId) -> Option<Word> {
+        let last = nodes.name_bytes(node);
+        if last.is_empty() {
+            return None;
+        }
+        let kind = nodes.kind(node);
+        let p = self.prepare(&nodes.path_lossy(node));
+        let at = p.segs.len() - 1;
+        let mut cands = Vec::new();
+        self.collect(&self.own, &p.low, at, at + 1, p.pmask, &mut cands);
+        if cands.is_empty() {
+            return None;
+        }
+        cands.sort_by_key(|&c| self.cand_key(c));
+        let size = Some(nodes.effective_size(node).1);
+        let kbit = kind_bit(kind);
+        let rule = |c: &Cand| &self.compiled[self.matchers[c.0].rule].rule;
+        if let Some(c) = cands.iter().find(|c| self.accepts(**c, &p, kbit, size)) {
+            let r = rule(c);
+            let name_only = |x: &String| !x.trim_start_matches("**/").contains('/');
+            return Some(match r.cleanup {
+                Cleanup::Keep => Word::Keep,
+                _ if r.parents.is_empty() && r.patterns.iter().all(name_only) => Word::CleanByName,
+                _ => Word::Clean,
+            });
+        }
+        let left_out = |c: &Cand| self.fits(*c, &p, kbit, size);
+        cands.iter().any(left_out).then_some(Word::LeftOut)
+    }
+
     // ------------------------------------------------------------------ internals
 
     fn prepare(&self, path: &str) -> PathInfo {
@@ -1431,6 +1490,9 @@ impl RuleSet {
     ) {
         let push = |list: &[usize], i: usize, out: &mut Vec<Cand>| {
             for &m in list {
+                if out.len() >= self.most {
+                    return;
+                }
                 if self.compiled[self.matchers[m].rule].pmask & pmask != 0 {
                     out.push((m, i));
                 }
@@ -1480,6 +1542,16 @@ impl RuleSet {
     }
 
     fn accepts(&self, c: Cand, p: &PathInfo, kbit: u32, size: Option<i64>) -> bool {
+        let r = &self.compiled[self.matchers[c.0].rule];
+        let fold = r.pmask & p.pmask & FOLD != 0;
+        self.fits(c, p, kbit, size)
+            && r.exclude
+                .as_ref()
+                .is_none_or(|x| !x.full_match(fold, p.upto(c.1)))
+    }
+
+    /// [`RuleSet::accepts`], but for the places that the rule leaves out.
+    fn fits(&self, c: Cand, p: &PathInfo, kbit: u32, size: Option<i64>) -> bool {
         let (m, i) = c;
         let m = &self.matchers[m];
         let r = &self.compiled[m.rule];
@@ -1495,14 +1567,9 @@ impl RuleSet {
         if !m.pattern.full_match(fold, prefix) {
             return false;
         }
-        if let Some(parents) = &r.parents
-            && (i == 0 || !parents.full_match(fold, &p.segs[i - 1]))
-        {
-            return false;
-        }
-        r.exclude
+        r.parents
             .as_ref()
-            .is_none_or(|x| !x.full_match(fold, prefix))
+            .is_none_or(|parents| i > 0 && parents.full_match(fold, &p.segs[i - 1]))
     }
 
     /// Subtree matches among segments `0 .. upto` (the folders containing the item).
@@ -1629,6 +1696,7 @@ impl RuleSet {
             command: rule.command.clone(),
             path: self.native(p, i),
             inside: i < p.segs.len() - 1,
+            pack: String::new(),
         }
     }
 }
@@ -1828,7 +1896,9 @@ pub fn match_path(
     size: Option<i64>,
     lang: Option<&str>,
 ) -> Option<Insight> {
-    active_rules().match_path(path, kind, size, lang)
+    active_rules()
+        .match_path(path, kind, size, lang)
+        .or_else(|| match_packs(path, kind, size, lang))
 }
 
 pub fn match_many<S: AsRef<str>>(
@@ -1837,16 +1907,375 @@ pub fn match_many<S: AsRef<str>>(
     sizes: Option<&[Option<i64>]>,
     lang: Option<&str>,
 ) -> Result<Vec<Option<Insight>>, InsightsError> {
-    active_rules().match_many(paths, kinds, sizes, lang)
+    let mut found = active_rules().match_many(paths, kinds, sizes, lang)?;
+    if PACKS.read().is_some() {
+        for (j, slot) in found.iter_mut().enumerate().filter(|(_, f)| f.is_none()) {
+            let kind = match kinds {
+                Kinds::One(k) => k,
+                Kinds::Each(k) => k[j],
+            };
+            *slot = match_packs(paths[j].as_ref(), kind, sizes.and_then(|s| s[j]), lang);
+        }
+    }
+    Ok(found)
 }
 
 pub fn match_node(nodes: &Nodes, node: NodeId, lang: Option<&str>) -> Option<Insight> {
-    active_rules().match_node(nodes, node, lang)
+    active_rules().match_node(nodes, node, lang).or_else(|| {
+        let packs = PACKS.read().clone()?;
+        packs.named(packs.set.match_node(nodes, node, lang)?, lang)
+    })
+}
+
+// --------------------------------------------------------------------------- extension packs
+
+/// The rules of an extension pack (docs/plugins.md, section 3).
+pub struct Pack {
+    /// the plugin's id
+    pub id: String,
+    pub name: crate::plugins::manifest::Text,
+    /// from [`parse_pack`]
+    pub rules: Vec<Rule>,
+}
+
+struct Packs {
+    set: RuleSet,
+    own: Own,
+    names: HashMap<String, crate::plugins::manifest::Text>,
+}
+
+impl Packs {
+    /// The insight with its pack's name; none for a place too broad for a pack to speak about.
+    fn named(&self, mut i: Insight, lang: Option<&str>) -> Option<Insight> {
+        if broad(&i.path, &self.own) {
+            return None;
+        }
+        let id = i.rule.split(PACK_SEP).next().unwrap_or("");
+        i.pack = self.names.get(id)?.get(&text_language(lang)).to_owned();
+        Some(i)
+    }
+}
+
+static PACKS: RwLock<Option<Arc<Packs>>> = RwLock::new(None);
+
+/// Between a pack's id and its rule's id; in neither, so no two packs' rules share an id.
+const PACK_SEP: char = ':';
+/// Rules, and their patterns with the braces expanded, a pack may have.
+const PACK_RULES: usize = 2000;
+const PACK_PATTERNS: usize = 10_000;
+/// A pack's patterns found under the same name (`work/*a*`, `work/*b*` …), and the exceptions of
+/// one rule: each is tried for every path with that name in it.
+const PACK_SAME: usize = 50;
+/// Patterns of all packs tried for one path; what comes after them stays unheard.
+const PACK_TRIED: usize = 256;
+
+/// The extension packs' rules in use. They only speak where no built-in rule and none of the
+/// user's own does: a pack can't call something else what SpaceKnife knows.
+pub fn set_packs(packs: Vec<Pack>) {
+    let names = packs
+        .iter()
+        .map(|p| (p.id.clone(), p.name.clone()))
+        .collect();
+    let rules: Vec<Rule> = packs.into_iter().flat_map(|p| p.rules).collect();
+    let new = (!rules.is_empty()).then(|| {
+        let mut set = RuleSet::new(rules, Vec::new(), None).expect("the host platform is known");
+        set.most = PACK_TRIED;
+        let own = Own::here();
+        Arc::new(Packs { set, own, names })
+    });
+    *PACKS.write() = new;
+}
+
+fn match_packs(path: &str, kind: Kind, size: Option<i64>, lang: Option<&str>) -> Option<Insight> {
+    let packs = PACKS.read().clone()?;
+    packs.named(packs.set.match_path(path, kind, size, lang)?, lang)
+}
+
+/// This computer's folders for the user's own things, wherever they were put, in the parts
+/// [`parts`] gives.
+struct Own {
+    home: Vec<String>,
+    folders: Vec<Vec<String>>,
+}
+
+impl Own {
+    fn here() -> Own {
+        let whole = |p: PathBuf| p.is_absolute().then(|| parts(&p.to_string_lossy()).0);
+        Own {
+            home: whole(crate::paths::home_dir()).unwrap_or_default(),
+            folders: crate::paths::user_folders()
+                .into_iter()
+                .filter_map(whole)
+                .collect(),
+        }
+    }
+}
+
+/// A path's parts in lower case, the drive or share first, and how many parts those are.
+fn parts(path: &str) -> (Vec<String>, usize) {
+    let low = path.to_lowercase();
+    let low = match low.strip_prefix(r"\\?\unc\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => low.strip_prefix(r"\\?\").unwrap_or(&low).to_owned(),
+    };
+    let posix = low.starts_with('/');
+    let segs: Vec<String> = low
+        .split(|c| c == '/' || (c == '\\' && !posix))
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let root = if low.starts_with(r"\\") {
+        segs.len().min(2) // \\server\share
+    } else {
+        usize::from(!posix && segs.first().is_some_and(|s| s.ends_with(':')))
+    };
+    (segs, root)
+}
+
+/// A place no pack may say anything about ("Documents: a cache"): a drive, a top folder, a user's
+/// folder and what people make in it, the folders for their own files with what is directly in
+/// them, and the folders that hold every application's data.
+fn broad(path: &str, own: &Own) -> bool {
+    let (segs, root) = parts(path);
+    let fixed = match segs[root..].iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] | [_] => true,
+        ["users" | "home", _, ref rest @ ..] | ["root", ref rest @ ..] => broad_in_home(rest),
+        ["volumes" | "mnt" | "media", _] | ["media", _, _] => true,
+        ["run", "media", ref rest @ ..] => rest.len() <= 2,
+        _ => false,
+    };
+    // the user's folder and those for their files may be anywhere: `D:\Daten\Dokumente`
+    fixed
+        || own.home.starts_with(&segs)
+        || (!own.home.is_empty()
+            && segs.starts_with(&own.home)
+            && broad_in_home(
+                &segs[own.home.len()..]
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+            ))
+        || own
+            .folders
+            .iter()
+            .any(|f| f.starts_with(&segs) || (segs.len() == f.len() + 1 && segs.starts_with(f)))
+}
+
+/// [`broad`], for the parts below a user's folder.
+fn broad_in_home(rest: &[&str]) -> bool {
+    /// for the user's own files; in Chinese as Linux names them (a scan of another computer
+    /// doesn't say what they are)
+    const FILES: [&str; 22] = [
+        "desktop",
+        "documents",
+        "downloads",
+        "pictures",
+        "music",
+        "videos",
+        "movies",
+        "public",
+        "templates",
+        "桌面",
+        "文档",
+        "文件",
+        "下载",
+        "下載",
+        "图片",
+        "圖片",
+        "音乐",
+        "音樂",
+        "视频",
+        "影片",
+        "公共",
+        "模板",
+    ];
+    /// every application's, or keys
+    const SHARED: [&str; 8] = [
+        ".config", ".local", ".cache", ".ssh", ".gnupg", ".aws", ".kube", ".var",
+    ];
+    match rest {
+        [] => true,
+        // a folder with a dot is some program's; any other the user may have made
+        [one] => !one.starts_with('.') || SHARED.contains(one),
+        [a, _] if FILES.contains(a) || a.starts_with("onedrive") => true,
+        ["appdata" | "library", _] | [".local", "share" | "state" | "bin"] | [".var", "app"] => {
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The rules of one file of the pack `id`, and what is wrong with it. Stricter than the user's own
+/// files: a pack may not switch rules off, call anything safe to delete, bring commands (they would
+/// be pasted and run) or match by nothing but wildcards, and its texts are short and hold nothing
+/// invisible.
+pub fn parse_pack(id: &str, text: &str, source: &str) -> (Vec<Rule>, Vec<RuleProblem>) {
+    let (parsed, mut problems) = parse_file(text, source);
+    let mut out = Vec::new();
+    for (rule_id, rule) in parsed {
+        let mut wrong = |error: String| {
+            problems.push(RuleProblem {
+                source: source.to_owned(),
+                rule: rule_id.clone(),
+                message: crate::tr!(
+                    "{source} 的规则 {rule}：{error}",
+                    source = source,
+                    rule = rule_id.as_str(),
+                    error = error
+                ),
+            });
+        };
+        let Some(mut rule) = rule else {
+            wrong(t("扩展包不能关掉别的规则").to_owned());
+            continue;
+        };
+        if !rule.command.is_empty() {
+            wrong(t("扩展包的规则不能带命令").to_owned());
+            continue;
+        }
+        if matches!(rule.cleanup, Cleanup::Safe | Cleanup::Tool) {
+            wrong(crate::tr!(
+                "扩展包不能说「可以直接删」：cleanup 只能是 review 或 keep，不能是 {cleanup}",
+                cleanup = rule.cleanup.as_str()
+            ));
+            continue;
+        }
+        if rule
+            .patterns
+            .iter()
+            .any(|p| split_glob(p).is_ok_and(|(segs, _)| anchor_of(&segs).is_none()))
+        {
+            wrong(t("只有通配符，什么都会匹配上：写出文件夹名或扩展名").to_owned());
+            continue;
+        }
+        let own = [
+            (rule.text.title.as_str(), 60),
+            (rule.text.reason.as_str(), 600),
+            (rule.text.note.as_str(), 60),
+            (rule.text.app.as_str(), 60),
+        ];
+        let translated = rule
+            .i18n
+            .values()
+            .flatten()
+            .map(|(k, v)| (v.as_str(), if k == "reason" { 600 } else { 60 }));
+        if own.into_iter().chain(translated).any(|(text, max)| {
+            text.chars().count() > max || text.chars().any(crate::plugins::manifest::invisible)
+        }) {
+            wrong(t("文字太长，或者有看不见的控制字符（标题、短注、应用名最多 60 个字，说明最多 600 个）").to_owned());
+            continue;
+        }
+        rule.id = format!("{id}{PACK_SEP}{rule_id}");
+        out.push(rule);
+    }
+    (out, problems)
+}
+
+/// Why all the rules of a pack together are too many, or too slow to look through.
+pub fn pack_too_many(rules: &[Rule]) -> Option<String> {
+    let all = |r: &Rule| r.patterns.len() + r.exclude.len() + r.parents.len();
+    if rules.len() > PACK_RULES || rules.iter().map(all).sum::<usize>() > PACK_PATTERNS {
+        return Some(crate::tr!(
+            "清理规则太多（最多 {rules} 条、{patterns} 个通配符）",
+            rules = PACK_RULES,
+            patterns = PACK_PATTERNS
+        ));
+    }
+    if let Some(r) = rules
+        .iter()
+        .find(|r| r.exclude.len() + r.parents.len() > PACK_SAME)
+    {
+        return Some(crate::tr!(
+            "规则 {rule} 的 exclude 和 parents 太多（最多 {n} 个）",
+            rule = r.id.rsplit(PACK_SEP).next().unwrap_or(""),
+            n = PACK_SAME
+        ));
+    }
+    let mut same: HashMap<Anchor, usize> = HashMap::new();
+    for p in rules.iter().flat_map(|r| &r.patterns) {
+        let Some(at) = split_glob(p).ok().and_then(|(segs, _)| anchor_of(&segs)) else {
+            continue;
+        };
+        let n = same.entry(at).or_default();
+        *n += 1;
+        if *n > PACK_SAME {
+            return Some(crate::tr!(
+                "{pattern} 这样的通配符太多：挂在同一个名字下的最多 {n} 个，再多每看一个文件夹都要试一遍，太慢",
+                pattern = p.as_str(),
+                n = PACK_SAME
+            ));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where an extension pack has nothing to say, whatever the computer.
+    #[test]
+    fn broad_places() {
+        let to = |p: &str| parts(p).0;
+        let own = Own {
+            home: to(r"E:\Leute\lenny"),
+            folders: vec![to(r"D:\Daten\Dokumente"), to("/home/lenny/文档")],
+        };
+        for wide in [
+            r"C:\",
+            r"C:\Users",
+            r"C:\Users\lenny",
+            r"C:\Users\lenny\Documents",
+            r"C:\Users\lenny\Documents\合同",
+            r"\\?\C:\Users\lenny\Documents\合同",
+            r"C:\Users\lenny\OneDrive - Contoso\Taxes",
+            r"C:\Users\lenny\AppData\Local",
+            r"C:\Users\lenny\source",
+            r"C:\Users\Public\Pictures",
+            r"\\nas\share",
+            r"\\nas\share\work",
+            r"\\?\UNC\nas\share\work",
+            // moved to another drive: what holds them, they, what is in them
+            r"D:\Daten",
+            r"d:\daten\dokumente",
+            r"D:\Daten\Dokumente\Steuer",
+            r"E:\Leute",
+            r"E:\Leute\lenny\Projekte",
+            r"E:\Leute\lenny\Documents\x",
+            "/",
+            "/srv",
+            "/home/lenny",
+            "/home/lenny/文档",
+            "/home/lenny/文档/合同",
+            "/home/other/下载/a",
+            "/home/lenny/.config",
+            "/home/lenny/.local/share",
+            "/home/lenny/.ssh",
+            "/root/Documents",
+            "/Users/lenny/Library/Caches",
+            "/Volumes/Backup",
+            "/run/media/lenny/USB",
+        ] {
+            assert!(broad(wide, &own), "{wide}");
+        }
+        for fine in [
+            r"C:\Users\lenny\AppData\Local\Acme",
+            r"C:\Users\lenny\Documents\Acme\Cache",
+            r"C:\Users\lenny\.acme",
+            r"C:\Program Files\Acme",
+            r"D:\Daten\Dokumente\Acme\Cache",
+            r"D:\work\acme",
+            r"\\nas\share\work\cache",
+            "/home/lenny/.cache/acme",
+            "/home/lenny/.config/acme",
+            "/Users/lenny/Library/Caches/com.acme",
+            "/srv/acme",
+            "/run/media/lenny/USB/cache",
+        ] {
+            assert!(!broad(fine, &own), "{fine}");
+        }
+        assert!(!crate::paths::user_folders().is_empty() || cfg!(target_os = "linux"));
+    }
 
     #[test]
     fn braces_expand() {

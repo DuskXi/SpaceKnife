@@ -1,11 +1,13 @@
 //! Filter engine against an independent node-by-node reference evaluator on random trees (Python
 //! `test_filter_engine.py`).
 
+mod filter_support;
 mod view_support;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use filter_support::*;
 use sk_core::filter::classes::ClassMap;
 use sk_core::filter::{FilterContext, NameIndex, attr_flag, evaluate, tag_bit};
 use sk_protocol::filter::{AttrSet, FilterNormal};
@@ -14,231 +16,11 @@ use sk_store::testing::ext_of;
 use sk_store::{Entry, EntryBatch, Flags, Kind, NodeId, Nodes, Store};
 use view_support::PyRandom;
 
-const NOW: i64 = 1_800_000_000;
-const DAY: i64 = 86_400;
-const ROOT: &str = if cfg!(windows) {
-    "C:\\Data\\Scan Root"
-} else {
-    "/data/Scan Root"
-};
-
-const STEMS: &[&str] = &[
-    "a",
-    "B",
-    "notes",
-    "Temp",
-    "temp",
-    "x",
-    "Ä",
-    "ä",
-    "视频",
-    "Program Files",
-    "tmp",
-    "abc",
-    "Abc",
-];
-const EXTS: &[&str] = &[
-    "", ".txt", ".TXT", ".jpg", ".mp4", ".log", ".tar.gz", ".", ".Mp3", ".zip", ".ts", ".MTS",
-];
-const ATTRS: &[Flags] = &[
-    Flags::HIDDEN,
-    Flags::READONLY,
-    Flags::SYSTEM,
-    Flags::ARCHIVE,
-    Flags::COMPRESSED,
-    Flags::SPARSE,
-];
-
-fn build_random_store(seed: u64, max_nodes: usize) -> (Store, Vec<u8>) {
-    let mut rng = PyRandom::new(seed);
-    let store = Store::new();
-    {
-        let mut app = store.appender();
-        let root = app.add_root_dir(ROOT).unwrap();
-        let mut queue: std::collections::VecDeque<(NodeId, u32)> = [(root, 1)].into();
-        while let Some((d, depth)) = queue.pop_front() {
-            if app.len() >= max_nodes {
-                break;
-            }
-            let count = if depth < 7 {
-                rng.randint(4, 12)
-            } else {
-                rng.randint(0, 4)
-            };
-            let mut b = EntryBatch::new();
-            for slot in 0..count {
-                let mut r = rng.random();
-                if depth < 4 && slot < 2 {
-                    r = 0.0;
-                }
-                let kind = if r < 0.35 && depth < 7 {
-                    Kind::Dir
-                } else if r > 0.95 {
-                    Kind::Link
-                } else {
-                    Kind::File
-                };
-                let stem = *rng.choice(STEMS);
-                let mut name = if kind == Kind::Dir {
-                    stem.to_owned()
-                } else {
-                    let pre = if rng.random() < 0.05 {
-                        *rng.choice(&["", "."])
-                    } else {
-                        ""
-                    };
-                    format!("{pre}{stem}")
-                };
-                if kind != Kind::Dir {
-                    name.push_str(rng.choice(EXTS));
-                }
-                let mut flags = Flags::NONE;
-                for &f in ATTRS {
-                    if rng.random() < 0.2 {
-                        flags |= f;
-                    }
-                }
-                if kind == Kind::File && rng.random() < 0.05 {
-                    flags |= Flags::HARDLINK_DUP;
-                }
-                let size = if kind == Kind::Dir {
-                    0
-                } else {
-                    *rng.choice(&[0i64, 10, 4000, 4096, 5000, 1 << 20, 3 << 20, 50 << 20])
-                };
-                let mut times = [0u32; 3];
-                for t in &mut times {
-                    *t = if rng.random() < 0.05 {
-                        0
-                    } else {
-                        (NOW - *rng.choice(&[1i64, 2, 10, 40, 400, 800]) * DAY - 7) as u32
-                    };
-                }
-                let ext = if kind == Kind::File {
-                    app.ext_id(&ext_of(&name))
-                } else {
-                    0
-                };
-                b.push(Entry {
-                    flags,
-                    size,
-                    alloc: (size + 4095) / 4096 * 4096,
-                    mtime: times[0],
-                    ctime: times[1],
-                    atime: times[2],
-                    ext,
-                    ..Entry::new(name.as_bytes(), kind)
-                });
-            }
-            let first = app.ingest_listing(d, &b).unwrap();
-            for i in 0..count as NodeId {
-                if app.is_dir(first + i) {
-                    queue.push_back((first + i, depth + 1));
-                }
-            }
-        }
-    }
-    let n = store.len();
-    let mut tags = vec![0u8; n];
-    for _ in 0..40 {
-        let i = 1 + rng.randrange(n as u64 - 1) as usize;
-        tags[i] = *rng.choice(&[1u8, 2, 4, 8]);
-    }
-    (store, tags)
-}
-
-fn random_store(seed: u64) -> &'static (Store, Vec<u8>) {
-    use std::sync::OnceLock;
-    static S: [OnceLock<(Store, Vec<u8>)>; 4] = [const { OnceLock::new() }; 4];
-    S[seed as usize].get_or_init(|| {
-        let s = build_random_store(seed, 2500);
-        {
-            let r = s.0.read();
-            assert!(r.len() > 1500 && r.depths().iter().copied().max().unwrap() >= 5);
-        }
-        s
-    })
-}
-
 // --------------------------------------------------------------------------- reference
-
-fn variants(c: char) -> Vec<char> {
-    let mut out = vec![c];
-    let one = |mut it: std::iter::Peekable<std::vec::IntoIter<char>>| {
-        let x = it.next()?;
-        it.peek().is_none().then_some(x)
-    };
-    for v in [
-        one(c.to_lowercase().collect::<Vec<_>>().into_iter().peekable()),
-        one(c.to_uppercase().collect::<Vec<_>>().into_iter().peekable()),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if !out.contains(&v) {
-            out.push(v);
-        }
-    }
-    out
-}
-
-fn ref_glob(pattern: &str, name: &str) -> bool {
-    // None = '*', Some(None) = '?', Some(Some(c)) = literal
-    let p: Vec<char> = pattern.chars().collect();
-    let mut toks: Vec<Option<Option<char>>> = Vec::new();
-    let mut i = 0;
-    while i < p.len() {
-        if p[i] == '\\' && i + 1 < p.len() {
-            toks.push(Some(Some(p[i + 1])));
-            i += 2;
-            continue;
-        }
-        toks.push(match p[i] {
-            '*' => None,
-            '?' => Some(None),
-            c => Some(Some(c)),
-        });
-        i += 1;
-    }
-    let s: Vec<char> = name.chars().collect();
-    let mut memo = HashMap::new();
-    fn go(
-        t: usize,
-        k: usize,
-        toks: &[Option<Option<char>>],
-        s: &[char],
-        memo: &mut HashMap<(usize, usize), bool>,
-    ) -> bool {
-        if let Some(&v) = memo.get(&(t, k)) {
-            return v;
-        }
-        let v = if t == toks.len() {
-            k == s.len()
-        } else {
-            match toks[t] {
-                None => go(t + 1, k, toks, s, memo) || (k < s.len() && go(t, k + 1, toks, s, memo)),
-                Some(_) if k == s.len() => false,
-                Some(None) => go(t + 1, k + 1, toks, s, memo),
-                Some(Some(c)) => variants(c).contains(&s[k]) && go(t + 1, k + 1, toks, s, memo),
-            }
-        };
-        memo.insert((t, k), v);
-        v
-    }
-    go(0, 0, &toks, &s, &mut memo)
-}
 
 fn attrs_hold(flags: Flags, s: &AttrSet) -> bool {
     s.required.iter().all(|&a| flags.intersects(attr_flag(a)))
         && s.forbidden.iter().all(|&a| !flags.intersects(attr_flag(a)))
-}
-
-fn base_name(raw: &str) -> String {
-    let t = raw.trim_end_matches(['\\', '/']);
-    t.rsplit(|c| c == '/' || (cfg!(windows) && c == '\\'))
-        .next()
-        .unwrap_or("")
-        .to_owned()
 }
 
 fn reference(nodes: &Nodes, nf: &FilterNormal, now: i64, tags: &[u8]) -> Vec<bool> {

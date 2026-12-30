@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::compare::CompareDirection;
-use crate::filter::{FilterDiagnostic, TagColor};
+use crate::filter::{FilterDiagnostic, FilterSyntax, TagColor};
 use crate::macros::{const_str, str_enum};
 use crate::validate::{self as v, Validate, ValidationResult};
 
@@ -52,6 +52,19 @@ pub mod columns {
     pub const TONE: (&str, Dtype) = ("tone", Dtype::U1);
     pub const BRANCH: (&str, Dtype) = ("branch", Dtype::U1);
     pub const NAME_LEN: (&str, Dtype) = ("name_len", Dtype::U4);
+    /// The class that takes the most of the row on each level of `classes.tree`, by its place in
+    /// the list of that level ([`crate::class_tree::NO_KIND`]: none), and its percent of the row's
+    /// bytes. A file is all of one class. Each level is worked out by itself.
+    pub const TOP: (&str, Dtype) = ("top", Dtype::U1);
+    pub const TOP_SHARE: (&str, Dtype) = ("top_share", Dtype::U1);
+    pub const MID: (&str, Dtype) = ("mid", Dtype::U1);
+    pub const MID_SHARE: (&str, Dtype) = ("mid_share", Dtype::U1);
+    pub const DETAIL: (&str, Dtype) = ("detail", Dtype::U1);
+    pub const DETAIL_SHARE: (&str, Dtype) = ("detail_share", Dtype::U1);
+    /// The known place the row is a folder of: 1 + its place in `FrameInfo.known`; 0: none.
+    pub const PLACE: (&str, Dtype) = ("place", Dtype::U2);
+    /// Which folder of the place it is (`PART_*` bits); neither: one in between.
+    pub const PLACE_PART: (&str, Dtype) = ("place_part", Dtype::U1);
     /// Compare views only.
     pub const DELTA: (&str, Dtype) = ("delta", Dtype::I8);
     /// Compare views only.
@@ -79,6 +92,10 @@ pub mod columns {
     pub const KIND_FREE: u8 = 6;
     pub const KIND_UNKNOWN: u8 = 7;
 
+    /// `place_part` bits: the outermost folder of the place, and the innermost.
+    pub const PART_FIRST: u8 = 1;
+    pub const PART_LAST: u8 = 2;
+
     /// `label` bits.
     pub const LABEL_NAME: u8 = 1;
     pub const LABEL_SIZE: u8 = 2;
@@ -96,6 +113,15 @@ pub mod columns {
     pub const FLAG_SCANNING: u16 = 64;
     pub const FLAG_IN_TRASH: u16 = 128;
     pub const FLAG_TRASH_ROOT: u16 = 256;
+    /// a folder a cloud service keeps in sync (the top one)
+    pub const FLAG_SYNCED: u16 = 512;
+    /// a file whose contents are only online (with FLAG_SYNCED: part of them is here), or a folder
+    /// not entered because it is
+    pub const FLAG_ONLINE: u16 = 1024;
+    /// another drive is mounted here; the scan did not go in
+    pub const FLAG_NOT_ENTERED: u16 = 2048;
+    /// a drive that is not this computer's is mounted here
+    pub const FLAG_AWAY: u16 = 4096;
 
     /// `cls` of a block in no one class.
     pub const CLS_NONE: u8 = 255;
@@ -301,6 +327,8 @@ pub struct ViewFilterParams {
     pub view_id: String,
     pub text: String,
     #[serde(default)]
+    pub syntax: FilterSyntax,
+    #[serde(default)]
     pub cursor: Option<u32>,
 }
 
@@ -349,6 +377,52 @@ impl Validate for ViewRevealParams {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewNodeParams {
+    pub view_id: String,
+    /// A node of the view's scan (not an aggregate block's key)
+    pub node: u32,
+    /// The numbering it was read in (FrameInfo.generation)
+    pub generation: u64,
+}
+
+impl Validate for ViewNodeParams {
+    fn validate(&self) -> ValidationResult {
+        check_view_id(&self.view_id)
+    }
+}
+
+/// Whether a folder is in the setting treemap.hidden_folders (「不再隐藏这个文件夹」), can be
+/// added (「在画面中隐藏这个文件夹」), or why neither (UI-W5-53).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct HiddenFolderInfo {
+    /// The entries of the list that name this folder, as written; any: it is listed
+    pub listed: Vec<String>,
+    /// What hiding it adds to the list (its path); "" when it is listed or can't be hidden
+    pub path: String,
+    /// Why it can't be hidden (interface language); "" when it can or is listed
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewHideFolderParams {
+    pub view_id: String,
+    /// A folder of the view's scan
+    pub node: u32,
+    /// The numbering it was read in (FrameInfo.generation): in another one it is something else
+    pub generation: u64,
+    /// True adds it to treemap.hidden_folders; false takes out the entries that name it
+    pub hide: bool,
+}
+
+impl Validate for ViewHideFolderParams {
+    fn validate(&self) -> ValidationResult {
+        check_view_id(&self.view_id)
+    }
+}
+
 fn default_results_limit() -> u32 {
     100
 }
@@ -373,6 +447,85 @@ impl Validate for ViewResultsParams {
     }
 }
 
+/// What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition
+/// (`class_id`, `filter`, `tag`, `purpose`: all that are given), what holds for it, in those or anywhere; or
+/// the block of the `free` or `unknown` space.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewLitParams {
+    pub view_id: String,
+    #[serde(default)]
+    pub nodes: Option<Vec<u32>>,
+    /// The numbering `nodes` were read in; needed with them
+    #[serde(default)]
+    pub generation: Option<u64>,
+    #[serde(default)]
+    pub paths: Option<Vec<String>>,
+    #[serde(default)]
+    pub class_id: Option<String>,
+    #[serde(default)]
+    pub filter: Option<String>,
+    #[serde(default)]
+    pub syntax: FilterSyntax,
+    #[serde(default)]
+    pub tag: Option<TagColor>,
+    /// What the files are for: the `purpose` of a group of `tree.purposes`, sorted as there for each of the places (none: for the whole scan)
+    #[serde(default)]
+    pub purpose: Option<String>,
+    /// `free` or `unknown`; alone
+    #[serde(default)]
+    pub special: String,
+}
+
+impl Validate for ViewLitParams {
+    fn validate(&self) -> ValidationResult {
+        check_view_id(&self.view_id)?;
+        let n = self.nodes.as_ref().map_or(0, Vec::len);
+        let p = self.paths.as_ref().map_or(0, Vec::len);
+        v::int_range("nodes", n.max(p), 0, 10_000)
+    }
+}
+
+/// Which blocks of the picture that is. Nothing in the view has changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ViewLit {
+    pub generation: u64,
+    /// The keys of the blocks that are it
+    pub nodes: Vec<u32>,
+    /// It is a part of these
+    pub inside: Vec<LitPart>,
+    /// The picture shows so many levels
+    pub levels: u32,
+    /// So many of the places are in the scan, but not in the folder that the picture shows
+    pub outside: u32,
+    /// And so many are not in the scan
+    pub missing: u32,
+    /// Allocated bytes of all of it, and of what is in those blocks
+    pub total: i64,
+    pub seen: i64,
+    /// And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown
+    #[serde(default)]
+    pub hidden: i64,
+}
+
+/// A block that something is a part of.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LitPart {
+    /// The block's key: a file or folder, some that share a block («+152 items»), or the folder
+    /// that the picture shows
+    pub key: u32,
+    /// Of the block's size, 0 to 1
+    pub part: f64,
+    /// So many levels below the picture's folder it is (the deepest of several); 0: not said
+    #[serde(default)]
+    pub level: u32,
+    /// The one file or folder that it is, with its allocated bytes; "" for more than one
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub size: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Crumb {
     pub key: u32,
@@ -383,12 +536,18 @@ pub struct Crumb {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FilterInfo {
     pub text: String,
+    #[serde(default)]
+    pub syntax: FilterSyntax,
     pub active: bool,
     /// The text has errors; the previous valid filter is still shown
     pub stale: bool,
     pub mode: FilterModeName,
     #[serde(default)]
     pub files: i64,
+    /// Everything syntax: the folders that match (by name, or a `folder:` condition); what is in
+    /// them counts in `files`
+    #[serde(default)]
+    pub folders: i64,
     #[serde(default)]
     pub alloc: i64,
     #[serde(default)]
@@ -501,6 +660,11 @@ pub struct FrameRoot {
     /// Compare views only
     #[serde(default)]
     pub dstat: Option<u8>,
+    /// As the columns `place` and `place_part`
+    #[serde(default)]
+    pub place: u16,
+    #[serde(default)]
+    pub place_part: u8,
 }
 
 fn treemap() -> String {
@@ -555,6 +719,13 @@ pub struct FrameInfo {
     /// that answer with the view's state
     #[serde(default)]
     pub hidden_folders: u32,
+    /// `ClassTree.version` the columns top, mid and detail belong to: another one than
+    /// `classes.tree` gave, ask for it again
+    #[serde(default)]
+    pub class_tree: u64,
+    /// The known places drawn in this frame (the column `place`)
+    #[serde(default)]
+    pub known: Vec<crate::known::KnownPlace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

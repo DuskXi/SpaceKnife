@@ -316,6 +316,44 @@ pub fn set_active(table: Arc<ClassTable>) {
     VERSION.fetch_add(1, Ordering::AcqRel);
 }
 
+/// An extension pack's colours for built-in classes: id → (dark theme, light theme), `#RRGGBB`.
+pub type Paint = std::collections::BTreeMap<String, (String, String)>;
+
+static PAINT: RwLock<Paint> = RwLock::new(Paint::new());
+
+/// Colours laid over the classes the user has not coloured (docs/plugins.md, section 3); true when
+/// they changed. The table itself, and so the editor and the user's file, stays as it was.
+pub fn set_paint(paint: Paint) -> bool {
+    let mut g = PAINT.write();
+    if *g == paint {
+        return false;
+    }
+    *g = paint;
+    VERSION.fetch_add(1, Ordering::AcqRel);
+    true
+}
+
+/// `classes` with [`set_paint`]'s colours where the user chose none.
+pub fn painted(classes: &[FilterClassInfo]) -> std::borrow::Cow<'_, [FilterClassInfo]> {
+    let paint = PAINT.read();
+    if paint.is_empty() {
+        return classes.into();
+    }
+    classes
+        .iter()
+        .map(|c| match paint.get(&c.id) {
+            Some((dark, light)) if c.color.is_empty() && c.color_light.is_empty() => {
+                FilterClassInfo {
+                    color: dark.clone(),
+                    color_light: light.clone(),
+                    ..c.clone()
+                }
+            }
+            _ => c.clone(),
+        })
+        .collect()
+}
+
 /// The table's classes as the interface shows them (built-in names in its language, M7.5).
 pub fn shown(table: &ClassTable) -> Vec<FilterClassInfo> {
     let lang = i18n::language();
@@ -657,7 +695,7 @@ mod tests {
             for e in &c.extensions {
                 assert!(
                     e.chars()
-                        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit()),
+                        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-'),
                     "{e}"
                 );
             }

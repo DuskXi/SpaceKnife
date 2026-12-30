@@ -146,6 +146,10 @@ test("the light theme sets every colour itself", () => {
 const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
 const SAME_AS_DARK = new Set([
   ...["audio", "doc", "exec", "game", "image", "video"].map((c) => `treemap.class.${c}`),
+  // teal programs: a mid-tone as the green they have else
+  "treemap.classTeal.file.exec",
+  "treemap.diff.stripe.onDark",
+  "treemap.diff.stripe.onLight",
   "treemap.dot.onDark",
   "treemap.dot.onLight",
   ...["dark", "darkSub", "light", "lightSub"].map((k) => `treemap.label.${k}`),
@@ -254,6 +258,13 @@ function chromePairs(T) {
   for (const st of ["success", "warning", "danger", "growth"]) {
     for (const s of SURFACES.slice(0, 6)) rows.push(pair(`status.${st} on bg.${s}`, c[`status.${st}`], c[`bg.${s}`], 4.5));
   }
+  // drives and folders that are not (only) this computer's: as text, and on the 12 % of it a card's
+  // icon and label sit on (app.css .place)
+  for (const p of ["net", "cloud", "other"]) {
+    const color = c[`place.${p}`];
+    for (const s of SURFACES.slice(0, 6)) rows.push(pair(`place.${p} on bg.${s}`, color, c[`bg.${s}`], 4.5));
+    for (const s of ["panel", "overlay", "raised"]) rows.push(pair(`place.${p} on its 12% / bg.${s}`, color, tint(color, 12, c[`bg.${s}`]), 4.5));
+  }
   // the warning's tints are of its fill (bright yellow in both themes) mixed into warningBase (none in
   // the dark theme, an opaque light yellow in the light one), its text is status.warning
   const fill = c["status.warningFill"];
@@ -331,6 +342,8 @@ function treemapPairs(T) {
   for (const f of [...frames, ...range(0, 4).map((k) => `treemap.level.${k}.headerBg`)]) rows.push(pair(`state.flash on ${f}`, T["treemap.state.flash"], T[f], 3.0));
   for (const f of frames) {
     rows.push(pair(`accent.default 90% on ${f}`, over(`${T["color.accent.default"]}E6`, T[f]), T[f], 3.0));
+    // the edge of a synced folder, and of what a scan did not enter
+    for (const p of ["net", "cloud", "other"]) rows.push(pair(`place.${p} on ${f}`, T[`color.place.${p}`], T[f], 3.0));
     rows.push(pair(`trash.outline on trash.veil over ${f}`, T["treemap.trash.outline"], over(T["treemap.trash.veil"], T[f]), 3.0));
   }
   // the selection: the white ring or the dark ring outside it, whichever stands out more; the hover
@@ -349,9 +362,14 @@ function treemapPairs(T) {
 
 const LABELLED = [
   ...CLASSES.map((c) => `treemap.class.${c}`),
+  ...CLASSES.flatMap((c) => range(1, 5).map((i) => `treemap.classShade.${c}.${i}`)),
+  ...CLASSES.map((c) => `treemap.classFold.${c}`),
+  ...["file", "fold"].flatMap((k) => ["exec", "data"].map((c) => `treemap.classTeal.${k}.${c}`)),
+  ...["game", "doc"].map((c) => `treemap.classOne.file.${c}`),
   "treemap.collapsed",
   ...range(0, 4).map((i) => `treemap.diff.grow.${i}`),
   ...range(0, 3).map((i) => `treemap.diff.shrink.${i}`),
+  ...range(0, 3).map((i) => `treemap.diff.move.${i}`),
   ...range(0, 5).map((i) => `treemap.time.${i}`),
   ...range(1, 9).flatMap((slot) => range(1, 5).map((tier) => `visual.branch.${slot}.${tier}`)),
   "visual.branch.neutral",
@@ -405,11 +423,24 @@ for (const theme of g.THEMES) {
         "visual.branch.neutral",
         ...range(0, 4).map((i) => `treemap.diff.grow.${i}`),
         ...range(0, 3).map((i) => `treemap.diff.shrink.${i}`),
+        ...range(0, 3).map((i) => `treemap.diff.move.${i}`),
         "treemap.collapsed",
       ];
       for (const key of litKeys) checks.push([`${key} lit`, ink(T[key])[0], over(T["visual.haloOverlay"], T[key])]);
       const low = checks.filter(([, fg, bg]) => contrast(fg, bg) < 4.5).map(([what]) => what).sort();
       assert.deepEqual(low, theme === "dark" ? [...DARK_SHORT].sort() : []);
+    });
+
+    test("stripes on moved blocks leave their labels readable", () => {
+      // dark stripes under light ink, light ones under dark ink (treemap/paint.ts fillStripes)
+      for (const i of range(0, 3)) {
+        const fill = T[`treemap.diff.move.${i}`];
+        const light = contrast(fill, T["treemap.label.light"]) >= contrast(fill, T["treemap.label.dark"]);
+        const ink = T[light ? "treemap.label.light" : "treemap.label.dark"];
+        const striped = over(T[light ? "treemap.diff.stripe.onDark" : "treemap.diff.stripe.onLight"], fill);
+        assert.ok(contrast(ink, striped) >= contrast(ink, fill), `${theme} ${i}`);
+        assert.ok(contrast(striped, fill) > 1.1, `${theme} ${i}: the stripes are seen`);
+      }
     });
 
     test("fills are distinct", () => {
@@ -422,6 +453,9 @@ for (const theme of g.THEMES) {
       const fills = ids.map((id) => T[`treemap.class.${id}`]);
       assert.ok(fills.every(Boolean));
       assert.equal(new Set(fills).size, fills.length);
+      const shades = ids.flatMap((id) => range(1, 5).map((i) => T[`treemap.classShade.${id}.${i}`]));
+      assert.ok(shades.every(Boolean));
+      assert.equal(new Set([...fills, ...shades]).size, 50);
       const branch = new Set(range(1, 9).flatMap((slot) => range(1, 5).map((tier) => T[`visual.branch.${slot}.${tier}`])));
       assert.equal(branch.size, 32);
       assert.equal(T["visual.center.bg"], T["treemap.level.0.headerBg"]);
@@ -433,4 +467,55 @@ test("visualization icons", () => {
   const [, icons] = g.loadIcons();
   for (const name of ["vizTreemap", "vizFlame", "vizFlamePolar"]) assert.ok(icons.has(name), name);
   assert.ok(existsSync(join(g.BUILD, "icons", "viz-flame-polar.svg")));
+});
+
+// --------------------------------------------------------------------------- the plugins' style sheet
+
+/** Its variables, for a theme. */
+function pluginVariables(css, theme) {
+  const block = (start) => css.slice(css.indexOf(start) + start.length, css.indexOf("}", css.indexOf(start)));
+  const read = (text) => [...text.matchAll(/^\s*(--sk-[a-z0-9-]+): (.+);$/gm)].map(([, name, v]) => [name.slice(5), v]);
+  const all = Object.fromEntries([...read(block(":where(:root) {")), ...(theme === "dark" ? read(block(':where([data-theme="dark"]) {')) : [])]);
+  return { ...all, focus: all.accent };
+}
+
+describe("design/plugin.css", () => {
+  const css = g.emitPluginCss(g.loadThemes());
+
+  test("no name goes away: plugins that people have use them", () => {
+    const variables = `bg canvas surface sunken hover active selected text text-muted text-off line border accent on-accent focus danger warning success increase decrease moved
+      chart-1 chart-2 chart-3 chart-4 chart-5 chart-6 chart-rest class-video class-image class-audio class-archive class-exec class-doc class-game class-code class-data class-other
+      age-0 age-1 age-2 age-3 age-4 font font-mono size-small size-label size-body size-title size-heading space-xs space-s space-m space-l space-xl radius radius-small radius-large shadow`.split(/\s+/);
+    assert.deepEqual(variables.filter((v) => !(v in pluginVariables(css, "light"))), []);
+    const classes = `page button primary plain small link icon-button input switch tabs card list table number tag note warning danger progress bar swatch path empty muted mono`.split(" ");
+    assert.deepEqual(classes.filter((c) => !new RegExp(`\\.sk-${c}(?![a-z-])`).test(css)), []);
+    // what one element is told, and what v1.js says on the root
+    for (const name of ["--sk-value", "--sk-color"]) assert.match(css, new RegExp(`@property ${name} \\{[^}]*inherits: false`));
+    for (const name of ['data-motion="less"', 'data-accent="lime"', 'data-theme="dark"']) assert.ok(css.includes(name), name);
+  });
+
+  test("nothing without a class, and nothing that is hard to override", () => {
+    const rules = css.replace(/@property[^}]*\}/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+    const selectors = [...rules.matchAll(/(?:^|[{}])\s*([^{}@]+?)\s*\{/g)].map((m) => m[1]);
+    assert.ok(selectors.length > 40, String(selectors.length));
+    for (const s of selectors) assert.match(s, /^:where\(.*\)(::after|::placeholder)?(, :where\(.*\)(::after)?)*$/, s);
+  });
+
+  for (const theme of ["light", "dark"])
+    test(`can be read, ${theme}`, () => {
+      const v = pluginVariables(css, theme);
+      const rows = ["bg", "surface"].flatMap((bg) => [
+        ...["text", "text-muted", "danger", "warning", "success"].map((c) => pair(`${c} on ${bg}`, v[c], v[bg], 4.5)),
+        ...["increase", "decrease", "moved", "focus", ...[1, 2, 3, 4, 5, 6].map((n) => `chart-${n}`)].map((c) => pair(`${c} on ${bg}`, v[c], v[bg], 3)),
+      ]);
+      rows.push(pair("a primary button", v["on-accent"], v.accent, 4.5));
+      assert.deepEqual(rows.filter(([, is, need]) => !(is >= need)), []);
+    });
+
+  test("a token that isn't there is an error", () => {
+    const wrong = (line) => g.emitPluginCss(g.loadThemes(), `@variables {\n${line}\n}\n:where(.a) { color: var(--sk-bg); }\n`);
+    assert.throws(() => wrong("  bg: {color.nope};"), /no token/);
+    assert.throws(() => wrong("  other: #112233;"), /not in @variables/);
+    assert.throws(() => wrong("  bg: #112233;\n  bg: #112233;"), /twice/);
+  });
 });

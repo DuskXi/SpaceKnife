@@ -133,6 +133,8 @@ export function frameInfo(patch: Partial<FrameInfo> = {}): FrameInfo {
     geometry: null,
     height: 100,
     hidden_folders: 0,
+    class_tree: 0,
+    known: [],
     layout: "drawlist.v1",
     layout_ms: 0.4,
     reason: "open",
@@ -308,6 +310,8 @@ function rootOf(tree: SceneNode): FrameRoot {
     branch: 0,
     delta: tree.delta === undefined ? null : Number(tree.delta),
     dstat: tree.dstat ?? null,
+    place: 0,
+    place_part: 0,
   };
 }
 
@@ -437,4 +441,16 @@ export class PathRecorder implements PathSink {
     }
     return out;
   }
+}
+
+/** Deterministic pseudo-random numbers in [0, 1). */
+export function random(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }

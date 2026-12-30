@@ -649,14 +649,20 @@ pub fn summary(
             ));
         }
         lines.push(line);
+        if let Some(away) = away_line(vol) {
+            lines.push(away);
+        }
+        let service = sk_core::cloud::sync_folders().service_of(&root.path.to_string_lossy());
+        if !service.is_empty() {
+            lines.push(Text::plain(&tr!(
+                "由 {service} 同步：在这里删掉，云端和其他设备上也会删掉",
+                service = service
+            )));
+        }
     }
+    lines.extend(online_line(scanner));
     if result.errors > 0 {
-        let denied = i18n::plural(
-            result.errors,
-            "{count} 个文件夹无法访问",
-            "1 folder couldn't be accessed",
-            &[("count", Arg::from(result.errors))],
-        );
+        let denied = tr!("{count} 个文件夹无法访问", count = result.errors);
         let example = result.denied.first().cloned().unwrap_or_default();
         lines.push(fill(
             t("{denied}（已计入未知空间），例如 {example}"),
@@ -676,13 +682,50 @@ pub fn summary(
             .is_some_and(|v| v.fs_type.to_uppercase() == "NTFS")
     });
     if !method.mft && ntfs {
-        // hard scan on Windows: explain the accounting limits honestly
+        // hard scan on Windows: what it can't see
         lines.push(Text::styled(
-            t("说明：这是硬扫描。NTFS 的硬链接按每个链接计入，占用按簇推算；扫整个本地 NTFS 卷时加 --mft 改用 MFT 快速扫描，会给出精确值（需要管理员权限）。"),
+            t("说明：这是硬扫描。扫整个本地 NTFS 卷时可以加 --mft 改用 MFT 快速扫描，无权访问的文件夹和 NTFS 元数据也会算进来（需要管理员权限）。"),
             MUTED,
         ));
     }
     join_lines(lines)
+}
+
+/// Where a drive that is not this computer's has its data; None for this computer's own.
+fn away_line(vol: &sk_core::volume::VolumeInfo) -> Option<Text> {
+    use sk_protocol::place::PlaceKind;
+    let kind = match vol.place {
+        PlaceKind::Local => return None,
+        PlaceKind::Lan => t("局域网"),
+        PlaceKind::Network => t("网络盘"),
+        PlaceKind::Cloud => t("云盘"),
+        PlaceKind::Host => t("宿主机共享"),
+        PlaceKind::Other => t("程序提供的盘"),
+    };
+    let more = [vol.service.as_str(), vol.remote_path.as_str()];
+    let more: Vec<&str> = more.into_iter().filter(|s| !s.is_empty()).collect();
+    let mut what = kind.to_owned();
+    if !more.is_empty() {
+        what = format!("{what} · {}", more.join(" · "));
+    }
+    Some(fill(
+        t("不在这台电脑上：{what}"),
+        Style::NONE,
+        &[("what", Text::styled(&what, WARN))],
+    ))
+}
+
+/// Files whose contents are only online: they take no space here.
+fn online_line(scanner: &Scanner) -> Option<Text> {
+    let r = scanner.store().read();
+    let sum = sk_store::subtree::summarize(&r, 0, |_| 0, 1, 0, None, 1 << 16).ok()?;
+    (sum.online_files > 0).then(|| {
+        Text::plain(&tr!(
+            "{n} 个文件在云端，{size} 不占本机空间",
+            n = sum.online_files,
+            size = fmt::size(sum.online_bytes as f64)
+        ))
+    })
 }
 
 fn join_lines(lines: Vec<Text>) -> Text {
@@ -894,7 +937,8 @@ pub fn top_table(r: &Nodes, node: NodeId, limit: usize, depth: usize, title: &st
     table
 }
 
-/// The `limit` largest files of the whole store (by allocation; ties: the earlier node first).
+/// The `limit` largest files of the whole store (by allocation; ties: the earlier node first). A
+/// file with several hard links is there once, by the name that counts.
 pub fn largest(r: &Nodes, limit: usize) -> Vec<NodeId> {
     if limit == 0 {
         return Vec::new();
@@ -906,7 +950,7 @@ pub fn largest(r: &Nodes, limit: usize) -> Vec<NodeId> {
     let mut heap: BinaryHeap<std::cmp::Reverse<(i64, std::cmp::Reverse<NodeId>)>> =
         BinaryHeap::with_capacity(limit + 1);
     for (i, (&k, &a)) in kinds.iter().zip(allocs).enumerate() {
-        if k != file {
+        if k != file || r.flags(i as NodeId).intersects(Flags::HARDLINK_DUP) {
             continue;
         }
         let key = (a, std::cmp::Reverse(i as NodeId));
@@ -1060,14 +1104,10 @@ pub fn snapshot_list() -> i32 {
         ]);
     }
     out.table(&table);
-    let total = i18n::plural(
-        found.len() as i64,
+    let total = tr!(
         "共 {count} 个快照，位于 {folder}",
-        "1 snapshot in {folder}",
-        &[
-            ("count", Arg::from(found.len())),
-            ("folder", Arg::from(&folder)),
-        ],
+        count = found.len(),
+        folder = &folder
     );
     out.text(&Text::styled(&total, MUTED));
     out.flush();
@@ -1101,15 +1141,11 @@ pub fn snapshot_show(file: &Path, top: usize, depth: usize) -> i32 {
     };
     let r = store.read();
     let items = header.node_count as i64 - 1;
-    let line = i18n::plural(
-        items,
+    let line = tr!(
         "保存于 {time} · {items} 项 · {size}",
-        "Saved {time} · 1 item · {size}",
-        &[
-            ("time", Arg::from(local_minutes(header.created_at))),
-            ("items", Arg::from(fmt::count(items))),
-            ("size", Arg::from(fmt::size(r.tot_alloc(0) as f64))),
-        ],
+        time = local_minutes(header.created_at),
+        items = fmt::count(items),
+        size = fmt::size(r.tot_alloc(0) as f64)
     );
     let name = file
         .file_name()

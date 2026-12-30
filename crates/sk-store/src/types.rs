@@ -339,6 +339,8 @@ pub struct EntryBatch {
     pub ctime: Vec<u32>,
     pub atime: Vec<u32>,
     pub ino: Vec<u64>,
+    /// 0 (only for [`crate::mutate::relist`]): the listing gives a file's id but not how many
+    /// names it has
     pub nlink: Vec<u16>,
 }
 

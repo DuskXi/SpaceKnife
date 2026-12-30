@@ -1,6 +1,9 @@
 // Compare mode (W6): colour tiers of a change, shared by the treemap, the legend and the lists.
 
+import { DStat } from "@/visual/frame";
+
 import { getUnitBase } from "./format";
+import { t } from "./i18n";
 import { palette } from "./theme";
 
 /** Lower bounds of tiers 1, 2 and 3 in bytes (tier 0 below the first). */
@@ -35,6 +38,48 @@ export function tierOf(abs: number, tiers: Tiers): number {
 export const growColors = (): string[] => [0, 1, 2, 3].map((i) => (palette().treemap.diff.grow as Record<string, string>)[String(i)]!);
 /** The shrinkage tiers' colours in the theme on screen, smallest change first. */
 export const shrinkColors = (): string[] => [0, 1, 2].map((i) => (palette().treemap.diff.shrink as Record<string, string>)[String(i)]!);
+
+/** The colours of what moved in the theme on screen, the smallest first: as many tiers as shrinkage. */
+export const moveColors = (): string[] => [0, 1, 2].map((i) => (palette().treemap.diff.move as Record<string, string>)[String(i)]!);
+/** The colour of what moved, by its size (it neither grew nor shrank). */
+export const moveColor = (bytes: number, tiers: Tiers): string => moveColors()[Math.min(tierOf(Math.abs(bytes), tiers), 2)]!;
+
+/** It moved, or most of what changed in it did (the `dstat` column). */
+export const isMoved = (dstat: number | null | undefined): boolean => dstat != null && dstat >= DStat.MOVED_OUT;
+
+export type ChangeBadge = "new" | "deleted" | "away" | "here";
+/** The badge of a row that is on one side only, or moved. */
+export function badgeOf(dstat: number | null | undefined): ChangeBadge | null {
+  switch (dstat) {
+    case DStat.NEW:
+      return "new";
+    case DStat.DELETED:
+      return "deleted";
+    case DStat.MOVED_OUT:
+      return "away";
+    case DStat.MOVED_IN:
+      return "here";
+    default:
+      return null;
+  }
+}
+
+export const badgeText = (badge: ChangeBadge): string => ({ new: t("新增"), deleted: t("已删除"), away: t("搬走"), here: t("搬来") })[badge];
+/** Room a badge takes at the end of a line, in CSS px (its text is measured when it is drawn). */
+export const badgeRoom = (badge: ChangeBadge): number => [...badgeText(badge)].reduce((w, c) => w + (c > "\u2e7f" ? 10 : 6), 18);
+
+/** The badge of a row in its picture: what went along with its folder says nothing more than the
+ * folder does. `up`: the row of its folder, -1 at the top. */
+export function rowBadge(dstat: Uint8Array | null | undefined, row: number, up: number): ChangeBadge | null {
+  const st = dstat?.[row];
+  return up >= 0 && isMoved(st) && dstat![up] === st ? null : badgeOf(st);
+}
+
+/** The number on a block: its signed net change; where things only moved about inside it, how much
+ * that was. */
+export function changeText(delta: number, size: number, dstat: number | null | undefined, formatDelta: (bytes: number) => string, formatSize: (bytes: number) => string): string {
+  return delta === 0 && isMoved(dstat) ? formatSize(size) : formatDelta(delta);
+}
 
 /** Growth: four tiers, the biggest change the most prominent; shrinkage: three (≥ 3 GB share the
  * last), UI-W6-14. */

@@ -15,7 +15,7 @@
 
 use std::any::Any;
 use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -255,21 +255,72 @@ fn walk_with(
 ) -> Result<Summary, sk_store::StoreError> {
     let n = classes.len().max(1);
     let mut base = |id: NodeId| class_index(classes, nodes, id, true);
-    summarize(
+    let (stop, mut round) = (crate::aside::here(), 0usize);
+    let tree = &classes.kinds.tree;
+    let mut details = vec![(0i64, 0i64); tree.details()];
+    let mut out = summarize(
         nodes,
         node,
-        |id| class_index(classes, nodes, id, by_ext),
+        |id| {
+            stop.check_at(round);
+            round += 1;
+            let c = class_index(classes, nodes, id, by_ext);
+            let d = classes.detail_as(nodes, id, c as u8);
+            if let Some(d) = details.get_mut(d as usize) {
+                *d = (d.0 + 1, d.1 + nodes.alloc(id));
+            }
+            c
+        },
         n,
         top,
         if by_ext { None } else { Some(&mut base) },
         WALK_CHUNK,
-    )
+    )?;
+    out.details = details;
+    Ok(out)
+}
+
+/// A summary's files on every level of the class tree, largest first.
+pub fn levels(classes: &Classes, s: &Summary) -> sk_protocol::class_tree::ClassLevels {
+    use sk_protocol::class_tree::{ClassLevels, LevelStat};
+    let tree = &classes.kinds.tree;
+    let mut mids = vec![(0i64, 0i64); tree.mids()];
+    let mut tops = vec![(0i64, 0i64); tree.tops()];
+    for (d, &(files, bytes)) in s.details.iter().enumerate().take(tree.details()) {
+        for sum in [
+            &mut mids[tree.mid_of(d as u8)],
+            &mut tops[tree.top_of(d as u8)],
+        ] {
+            *sum = (sum.0 + files, sum.1 + bytes);
+        }
+    }
+    let list = |of: &[(i64, i64)]| {
+        let mut out: Vec<LevelStat> = of
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.0 > 0)
+            .map(|(i, &(files, bytes))| LevelStat {
+                index: i as u32,
+                files,
+                bytes,
+            })
+            .collect();
+        out.sort_by_key(|s| (std::cmp::Reverse((s.bytes, s.files)), s.index));
+        out
+    };
+    ClassLevels {
+        version: tree.version,
+        tops: list(&tops),
+        mids: list(&mids),
+        details: list(&s.details),
+    }
 }
 
 fn attempt<T>(f: impl FnOnce() -> Result<T, sk_store::StoreError>) -> Result<T, Failure> {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(Failure::error(e)),
+        Err(p) if crate::aside::is_stop(&*p) => resume_unwind(p),
         Err(p) => Err(Failure::panic(&*p)),
     }
 }

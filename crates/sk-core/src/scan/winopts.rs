@@ -3,6 +3,8 @@
 //!
 //! * [`listed_alloc`]: files on local NTFS, ReFS and WinBtrfs volumes take their size on disk
 //!   from their listing entries (`SPACEKNIFE_WIN_LISTED_ALLOC=0`: estimated from the size).
+//! * `SPACEKNIFE_WIN_BTRFS_LINKS=1` (read by the scanner for each root): hard links count once on
+//!   WinBtrfs volumes too (`RootOptions::btrfs_ids`).
 //! * [`apply_env`]: `SPACEKNIFE_WIN_SKIP_FINAL=1`, `SPACEKNIFE_WIN_DOT_CHECK=1` turn on
 //!   `skip_final` / `dot_check`; `SPACEKNIFE_WIN_KEEP_WHERE_UPDATED=0` turns off
 //!   `keep_where_updated`. `0`, `false`, `no`, `off` (any case) are off, any other non-empty value
@@ -40,7 +42,9 @@ pub fn listed_alloc(volume: Option<&VolumeInfo>) -> ListedAlloc {
 
 fn listed_alloc_with(volume: Option<&VolumeInfo>, windows: bool, enabled: bool) -> ListedAlloc {
     match volume {
-        Some(v) if windows && enabled && !v.is_remote => ListedAlloc::from_fs_name(&v.fs_type),
+        Some(v) if windows && enabled && !v.is_remote && !v.place.away() => {
+            ListedAlloc::from_fs_name(&v.fs_type)
+        }
         _ => ListedAlloc::Off,
     }
 }

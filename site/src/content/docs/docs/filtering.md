@@ -11,6 +11,10 @@ The filter box picks out files by name, folder, size, age, file class, tag and a
 
 That expression finds videos larger than 1 GB that nobody has modified for more than a year.
 
+:::tip[A second syntax]
+This page describes the SpaceSniffer style. The funnel at the left of the box switches to the [Everything style](../filtering-everything/), where a space means "and" and a word finds every name that contains it: `video: size:>1gb dm:<last1year`.
+:::
+
 ## Quick reference
 
 | Expression | Finds |
@@ -156,7 +160,17 @@ Write `[prefix] operator number unit`, for example `m<7d` or `c>1y`. A date cond
 | Data | `data`, `数据/模型`, `数据`, `模型`, `Datasets`, `Models`, `Databases` |
 | Other | `other`, `其他`, `Others`, `Unclassified` |
 
-- A class matches by extension: the part of the name after the last dot. A leading dot does not count, so `.bashrc` has no extension. For `ts` and `mts` the size also counts, splitting them into Video and Code: see [the built-in classes](../tags-classes/#the-built-in-classes). In a game, a project and other recognised folders, the folder decides: `:class:games` finds the videos inside games, `:class:video` doesn't. See [Classes by folder](../tags-classes/#classes-by-folder).
+For one group, language or format of a class, add `/` and its name (as in the legend and on the **Classes** page, see [Class detail](../visualizations/#class-detail)):
+
+| Condition | Matches |
+|---|---|
+| `:class:code/source` | Source code, without build output and packages |
+| `:class:code/rust` | Rust source files |
+| `:class:image/png;>5mb` | PNG files over 5 MB |
+
+Click a row on the **Classes** page and the filter box is filled in like this.
+
+- A class matches by extension: the part of the name after the last dot. A leading dot does not count, so `.bashrc` has no extension. For `ts` and `mts` the size also counts, splitting them into Video and Code: see [the built-in classes](../tags-classes/#the-built-in-classes). In a game and other recognised folders, the folder decides, and in a project what is built and the packages it downloads count as code: `:class:games` finds the videos inside games, `:class:video` doesn't. See [Classes by folder](../tags-classes/#classes-by-folder).
 - `:class:other` matches every file whose extension is in no class, including files without an extension.
 - An unknown class name is an error, and the completion list offers the class names.
 - Classes and their extensions are yours to edit. See [Tags and file classes](../tags-classes/).
@@ -184,7 +198,7 @@ How to tag items is described in [Tags and file classes](../tags-classes/).
 | `readonly` | `r` | `notindexed` | `ni` |
 | `hidden` | `h` | `sparse` | `sp` |
 | `compressed` | `c` | `alternatedatastream` | `ads` |
-| `encrypted` | `e` | | |
+| `encrypted` | `e` | `cloud` (only online) | `cl` |
 
 - Several `:attr:` conditions must all hold.
 - `:attr:-a` means "has no archive attribute". `|:attr:a` negates the whole condition.
@@ -358,6 +372,7 @@ These rules give every expression one clear meaning:
 
 ## Related
 
+- [Filters (Everything style)](../filtering-everything/): the other syntax of the filter box.
 - [Tags and file classes](../tags-classes/): tag items, and edit the classes behind `:class:`.
 - [Export and reports](../export/): export only the files a filter matches.
 - [Command line](../command-line/): run `filter` in a script, without a window.

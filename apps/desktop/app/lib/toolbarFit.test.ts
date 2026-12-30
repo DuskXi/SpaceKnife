@@ -23,6 +23,8 @@ interface Part {
   /** data-fit-min, with the width it takes when it gets all the room it wants */
   fitMin?: number;
   natural?: number;
+  /** data-fit-width: it has cut itself short, this is how wide it is whole */
+  whole?: number;
   margin?: number;
   right?: boolean;
   hidden?: boolean;
@@ -35,7 +37,10 @@ function bar(parts: Part[], { gap = 12, padding = 12 } = {}): HTMLElement {
     const el = {
       style,
       classList: { contains: (c: string) => c === "toolbar-right" && !!p.right },
-      getAttribute: (a: string) => (a === "data-fit-min" && p.fitMin != null ? String(p.fitMin) : null),
+      getAttribute: (a: string) => {
+        const v = a === "data-fit-min" ? p.fitMin : a === "data-fit-width" ? p.whole : null;
+        return v != null ? String(v) : null;
+      },
       // sized to max-content (naturalWidth): the width it wants, otherwise its width now
       getBoundingClientRect: () => ({ width: style.width === "max-content" ? (p.natural ?? p.width) : p.width }),
     };
@@ -57,6 +62,14 @@ function bar(parts: Part[], { gap = 12, padding = 12 } = {}): HTMLElement {
 
 describe("neededWidth", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("counts a part that has cut itself short as it is when it is whole", () => {
+    // the breadcrumb shows 「… › lenny」 (90 px) of a path that is 400 px long: it keeps its 160
+    const needed = (p: Partial<Part>) => neededWidth(bar([{ width: 90, natural: 90, fitMin: 160, ...p }], { gap: 0, padding: 0 }));
+    expect(needed({})).toBe(90);
+    expect(needed({ whole: 400 })).toBe(160);
+    expect(needed({ whole: 120 })).toBe(120);
+  });
 
   it("adds fixed parts at their width, shrinking ones at their minimum, padding and gaps", () => {
     // nav 134, filter (min 220, now 300), right group 500 with an auto margin of 90 that is free space

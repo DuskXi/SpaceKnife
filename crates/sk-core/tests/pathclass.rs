@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use sk_core::classes::ClassTable;
-use sk_core::pathclass::{self, FolderClasses};
+use sk_core::pathclass::{self, FolderClasses, Projects};
 use sk_store::testing::{Spec, build_with, d, f, find, listing_of};
 use sk_store::{NodeId, Nodes, Store, mutate};
 
@@ -68,6 +68,7 @@ fn games() -> Spec {
                     (
                         "steamapps",
                         d([
+                            ("appmanifest_1.acf", f(1)),
                             (
                                 "common",
                                 d([(
@@ -103,6 +104,7 @@ fn games() -> Spec {
                     "Baz",
                     d([
                         ("UnityPlayer.dll", f(50)),
+                        ("Baz_Data", d([("level0", f(5))])),
                         ("Baz.exe", f(10)),
                         ("cg.mp4", f(70)),
                     ]),
@@ -110,7 +112,7 @@ fn games() -> Spec {
                 (
                     "Qux",
                     d([
-                        ("Engine", d([("x.dll", f(5))])),
+                        ("Engine", d([("Binaries", d([("x.dll", f(5))]))])),
                         (
                             "Qux",
                             d([("Content", d([("Paks", d([("Qux.pak", f(900))]))]))]),
@@ -129,7 +131,8 @@ fn games() -> Spec {
             "Epic Games",
             d([
                 ("Launcher", d([("Portal.exe", f(10)), ("ui.dat", f(5))])),
-                ("Fortnite", d([("pak.ucas", f(80))])),
+                ("Fortnite", d([(".egstore", d([])), ("pak.ucas", f(80))])),
+                ("Leftover", d([("pak.ucas", f(80))])),
             ]),
         ),
         (
@@ -162,11 +165,16 @@ fn home() -> Spec {
                                     ("package.json", f(10)),
                                     ("src", d([("main.ts", f(100))])),
                                     ("weights.pt", f(9000)),
+                                    ("notes.qzx", f(9)),
                                     (
                                         "node_modules",
                                         d([(
                                             "lib",
-                                            d([("package.json", f(5)), ("index.js", f(50))]),
+                                            d([
+                                                ("package.json", f(5)),
+                                                ("index.js", f(50)),
+                                                ("logo.png", f(50)),
+                                            ]),
                                         )]),
                                     ),
                                     (
@@ -214,7 +222,13 @@ fn home() -> Spec {
                         ".ollama",
                         d([("models", d([("blobs", d([("sha256-abc", f(1000))]))]))]),
                     ),
-                    (".minecraft", d([("saves", d([("level.dat", f(9))]))])),
+                    (
+                        ".minecraft",
+                        d([
+                            ("launcher_profiles.json", f(1)),
+                            ("saves", d([("level.dat", f(9))])),
+                        ]),
+                    ),
                 ]),
             )]),
         ),
@@ -267,11 +281,12 @@ fn game_installs_swallow_their_files() {
             ("Program Files (x86)/Steam/steam.exe", "exec"),
             ("Games/Bar/Bar_Data/music.ogg", "game"),
             ("Games/Baz/cg.mp4", "game"),
-            ("Games/Qux/Engine/x.dll", "game"),
+            ("Games/Qux/Engine/Binaries/x.dll", "game"),
             ("Games/Godot/game.pck", "game"),
             ("Games/Blizz/Data/data.000", "game"),
             ("Games/NotAGame/readme.txt", "doc"),
             ("Epic Games/Fortnite/pak.ucas", "game"),
+            ("Epic Games/Leftover/pak.ucas", "other"),
             ("Epic Games/Launcher/ui.dat", "other"),
             ("miHoYo Launcher/games/Genshin Impact Game/blob.blk", "game"),
         ],
@@ -287,9 +302,11 @@ fn projects_models_system_and_software() {
         &store,
         &fc,
         &[
-            ("Users/lenny/code/app/weights.pt", "code"),
+            ("Users/lenny/code/app/weights.pt", "data"),
+            ("Users/lenny/code/app/node_modules/lib/logo.png", "code"),
             ("Users/lenny/code/app/node_modules/lib/index.js", "code"),
             ("Users/lenny/code/app/build/Game_Data/a.assets", "code"),
+            ("Users/lenny/code/app/notes.qzx", "code"),
             ("Users/lenny/Downloads/movie.mp4", "video"),
             ("Users/lenny/Downloads/repo/x.bin", "code"),
             ("Users/lenny/.gitconfig", "other"),
@@ -308,6 +325,45 @@ fn projects_models_system_and_software() {
             ("Data/lib/m.py", "code"),
         ],
     );
+}
+
+/// What being in a project means is the user's to say.
+#[test]
+fn three_ways_to_count_projects() {
+    let _g = lock();
+    let store = build_with(&home(), C, 1, &[]);
+    let fc = FolderClasses::new();
+    let app = "Users/lenny/code/app";
+    let files = [
+        "weights.pt",
+        "notes.qzx",
+        "package.json",
+        "node_modules/lib/logo.png",
+        "node_modules/lib/index.js",
+    ];
+    let ways = [
+        (Projects::All, ["code", "code", "code", "code", "code"]),
+        (Projects::Files, ["data", "code", "data", "image", "code"]),
+        (
+            Projects::FilesAndOutput,
+            ["data", "code", "data", "code", "code"],
+        ),
+    ];
+    for (way, want) in ways {
+        pathclass::set_projects(way);
+        for (file, want) in files.iter().zip(want) {
+            assert_eq!(
+                one(&store, &fc, &format!("{app}/{file}")),
+                want,
+                "{file} {way:?}"
+            );
+        }
+        assert!(same_as_fresh(&store, &fc));
+    }
+    for (name, way) in Projects::ALL {
+        assert_eq!(Projects::parse(name), way);
+    }
+    assert_eq!(pathclass::projects(), Projects::default());
 }
 
 #[test]
@@ -338,12 +394,16 @@ fn a_home_or_volume_is_never_a_project() {
     );
     check(&home, &FolderClasses::new(), &[("photo.jpg", "image")]);
     let proj = build_with(
-        &d([("Cargo.toml", f(1)), ("big.mp4", f(5))]),
+        &d([("Cargo.toml", f(1)), ("big.mp4", f(5)), ("what.qzx", f(5))]),
         "C:\\work\\proj",
         1,
         &[],
     );
-    check(&proj, &FolderClasses::new(), &[("big.mp4", "code")]);
+    check(
+        &proj,
+        &FolderClasses::new(),
+        &[("big.mp4", "video"), ("what.qzx", "code")],
+    );
 }
 
 #[test]
@@ -436,7 +496,7 @@ fn reasons() {
     );
     assert_eq!(
         why("Users/lenny/code/app/src/main.ts"),
-        ("code".into(), folder("Users/lenny/code"), false)
+        ("code".into(), folder("Users/lenny/code/app"), true)
     );
     assert_eq!(
         why("Program Files/App/res.xyz"),
@@ -451,6 +511,10 @@ fn reasons() {
         .unwrap()
         .to_protocol(&r);
     assert_eq!(info.class_id, "game");
+    // the reason is the place's name, the one that says most
+    let app = find(&r, "Users/lenny/code/app/notes.qzx");
+    let why = fc.explain(&r, app, &table()).unwrap();
+    assert_eq!(why.reason, "Node.js 项目");
     assert!(info.folder.replace('\\', "/").ends_with("Games/Baz"));
 }
 

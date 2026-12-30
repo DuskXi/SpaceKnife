@@ -110,7 +110,7 @@ A file class is a named set of extensions. The classes are used in three places:
 
 ### Classes by folder
 
-The extension says what a file is; some folders say more. A folder SpaceKnife recognises decides the class of **every** file in it, whatever the extension:
+The extension says what a file is; some folders say more. A folder SpaceKnife recognises decides the class of **every** file in it, whatever the extension (projects are different, see below the table):
 
 | Folder | Counts as |
 |---|---|
@@ -120,6 +120,8 @@ The extension says what a file is; some folders say more. A folder SpaceKnife re
 | System areas: `System Volume Information`, the MFT scan's NTFS metadata folder | Programs |
 
 Also, in installed software and app data (`Program Files`, `ProgramData` and `Windows` at the top of a volume, `/usr`, `/opt`, `/Applications`, and a home's `AppData`, `Library`, `.local`, `.config`), **files in no class** count as Programs; pictures, videos and other recognised files keep their extension's class.
+
+**Files in a project** count as what they are by default: weights as Data, pictures as Pictures, the source you write as Code. What is built, downloaded packages, version control and development caches are Code as a whole, each in a group of its own, and so are files in no class. **Settings › File classes › Files in project folders count as** changes that: **What they are** (build output too) or **Code** for everything. It takes effect at once, without a new scan.
 
 - The outer folder wins: a game's own `package.json` stays the game's, and a game built inside a project stays the project's.
 - A project never starts in installed software, a cache or a package store (`AppData`, `node_modules`, `site-packages`, `.cargo` …), and is never a volume, a home or a home's **Downloads**, **Documents**, **Desktop** and other standard folders themselves: a stray `package.json` in Downloads doesn't turn all of Downloads into a project, though a repository downloaded there still counts.

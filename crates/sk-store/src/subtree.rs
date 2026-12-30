@@ -126,7 +126,18 @@ pub struct Summary {
     /// bytes per (class, class by extension alone) where a folder class took files over,
     /// row-major `n_classes × n_classes` (None: nothing moved, or no `base_cls_of`)
     pub class_parts: Option<Vec<i64>>,
+    /// files whose contents are only online ([`Flags::CLOUD`]), and their bytes that are not here
+    pub online_files: i64,
+    pub online_bytes: i64,
+    /// folders the scan met and did not go into (another file system mounted there, or only
+    /// online), the first [`SKIPPED_MAX`]
+    pub skipped: Vec<NodeId>,
+    /// (files, allocated bytes) per finer class, for who tells them apart in `cls_of`; empty here
+    pub details: Vec<(i64, i64)>,
 }
+
+/// Folders not gone into that a summary names, at most.
+pub const SKIPPED_MAX: usize = 1024;
 
 /// Largest files, per-class totals and newest modification time below `node`.
 ///
@@ -148,13 +159,27 @@ pub fn summarize(
     let mut class_files = vec![0i64; n_classes];
     let mut parts: Option<Vec<i64>> = None;
     let mut latest = 0u32;
+    let (mut online_files, mut online_bytes) = (0i64, 0i64);
+    let mut skipped = Vec::new();
+    let not_entered = Flags::MOUNT | Flags::CLOUD;
     let mut visit = |ids: &[NodeId]| {
         for &id in ids {
             latest = latest.max(nodes.mtime(id));
+            if nodes.is_dir(id)
+                && nodes.flags(id).intersects(not_entered)
+                && nodes.child_count(id) == 0
+                && skipped.len() < SKIPPED_MAX
+            {
+                skipped.push(id);
+            }
             if nodes.is_dir(id) || nodes.flags(id).intersects(Flags::HARDLINK_DUP) {
                 continue;
             }
             let alloc = nodes.alloc(id);
+            if nodes.flags(id).intersects(Flags::CLOUD) && nodes.kind(id) == Kind::File {
+                online_files += 1;
+                online_bytes += (nodes.size(id) - alloc).max(0);
+            }
             if top > 0 {
                 best.push(Reverse((alloc, Reverse(id))));
                 if best.len() > top {
@@ -191,5 +216,9 @@ pub fn summarize(
         class_files,
         latest_mtime: latest,
         class_parts: parts,
+        online_files,
+        online_bytes,
+        skipped,
+        details: Vec::new(),
     })
 }

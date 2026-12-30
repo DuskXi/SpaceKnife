@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "f91fb6087710b3ef";
+export const SCHEMA_HASH = "5b7ecaaeabd8bb9a";
 
 export interface AgeCond {
   end: number;
@@ -22,21 +22,23 @@ export interface AgeCond {
 
 export interface AttrCond {
   end: number;
-  forbidden: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
+  forbidden: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
   kind: "attr";
   negated: boolean;
-  required: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
+  required: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
   start: number;
   /** Canonical spelling of this single condition */
   text: string;
 }
 
 export interface AttrSet {
-  forbidden: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
-  required: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
+  forbidden: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
+  required: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
 }
 
 export interface BasketAddParams {
+  /** The plugin (its id) that had changed the picture the user chose them in; "" for none */
+  during?: string;
   /**
    * The numbering `nodes` (or `key`) were read in: the `generation` of the FrameInfo,
    * ViewResults or TreeSummaryResult they came from. Ids of another numbering are refused
@@ -88,7 +90,19 @@ export interface BasketItem {
   /** Bytes freed by deleting it (cloud placeholders, partial hard links: 0) */
   alloc: number;
   dirs: number;
+  /** The user chose it in a picture that this plugin had changed: its name; "" for none */
+  during_name: string;
+  /**
+   * What SpaceKnife itself found out about it: of what a plugin put there, and of what its rules
+   * say to keep
+   */
+  facts: ItemFacts | null;
   files: number;
+  /**
+   * How many folders in it the user has hidden from the picture (treemap.hidden_folders): they
+   * can't be seen there, and go with it
+   */
+  hidden: number;
   id: string;
   kind: "file" | "dir" | "link" | "other" | "group";
   /** Small items of an aggregate block (kind 'group') */
@@ -97,6 +111,12 @@ export interface BasketItem {
   /** Why it cannot be deleted as is (locked by …, missing …) */
   note: string;
   path: string;
+  /** What is known of it when it is not only on this computer; None: nothing to tell */
+  place: NodePlace | null;
+  /** The plugin that put it there, by its id; "" for the user (or an assistant) */
+  plugin: string;
+  /** Its name, in the interface language */
+  plugin_name: string;
   /**
    * Changes whenever what the item covers grows or it is added anew (a small-item group that
    * took in more members keeps its id): basket.execute's `confirm` names the rev the user saw
@@ -127,6 +147,12 @@ export interface BasketVolume {
   /** Bytes the basket frees on this volume */
   freeable: number;
   mount_point: string;
+  /** Where its data is: this computer, a server, a cloud service */
+  place: "local" | "lan" | "network" | "cloud" | "host" | "other";
+  /** Its server path */
+  server: string;
+  /** The service or protocol behind it */
+  service: string;
   total: number;
   /** The volume has a recycle bin */
   trash: boolean;
@@ -176,6 +202,11 @@ export interface ChangeItem {
   label: string;
   /** Kind 'group': changed small items in it */
   members: number;
+  /** It moved here ('new') or away from here ('deleted') */
+  moved: ItemMove | null;
+  /** Allocated bytes in it that moved here from elsewhere, and away from here */
+  moved_in: number;
+  moved_out: number;
   /** Files below it that are new */
   new_files: number;
   /** Node of the change tree (kind 'group': the folder holding them) */
@@ -188,6 +219,22 @@ export interface ChangeItem {
   status: "same" | "new" | "deleted" | "changed";
   /** Allocated bytes in the target (0 when deleted) */
   target: number;
+}
+
+/** One value of a condition chip. */
+export interface ChipValue {
+  /** How it is coloured, like the same thing in the filter box */
+  kind: "negate" | "separator" | "mask" | "folder" | "compare" | "keyword" | "value";
+  text: string;
+}
+
+/** What an item is on each level, worked out for each by itself: the detail that takes the most need not be in the middle class that does. */
+export interface ClassAt {
+  detail: ClassShare;
+  mid: ClassShare;
+  top: ClassShare;
+  /** `ClassTree.version` the numbers belong to */
+  version: number;
 }
 
 export interface ClassCond {
@@ -219,10 +266,27 @@ export interface ClassFolder {
   path: string;
 }
 
+/** A folder's files by class, on every level; largest first, without the classes it has none of. */
+export interface ClassLevels {
+  details: LevelStat[];
+  mids: LevelStat[];
+  tops: LevelStat[];
+  /** `ClassTree.version` the numbers belong to */
+  version: number;
+}
+
 export interface ClassPart {
   bytes: number;
   /** The class the files would have by their extension */
   class_id: string;
+}
+
+/** The class that takes the most of an item on one level. */
+export interface ClassShare {
+  /** Its place in the list of its level */
+  index: number;
+  /** Percent of the item's allocated bytes, 1 to 100; a file: 100 */
+  percent: number;
 }
 
 export interface ClassStat {
@@ -242,8 +306,31 @@ export interface ClassTotal {
   bytes: number;
   /** Every class with bytes, largest first */
   classes: ClassStat[];
+  /** Their bytes that are not on this computer */
+  online_bytes: number;
+  /** Files in them whose contents are only online */
+  online_files: number;
   /** Their mount points */
   volumes: string[];
+}
+
+/** All of it. An id is unique within its level; a middle class that holds one detail only has the same id as that. */
+export interface ClassTree {
+  details: ClassTreeNode[];
+  mids: ClassTreeNode[];
+  /** The file classes, in the order of `classes.get` */
+  tops: ClassTreeNode[];
+  /** Another one after the classes, the folder choices, the setting `classes.projects` or the language changed */
+  version: number;
+}
+
+/** One class of a level. */
+export interface ClassTreeNode {
+  id: string;
+  /** In the interface language */
+  name: string;
+  /** The class above it: its place in the list of the level above; 0 in `tops` */
+  up: number;
 }
 
 export interface ClassesEvent {
@@ -289,16 +376,18 @@ export interface CompareInfo {
   /** Items that changed (files and folders) */
   changed: number;
   compare_id: string;
-  /** Allocated bytes added, every file */
+  /** Allocated bytes added, every file, without what moved */
   grow: number;
   /** The target is 'now' and follows file changes */
   live: boolean;
+  /** Allocated bytes that only changed their place */
+  moved: number;
   /** Rows of the change tree */
   nodes: number;
   /** Bumped each time live changes recompute it */
   revision: number;
   scan_id: string;
-  /** Allocated bytes gone, every file (≥ 0) */
+  /** Allocated bytes gone, every file (≥ 0), without what moved */
   shrink: number;
   target: CompareSide;
 }
@@ -320,6 +409,8 @@ export interface CompareNodeResult {
 export interface CompareOpenParams {
   /** A snapshot file, or 'now' */
   base: string;
+  /** Where moved and renamed items are looked for; 'off': they are deleted and new */
+  moves?: "off" | "same_volume";
   /** The tab's scan (its roots, its live tree) */
   scan_id: string;
   /** Same as base */
@@ -369,10 +460,23 @@ export interface CompareSummary {
   days_to_full: number | null;
   /** Free bytes of the volume now (live target) */
   free: number | null;
+  /** Without what moved */
   grow: number;
   /** Change units that grew (the list shows the first ones) */
   grow_count: number;
   grow_items: ChangeItem[];
+  /** How many moves there are (the list shows the first ones), and files in all of them */
+  move_count: number;
+  moved_files: number;
+  /**
+   * Allocated bytes that changed their place: into the scope and away from it. What moved
+   * inside it is in both, so for the whole comparison the two are the same.
+   */
+  moved_in: number;
+  moved_out: number;
+  /** What moved into, out of and inside the scope, the largest first */
+  moves: MoveItem[];
+  /** grow − shrink + moved_in − moved_out */
   net: number;
   /** Path of the zoom root the numbers cover */
   scope: string;
@@ -399,7 +503,7 @@ export interface CompareTask {
 /** What can be inserted at the cursor; ``start``/``end`` is the span a candidate replaces. */
 export interface Completion {
   candidates: string[];
-  context: "keyword" | "class" | "tag" | "attr" | "unit" | "prefix";
+  context: "keyword" | "class" | "tag" | "attr" | "unit" | "prefix" | "size" | "date";
   end: number;
   start: number;
   typed: string;
@@ -536,6 +640,8 @@ export interface ExportTarget {
   kind: "template" | "format";
   /** What export.run takes: the template's SpaceSniffer name, or csv / json / html */
   name: string;
+  /** The extension pack it comes from, by its name; "" for the program's own */
+  pack: string;
   /** Also built into SpaceSniffer */
   spacesniffer: boolean;
   title: string;
@@ -543,6 +649,20 @@ export interface ExportTarget {
 
 export interface ExportTargets {
   targets: ExportTarget[];
+}
+
+/** One condition of an Everything-syntax expression, for the "conditions" block. */
+export interface FilterChip {
+  category: "name" | "class" | "folder" | "tag" | "size" | "age" | "attr" | "path" | "number" | "group";
+  /**
+   * What it compares: a size ("logical", "disk"), a time ("modify", …), a number ("len", …);
+   * "file" on a name that only the file's own name can match, "parent" on a folder's path
+   */
+  field: string | null;
+  joiner: "or" | "and";
+  /** Everything but this */
+  negated: boolean;
+  values: ChipValue[];
 }
 
 export interface FilterClassInfo {
@@ -558,7 +678,7 @@ export interface FilterClassInfo {
 
 /** An error (the expression is not applied) or, with `severity="warning"`, a hint. */
 export interface FilterDiagnostic {
-  code: "incomplete" | "unterminated_quote" | "text_after_quote" | "bad_escape" | "backslash_in_mask" | "unknown_keyword" | "bad_char" | "unknown_class" | "unknown_tag" | "unknown_attr" | "bad_list" | "unknown_prefix" | "bad_operator" | "bad_number" | "missing_unit" | "unknown_unit" | "unit_mismatch" | "out_of_range" | "unsupported";
+  code: "incomplete" | "unterminated_quote" | "text_after_quote" | "bad_escape" | "backslash_in_mask" | "unknown_keyword" | "bad_char" | "unknown_class" | "unknown_tag" | "unknown_attr" | "bad_list" | "unknown_prefix" | "bad_operator" | "bad_number" | "missing_unit" | "unknown_unit" | "unit_mismatch" | "out_of_range" | "unknown_function" | "unsupported_function" | "unclosed_group" | "unmatched_close" | "bad_regex" | "bad_date" | "ambiguous_date" | "need_full_path" | "bad_combination" | "empty_range" | "too_complex" | "other_syntax" | "unsupported";
   cond_end: number;
   /** UTF-16 span of the whole condition */
   cond_start: number;
@@ -577,11 +697,32 @@ export interface FilterInfo {
   alloc: number;
   diagnostics: FilterDiagnostic[];
   files: number;
+  /**
+   * Everything syntax: the folders that match (by name, or a `folder:` condition); what is in
+   * them counts in `files`
+   */
+  folders: number;
   mode: "dim" | "hide";
   size: number;
   /** The text has errors; the previous valid filter is still shown */
   stale: boolean;
+  syntax: "skf" | "everything";
   text: string;
+}
+
+/** A class inside a class, as a filter names it: `:class:code/rust` (docs/filter-syntax.md, 3.7). */
+export interface FilterKindInfo {
+  /** Other names that mean the same (its name in another language) */
+  aliases: string[];
+  /** The class it is in */
+  class_id: string;
+  /** `code/rust`: the class's id, a slash, and its own */
+  id: string;
+  /** 2: a middle class, 3: a language or format */
+  level: number;
+  name: string;
+  /** The middle class it is in (`code/source`); None: it is one */
+  up: string | null;
 }
 
 /**
@@ -608,12 +749,16 @@ export interface FilterNormal {
 }
 
 export interface FilterParse {
+  /** Everything syntax only: its conditions; empty while there are errors */
+  chips: FilterChip[];
   completion: Completion | null;
   conditions: (MaskCond | FolderCond | ClassCond | TagCond | AttrCond | SizeCond | AgeCond)[];
   diagnostics: FilterDiagnostic[];
-  /** None while there are errors */
+  /** SKF 1 only; None while there are errors */
   normal: FilterNormal | null;
   pending: PendingCond | null;
+  /** The language `text` was read in */
+  syntax: "skf" | "everything";
   text: string;
   tokens: FilterToken[];
 }
@@ -621,6 +766,7 @@ export interface FilterParse {
 export interface FilterParseParams {
   /** UTF-16 offset of the caret */
   cursor?: number | null;
+  syntax?: "skf" | "everything";
   text: string;
 }
 
@@ -633,8 +779,10 @@ export interface FilterToken {
 /** Everything the parser needs besides the text; served by ``filter.vocab``. */
 export interface FilterVocab {
   classes: FilterClassInfo[];
+  /** The classes inside them, in the order of `classes.tree`: the middle classes, then the details */
+  kinds: FilterKindInfo[];
   unsupported_ages: ("modify" | "create" | "access")[];
-  unsupported_attrs: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads")[];
+  unsupported_attrs: ("archive" | "system" | "readonly" | "hidden" | "compressed" | "encrypted" | "offline" | "temporary" | "notindexed" | "sparse" | "ads" | "cloud")[];
 }
 
 /** ``flame.v1``: one band per level, the zoom root's bar in band 0. */
@@ -682,6 +830,29 @@ export interface FolderCond {
   text: string;
 }
 
+/** What a folder looks like. */
+export interface FolderLook {
+  /** It looks like this as well */
+  also: string | null;
+  /** Allocated bytes */
+  bytes: number;
+  /** `ClassTree.version` the parts' `detail`s belong to */
+  class_version: number;
+  /** So many of them lie in it side by side; 1: it is one */
+  count: number;
+  files: number;
+  kind: string;
+  /** All of it in one line */
+  line: string;
+  /** `kind` in the interface language */
+  name: string;
+  /** The largest, of one percent or more */
+  parts: LookPart[];
+  /** None: nothing in particular was seen (`kind` is `mixed`, `unrecognised_files`, `linked_files` or `empty`); the parts still tell */
+  sure: "high" | "medium" | null;
+  why: LookReason[];
+}
+
 export interface FolderStat {
   bytes: number;
   name: string;
@@ -689,6 +860,11 @@ export interface FolderStat {
 
 export interface FrameInfo {
   breadcrumb: Crumb[];
+  /**
+   * `ClassTree.version` the columns top, mid and detail belong to: another one than
+   * `classes.tree` gave, ask for it again
+   */
+  class_tree: number;
   dpr: number;
   filter: FilterInfo | null;
   /** Rows changed by a file change since the last frame (UI-TM-43) */
@@ -708,6 +884,8 @@ export interface FrameInfo {
    * that answer with the view's state
    */
   hidden_folders: number;
+  /** The known places drawn in this frame (the column `place`) */
+  known: KnownPlace[];
   /** Layout of the binary frame that follows */
   layout: string;
   layout_ms: number;
@@ -738,6 +916,9 @@ export interface FrameRoot {
   key: number;
   kind: number;
   node: number;
+  /** As the columns `place` and `place_part` */
+  place: number;
+  place_part: number;
   size: number;
   tag: number;
   tone: number;
@@ -761,6 +942,92 @@ export interface HelloResult {
   schema_hash: string;
   server: ServerInfo;
   session_id: string;
+}
+
+/**
+ * Whether a folder is in the setting treemap.hidden_folders (「不再隐藏这个文件夹」), can be
+ * added (「在画面中隐藏这个文件夹」), or why neither (UI-W5-53).
+ */
+export interface HiddenFolderInfo {
+  /** The entries of the list that name this folder, as written; any: it is listed */
+  listed: string[];
+  /** What hiding it adds to the list (its path); "" when it is listed or can't be hidden */
+  path: string;
+  /** Why it can't be hidden (interface language); "" when it can or is listed */
+  reason: string;
+}
+
+/** What one file looks like. */
+export interface IdentifiedFile {
+  basis: "signature" | "model" | "text" | "extension" | null;
+  /** The file class the type belongs to; `other` without a type */
+  class_id: string;
+  /** 0 to 1; never a promise */
+  confidence: number;
+  /** The most telling facts from its header */
+  details: IdentifyDetail[];
+  /** The file's extension, lower case, without the dot */
+  extension: string;
+  extension_match: "none" | "unknown" | "agrees" | "differs" | "unchecked";
+  /** What files with this extension usually are ("PDF 文档"); empty when not known */
+  extension_name: string;
+  /** Id of the type ("pebin"); None: neither contents nor extension tell */
+  kind: string | null;
+  /** Its name ("Windows 程序"); empty without a type */
+  name: string;
+  /** Its node, when it was asked for by node */
+  node: number | null;
+  path: string;
+  state: "ok" | "empty" | "missing" | "denied" | "busy" | "online" | "not_file" | "error";
+  sure: "high" | "medium" | "low" | null;
+  /** The conclusion in a sentence, or why there is none; ready to show */
+  text: string;
+  /** What is written in it, for the user only */
+  texts: IdentifyText[];
+}
+
+/**
+ * A fact from the file's header: a number, yes or no, or a word out of a list SpaceKnife has.
+ * Nothing written in the file is ever in here.
+ */
+export interface IdentifyDetail {
+  /** Stable, for rules and programs ("model.quantization"); docs/identify.md lists them */
+  key: string;
+  /** What it is ("量化"), ready to show */
+  label: string;
+  /** The value, ready to show */
+  shown: string;
+  /** Times as seconds since 1970, as the file has them */
+  value: boolean | number | string;
+}
+
+/**
+ * The files to look at: nodes of a scan, absolute paths, or both. Of each at most 4 KB are read
+ * from each end, and up to 64 KB more for the details of a few formats; ask only for what the user
+ * asked for.
+ */
+export interface IdentifyParams {
+  nodes?: number[];
+  paths?: string[];
+  /** The scan `nodes` are of */
+  scan_id?: string | null;
+}
+
+/** In the order asked for: the nodes, then the paths. */
+export interface IdentifyResult {
+  files: IdentifiedFile[];
+}
+
+/**
+ * Something written in the file by whoever made it: a title, a camera, a disk's label. Show it as
+ * plain text, as the file's own words. It must not go to a plugin or an AI assistant: a file could
+ * carry instructions to it.
+ */
+export interface IdentifyText {
+  key: string;
+  label: string;
+  /** One line, at most 120 characters, without control characters */
+  text: string;
 }
 
 /** Disk-load state of one physical disk (W2 curve, status bar UI-MAIN-50). */
@@ -806,10 +1073,106 @@ export interface IoStatusList {
   disks: IoStatus[];
 }
 
+export interface ItemClass {
+  bytes: number;
+  class_id: string;
+  files: number;
+}
+
+/**
+ * What SpaceKnife itself knows of a file or folder, for the user who decides about it. Nothing in
+ * it is a plugin's word (docs/plugins.md, section 5.4).
+ */
+export interface ItemFacts {
+  /**
+   * When this was seen on the disk, Unix seconds: the scan's time, or later when it was looked
+   * at again (0: unknown)
+   */
+  as_of: number;
+  /** Allocated bytes by file class, the largest first */
+  classes: ItemClass[];
+  files: number;
+  /** What the rules know it as; None: SpaceKnife doesn't know what it is */
+  known: ItemKnown | null;
+  /** Newest modification in it, Unix seconds (0: unknown) */
+  latest_mtime: number;
+  /** Much of it is documents, photos or videos */
+  personal: boolean;
+}
+
+export interface ItemKnown {
+  /**
+   * The rule says to clean it another way, or to look first: deleted as it is, something is lost
+   * or a program breaks
+   */
+  care: boolean;
+  /** It goes by the name alone, and what is in it is not what such a folder has */
+  doubtful: boolean;
+  /** The folder the rule is about, when the item is inside it */
+  inside: string;
+  /** The rule says not to delete it */
+  keep: boolean;
+  reason: string;
+  title: string;
+}
+
+/** Where an item that moved is, or was. */
+export interface ItemMove {
+  /** The same item at the other end */
+  other: MoveEnd;
+  /** The move it is part of */
+  part_of: MoveItem;
+  way: "out" | "in";
+}
+
+/** A place somebody knows: one folder, or several one in the other (`Steam\steamapps\common`). */
+export interface KnownPlace {
+  /** The outermost folder of it, and the innermost (the same when it is one); None: the path is in no scan */
+  first: number | null;
+  /** The rule's id */
+  id: string;
+  kind: "game" | "dev" | "cache" | "vm" | "ai" | "browser" | "chat" | "cloud" | "media" | "backup" | "software" | "system";
+  last: number | null;
+  /** What it is called, in the interface language: the rule's words, never the folder's own name */
+  name: string;
+  /** A few words more ("4 个游戏"); empty: none */
+  note: string;
+  /** The extension pack whose words these are; None: SpaceKnife's or the user's own */
+  pack: string | null;
+  sure: "known" | "name_only";
+  /** What it was known by, in the interface language, a line each */
+  why: string[];
+}
+
+/** How much is in one class. */
+export interface LevelStat {
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** Its place in the list of its level */
+  index: number;
+}
+
 export interface Limits {
   hello_timeout_s: number;
   max_inbound_message_bytes: number;
   max_outbound_chunk_bytes: number;
+}
+
+/** A block that something is a part of. */
+export interface LitPart {
+  /**
+   * The block's key: a file or folder, some that share a block («+152 items»), or the folder
+   * that the picture shows
+   */
+  key: number;
+  /** So many levels below the picture's folder it is (the deepest of several); 0: not said */
+  level: number;
+  /** The one file or folder that it is, with its allocated bytes; "" for more than one */
+  name: string;
+  /** Of the block's size, 0 to 1 */
+  part: number;
+  size: number;
 }
 
 /** One second of the W2 load curve. */
@@ -837,8 +1200,33 @@ export interface LogRecordEvent {
   time: string;
 }
 
+/** One kind of file in a folder. */
+export interface LookPart {
+  /** Allocated bytes */
+  bytes: number;
+  /** What most of these files are in the class tree: a place among its `details` (`class_version` says of which tree) */
+  detail: number | null;
+  files: number;
+  material: string;
+  name: string;
+  /** Of everything in the folder, 0 to 1 (by size where hardly anything of the folder is on this disk) */
+  share: number;
+}
+
+/** What a folder was seen by. */
+export interface LookReason {
+  /** `share`: what takes `value` percent */
+  material: string | null;
+  text: string;
+  /** A percentage or a count, as `why` says */
+  value: number;
+  why: string;
+}
+
 export interface MachineDisks {
-  /** None until a volume's mix is known */
+  /** The same of the volumes that are not this computer's (servers, cloud drives) */
+  away_classes: ClassTotal | null;
+  /** This computer's own volumes; None until one's mix is known */
   classes: ClassTotal | null;
   collected_at: string;
   disks: PhysicalDisk[];
@@ -915,6 +1303,41 @@ export interface MonitorStatus {
   watcher: string;
 }
 
+/** One end of a move. */
+export interface MoveEnd {
+  /** Like [`ChangeItem::label`] */
+  label: string;
+  /** Node of the change tree (kind 'files': the folder) */
+  node: number;
+  path: string;
+}
+
+/** Something that moved or was renamed: a file, a folder as a whole, or some files of a folder. */
+export interface MoveItem {
+  /** Allocated bytes before it moved */
+  base: number;
+  /** Files written to since */
+  changed: number;
+  evidence: "file_id" | "name_size_time";
+  /** Files that moved */
+  files: number;
+  from: MoveEnd;
+  /** Logical bytes they grew by since (negative: shrank) */
+  grown: number;
+  kind: "file" | "folder" | "files";
+  /** Files recognised one by one (≤ `files`; the others have the same name in the same place) */
+  known: number;
+  /** Files the folder had before (else: `files`) */
+  of: number;
+  /** Still on disk where it is (file operations allowed) */
+  on_disk: boolean;
+  /** In the same folder under another name */
+  renamed: boolean;
+  /** Allocated bytes where it is now */
+  target: number;
+  to: MoveEnd;
+}
+
 export interface NodeInfo {
   /** Allocated bytes on disk (subtree total for directories) */
   alloc: number;
@@ -933,6 +1356,23 @@ export interface NodeInfo {
   parent: number;
   /** Logical bytes (subtree total for directories) */
   size: number;
+}
+
+/** What is known of an item that is not only on this computer. */
+export interface NodePlace {
+  /** The drive it is on; for a folder another drive is mounted on, that drive */
+  drive: "local" | "lan" | "network" | "cloud" | "host" | "other";
+  /** The scan did not go into this folder, and why */
+  not_entered: "mount" | "online" | null;
+  /** Their bytes that are not on this computer */
+  online_bytes: number | null;
+  /** Files in it (or itself) whose contents are only online; None: not counted */
+  online_files: number | null;
+  /** The server path of that drive (\\server\share, host:/export) */
+  server: string;
+  /** The service or protocol behind that drive ("Google Drive", "SMB"); '' when not known */
+  service: string;
+  synced: SyncedBy[];
 }
 
 export interface OpItemResult {
@@ -1021,6 +1461,8 @@ export interface PaletteDirect {
   kind: "filter" | "path";
   node: number | null;
   state: "in_scan" | "outside" | "missing" | null;
+  /** The language it was read in: the setting `general.filter_syntax` */
+  syntax: "skf" | "everything";
   text: string;
   tokens: FilterToken[];
   valid: boolean;
@@ -1064,12 +1506,14 @@ export interface PalettePreview {
   alloc: number;
   files: number;
   size: number;
+  syntax: "skf" | "everything";
   text: string;
   valid: boolean;
 }
 
 export interface PalettePreviewParams {
   scan_id: string;
+  syntax?: "skf" | "everything";
   text: string;
 }
 
@@ -1087,6 +1531,8 @@ export interface PaletteRecent {
   is_dir: boolean;
   kind: "jump" | "filter";
   node: number | null;
+  /** filter: the language it is written in */
+  syntax: "skf" | "everything";
   /** Absolute path (jump) or filter expression (filter) */
   text: string;
   /** Filter colouring (W3 rules) */
@@ -1097,6 +1543,8 @@ export interface PaletteRememberParams {
   kind: "jump" | "filter";
   /** jump: the scan the path belongs to */
   scan_id?: string | null;
+  /** filter: the language it is written in */
+  syntax?: "skf" | "everything";
   text: string;
 }
 
@@ -1154,9 +1602,45 @@ export interface PathFormsParams {
   scan_id: string;
 }
 
+/** A path with what is known of its parts. */
+export interface PathMarks {
+  /** The item, when it is in the scan */
+  node: number | null;
+  /** The path in parts, the drive or "/" first */
+  parts: string[];
+  path: string;
+  /** From the outside in */
+  spans: PathSpan[];
+}
+
+export interface PathMarksParams {
+  /** Items of the scan */
+  nodes?: number[];
+  /** Paths as text; one that is in no scan is only looked at by its names (nothing is read from the disk) */
+  paths?: string[];
+  scan_id: string;
+}
+
+export interface PathMarksResult {
+  /** The numbering of the node ids in it (FrameInfo.generation) */
+  generation: number;
+  /** The nodes first, then the paths, each in the order given; a node that is not in the scan has no parts */
+  marks: PathMarks[];
+}
+
+/** Some parts of a path that are one known place. */
+export interface PathSpan {
+  /** The first and the last of `PathMarks.parts` in it, counted from 0; both belong to it */
+  from: number;
+  place: KnownPlace;
+  to: number;
+  /** The span it lies in, by its place in `PathMarks.spans` */
+  within: number | null;
+}
+
 /** The unfinished condition under the cursor: not an error, not evaluated (dashed chip). */
 export interface PendingCond {
-  category: "name" | "class" | "folder" | "tag" | "size" | "age" | "attr" | null;
+  category: "name" | "class" | "folder" | "tag" | "size" | "age" | "attr" | "path" | "number" | "group" | null;
   end: number;
   start: number;
 }
@@ -1216,6 +1700,818 @@ export interface PlatformInfo {
   system: string;
 }
 
+/** Something the user is told of a plugin, for them to decide what to do. */
+export interface PluginAdvisory {
+  advice: string;
+  /** The day it was written; "" when that isn't said */
+  date: string;
+  /** Its number in SpaceKnife's advisories; 0: the program found it out on this computer */
+  entry: number;
+  /** What `plugin.seen` takes for it: another one when it says something else later */
+  mark: string;
+  /** With the last one: how many more there are that aren't listed */
+  more: number;
+  reason: string;
+  /** The user has read it and put it away */
+  seen: boolean;
+}
+
+export interface PluginAnswerParams {
+  /** Whether what the pointer is on was lit up */
+  hovered?: PluginHovered | null;
+  /** To a question about a scan or the Delete basket */
+  may?: PluginMay | null;
+  /** Where the user wants the file; None: nowhere */
+  path?: string | null;
+  request: number;
+  /** To a change of the picture; with the view that is on the screen after it */
+  shown?: PluginShown | null;
+  view: string;
+  view_id?: string | null;
+}
+
+export interface PluginAskBasketParams {
+  ask: boolean;
+  id: string;
+}
+
+/**
+ * Something a plugin's page asks of the window (docs/plugins.md, section 5). The words in it are
+ * the plugin's: shown as text, with its name.
+ */
+export interface PluginAskEvent {
+  front: boolean;
+  hover: PluginHover | null;
+  name: string;
+  path: string;
+  plugin: string;
+  request: number;
+  scan: PluginScanAsk | null;
+  scan_id: string;
+  show: PluginShow | null;
+  stage: PluginStageAsk | null;
+  view: string;
+  what: "reveal" | "save" | "toast" | "fill" | "unlock" | "scan" | "stage" | "show" | "hover" | "gone" | "tab" | "untab";
+}
+
+/** What a plugin's page says it is at (docs/plugins.md, section 5.7), in its own words. */
+export interface PluginBusy {
+  /** With a bar below its page; else only its icon shows it */
+  bar: boolean;
+  /** Where it is just now; "" for nothing */
+  detail: string;
+  /** So much is done, of so much; without `total` nobody knows how much there is */
+  done: number | null;
+  /** The user may stop it (`plugin.command` with `stop`) */
+  stop: boolean;
+  text: string;
+  total: number | null;
+  /** The keyboard is in a field of its page: the page stays where it is */
+  typing: boolean;
+}
+
+/** What comes from SpaceKnife itself, signed. */
+export interface PluginCatalog {
+  /** When SpaceKnife's advisories were last fetched, Unix seconds; 0: never */
+  advisories_at: number;
+  /** The day they were made, as they say themselves */
+  advisories_made: string;
+  /** When the official plugins' catalog was last fetched, Unix seconds; 0: never */
+  catalog_at: number;
+  /** It is time to look again: the plugins page does with `plugin.catalog` */
+  due: boolean;
+  /** Every place says that it has none, and none was ever fetched */
+  nowhere: boolean;
+  offers: PluginOffer[];
+  /** They are so old that something may be missing */
+  old: boolean;
+  /** Why the last try to fetch them came to nothing; "" else */
+  problem: string;
+  /** For trying out only: the folder the catalog comes from, which anybody could have signed */
+  tryout: string;
+}
+
+export interface PluginCatalogParams {
+  /** Also when it isn't due */
+  force?: boolean;
+}
+
+/** Something another version has otherwise than the installed one. */
+export interface PluginChange {
+  /** It asks for more, or sends something elsewhere or in another way */
+  more: boolean;
+  text: string;
+}
+
+export interface PluginChangedFile {
+  change: "added" | "removed" | "changed";
+  path: string;
+}
+
+export interface PluginCommand {
+  id: string;
+  title: string;
+  when: "always" | "scan" | "selection";
+}
+
+export interface PluginCommandParams {
+  /** The command's id in the manifest; "" with `stop` */
+  command: string;
+  /** Not a command: it should stop what it said it is busy with */
+  stop?: boolean;
+  view: string;
+}
+
+/** Where the user is, for the open plugin (which hears of it what it may). */
+export interface PluginContextParams {
+  /** `light` or `dark` */
+  theme?: string;
+  /** They did something in it themselves: a scan that a plugin opened is theirs from then on */
+  touched?: boolean;
+  /** The view the user looks at; None: none (settings, the start page) */
+  view_id?: string | null;
+}
+
+export interface PluginEnableParams {
+  enabled: boolean;
+  id: string;
+}
+
+/** An address a plugin sends requests to. */
+export interface PluginEndpoint {
+  /** One the author fixed: the user ticked it, requests may go there */
+  allowed: boolean;
+  /** The author fixed it */
+  fixed: boolean;
+  id: string;
+  /** Not in the installed version */
+  new: boolean;
+  placeholder: string;
+  /** `public`, `loopback` (this computer), `lan`; "" without an address */
+  reach: string;
+  /** For one the user types, while it is empty: an address on this computer to offer */
+  suggest: string;
+  title: string;
+  /** "" while the user has not typed it */
+  url: string;
+}
+
+/** An address the user types for a plugin. */
+export interface PluginEndpointParams {
+  /** For one the author fixed, instead of `url`: whether requests may go there */
+  allowed?: boolean | null;
+  endpoint: string;
+  id: string;
+  /** The user was told that it is in the local network, and wants it */
+  lan?: boolean;
+  /** "": takes it away */
+  url?: string;
+}
+
+export interface PluginEndpointResult {
+  /** It is in use now */
+  accepted: boolean;
+  /** It is in the local network: ask, then send it again with `lan` */
+  ask_lan: boolean;
+  list: PluginList;
+  /** Why it can't be used; "" otherwise */
+  problem: string;
+}
+
+export interface PluginFollowParams {
+  /** The folder with the built plugin, chosen by the user; "" ends it */
+  folder: string;
+  id: string;
+  /** The user has been told that other computers can write into it */
+  sure?: boolean;
+}
+
+export interface PluginFollowed {
+  list: PluginList;
+  /**
+   * Not begun: the cloud service that keeps the folder the same on other computers. Ask the user,
+   * and say `sure`
+   */
+  synced_by: string;
+}
+
+export interface PluginForgetKeysParams {
+  /**
+   * Only the file with a passphrase, for one that was forgotten; else every key of every copy of
+   * the program this user ever had on this computer
+   */
+  sealed_only?: boolean;
+}
+
+export interface PluginHideHomeParams {
+  hide_home: boolean;
+  id: string;
+}
+
+/**
+ * What lights up in a picture while the pointer is on something in the plugin's page
+ * (docs/plugins.md, section 5.6). Without a view: nothing any more.
+ */
+export interface PluginHover {
+  /** What is lit already, in a picture that was drawn anew: the page did not say it again */
+  again: boolean;
+  /** `#rrggbb` of what the pointer is on; "" for the program's own */
+  color: string;
+  /** It isn't known yet: a filter over a large scan takes a moment */
+  finding: boolean;
+  generation: number;
+  /**
+   * And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown.
+   * (For the user: what the plugin is answered doesn't name it, though its sizes tell.)
+   */
+  hidden: number;
+  /** It is a part of these */
+  inside: LitPart[];
+  /** The picture shows so many levels */
+  levels: number;
+  missing: number;
+  /** The keys of the blocks that are it */
+  nodes: number[];
+  /** So many of the places are not in the folder that the picture shows, or not in the scan */
+  outside: number;
+  seen: number;
+  /** The block of the free space (`free`) or of the unknown (`unknown`); "" for neither */
+  special: string;
+  /** Allocated bytes of all of it, and of what is in those blocks */
+  total: number;
+  /** The window's view, and the numbering of the nodes */
+  view_id: string;
+}
+
+/**
+ * What became of it. (Whether the user is just doing something is not told apart from anything else:
+ * a page could ask fifteen times a second.)
+ */
+export interface PluginHovered {
+  lit: boolean;
+}
+
+export interface PluginIdParams {
+  id: string;
+}
+
+export interface PluginInfo {
+  /** What the user is told of it: information and advice. It works all the same */
+  advisories: PluginAdvisory[];
+  /** The user is asked before it puts something into the Delete basket */
+  ask_basket: boolean;
+  author: string;
+  /** Its page is doing something now: to open another plugin ends that */
+  busy: boolean;
+  bytes: number;
+  /** `state` changed: which files, as far as that is known */
+  changed_files: PluginChangedFile[];
+  /** It has a page of its own; else it is an extension pack */
+  code: boolean;
+  commands: PluginCommand[];
+  /** What it brings («12 条清理规则、类别配色»); "" for nothing */
+  contents: string;
+  /**
+   * The processor time of what was worked out for it since the program started (its own page
+   * not counted), ms
+   */
+  cpu_ms: number;
+  description: string;
+  enabled: boolean;
+  endpoints: PluginEndpoint[];
+  files: number;
+  /** The folder it runs from while it is written (plugin.follow); "" for the installed files */
+  following: string;
+  height: number;
+  /** Paths are given to it with the user's folder as `~` */
+  hide_home: boolean;
+  homepage: string;
+  /** A `data:` address of its icon; "" for none */
+  icon: string;
+  id: string;
+  /** Unix seconds */
+  installed_at: number;
+  license: string;
+  /** The plugin's own words, in the interface language where it has them */
+  name: string;
+  notices: PluginNotice[];
+  /** Where its page can be, the first unless the user chose another */
+  opens: ("left" | "right" | "bottom" | "tab")[];
+  permissions: PluginPermission[];
+  /** Where else it is offered */
+  places: PluginPlace[];
+  /** The version `plugin.rollback` goes back to; "" for none */
+  previous: string;
+  /** The same of the version `plugin.rollback` goes back to */
+  previous_advisories: PluginAdvisory[];
+  /** Why it can't be used; "" when it can */
+  problem: string;
+  /**
+   * The user can point it to things in the window (plugin.quote): it asks for them, and may read
+   * scans
+   */
+  quotes: boolean;
+  secrets: PluginSecret[];
+  settings: PluginSetting[];
+  source: PluginSource;
+  state: "good" | "unfit" | "changed" | "broken";
+  /** None: not looked for since the start */
+  update: PluginUpdate | null;
+  version: string;
+  /** Its page says itself when there is something to see in it */
+  waits: boolean;
+  /** How wide it would like its column to be, and how high its strip; 0: it doesn't say */
+  width: number;
+}
+
+export interface PluginInspectParams {
+  /** Or the id of one in the catalogs; downloaded as well */
+  catalog?: string;
+  /** Or an installed plugin whose files were changed, to agree to them as they are */
+  id?: string;
+  /** A folder or `.skplugin` file */
+  path?: string;
+  /**
+   * Or a git repository's `https://` address, with `#folder` where the plugin isn't at its top.
+   * Takes as long as the download does; `$/cancel` stops it
+   */
+  repository?: string;
+  /** The version to take from the repository or catalog; "": the newest that runs here */
+  version?: string;
+}
+
+export interface PluginInstallParams {
+  /** Endpoint id → ticked, of those the author fixed; one that isn't named is not used */
+  addresses?: Record<string, boolean>;
+  hide_home?: boolean;
+  /** Where `ask_data`: go on with the data and keys of the one it replaces */
+  keep_data?: boolean;
+  /** Permission name → allowed; one that isn't named is not allowed */
+  permissions?: Record<string, boolean>;
+  preview_id: string;
+  /** The marks of the advisories the dialog showed: they are not said once more */
+  seen?: string[];
+}
+
+/** Where the keys of all plugins are kept, said before one is typed. */
+export interface PluginKeys {
+  /** and it has not been typed since the program started */
+  locked: boolean;
+  /** Why the system's credential store can't be used; "" when it can, or isn't meant here */
+  no_system: string;
+  /** Where they can be here; with one there is nothing to choose */
+  offers: ("system" | "sealed" | "file" | "memory")[];
+  /** Where the next one goes */
+  place: "system" | "sealed" | "file" | "memory";
+  /** A portable copy: a folder that can be carried away */
+  portable: boolean;
+  /** There is a file with a passphrase */
+  sealed: boolean;
+}
+
+/**
+ * A key the user types for a plugin. It is kept apart, never sent back, and the plugin never
+ * sees it.
+ */
+export interface PluginKeysParams {
+  /** For `sealed`: a new one, or that of the file there is */
+  passphrase?: string;
+  place: "system" | "sealed" | "file" | "memory";
+}
+
+/** The data of a plugin that isn't installed any more. */
+export interface PluginLeft {
+  id: string;
+  name: string;
+  version: string;
+}
+
+export interface PluginList {
+  /** None: this build has no keys to check the catalogs with */
+  catalog: PluginCatalog | null;
+  /** When newer versions were last looked for, Unix seconds; 0: not since the start */
+  checked_at: number;
+  /** The switch over all plugins (`plugins.enabled`) */
+  enabled: boolean;
+  keys: PluginKeys | null;
+  /** Uninstalled ones whose data the user kept; `plugin.uninstall` deletes it */
+  left: PluginLeft[];
+  /** Why plugins with code can't run here; "" when they can */
+  no_code: string;
+  /** The system has no sandbox here for the pages of plugins with code: one layer less */
+  no_sandbox: boolean;
+  plugins: PluginInfo[];
+  /** Why the list can't be read; "" when it can */
+  problem: string;
+}
+
+export interface PluginLog {
+  /** The last 200, oldest first */
+  lines: PluginLogLine[];
+}
+
+/** A line a plugin's page printed. */
+export interface PluginLogLine {
+  /** Unix milliseconds */
+  at: number;
+  /** debug, info, warn, error */
+  level: string;
+  text: string;
+}
+
+/** A folder or file that a plugin's tools are looking at (docs/plugins.md, section 5.8). */
+export interface PluginLook {
+  /** "": all of the scan */
+  path: string;
+  scan_id: string;
+}
+
+export interface PluginMark {
+  node: number;
+  path: string;
+}
+
+/** Whether the plugin may do what it asked for. */
+export interface PluginMay {
+  allow: boolean;
+  /** Of a scan: this plugin needn't ask about these places again while the program runs */
+  remember?: boolean;
+}
+
+export interface PluginNotShown {
+  what: string;
+  why: string;
+}
+
+/** A line of what the program says about a plugin (docs/plugins.md, section 9). */
+export interface PluginNotice {
+  kind: "see" | "send" | "do" | "content" | "risk" | "source";
+  /** Said after `text`, stressed; "" for nothing */
+  strong: string;
+  text: string;
+}
+
+/** A plugin of one of the catalogs, or an official one that this program knows of by itself. */
+export interface PluginOffer {
+  /** Not in a catalog that was fetched: known by its name only */
+  by_name: boolean;
+  /** It has a page of its own; else it is an extension pack */
+  code: boolean;
+  description: string;
+  /** A `data:` address of its icon; "" when it isn't known */
+  icon: string;
+  id: string;
+  /** The version that is installed; "" for none */
+  installed: string;
+  /** A third party's that was looked at; else an official one */
+  listed: boolean;
+  name: string;
+  /** What it asks for, in the program's words */
+  permissions: string[];
+  /** Why there is no version; "" else */
+  problem: string;
+  /** Bytes to download */
+  size: number;
+  /** The newest version that runs here; "" for none */
+  version: string;
+}
+
+/** The plugins' ids in the order the user wants them, everywhere they are listed. */
+export interface PluginOrderParams {
+  ids: string[];
+}
+
+export interface PluginPermission {
+  allowed: boolean;
+  /** `scan.read`, `net` … */
+  name: string;
+  /** The version it replaces did not ask for it */
+  new: boolean;
+  /** Its answers have names and paths of the user's files in them */
+  shows: boolean;
+  title: string;
+  /** What it lets a plugin do, in the program's words */
+  what: string;
+  /** Why, in the author's words */
+  why: string;
+}
+
+export interface PluginPermissionParams {
+  allowed: boolean;
+  id: string;
+  /** `scan.read`, `net` … */
+  permission: string;
+}
+
+export interface PluginPlace {
+  /** The command that is run there; "": it is just opened */
+  command: string;
+  /** The installed one is not offered there */
+  new: boolean;
+  place: "title" | "start" | "scan-done" | "details";
+  /** The user wants to see it there */
+  shown: boolean;
+  /** Its title */
+  title: string;
+}
+
+export interface PluginPlaceParams {
+  id: string;
+  place: "title" | "start" | "scan-done" | "details";
+  shown: boolean;
+}
+
+/** A plugin that was looked at; `plugin.install` installs exactly this. */
+export interface PluginPreview {
+  plugin: PluginInfo;
+  preview_id: string;
+  /** Why it can't be installed; empty: it can */
+  problems: string[];
+  replaces: PluginReplaces | null;
+  /** From a repository: why newer versions were passed over */
+  skipped: string[];
+  /** From a repository: the versions there are, newest first */
+  versions: string[];
+}
+
+/**
+ * The user points a plugin to something in the window (docs/plugins.md, section 5.5). What it is told
+ * of it the program looks up itself.
+ */
+export interface PluginQuoteParams {
+  from: "items" | "view" | "class" | "special";
+  generation: number;
+  /** The keys of the blocks, or nodes */
+  keys?: number[];
+  /** The plugin's view */
+  view: string;
+  /** The window's view, and the numbering of the nodes in it */
+  view_id: string;
+  /** The id of a class or of what is inside one (`code`, `code/rust`); `free` or `unknown` */
+  which?: string;
+}
+
+/** So many of them were passed on, the largest. */
+export interface PluginQuoted {
+  given: number;
+  total: number;
+}
+
+/** What installing would replace. */
+export interface PluginReplaces {
+  /** Whether it is the same author's isn't known: ask whether to go on with the data and keys */
+  ask_data: boolean;
+  /** What is otherwise than in the installed one */
+  changes: PluginChange[];
+  /** It was uninstalled before; only its data is still there */
+  left: boolean;
+  same_files: boolean;
+  /** The same source: its data and keys go on */
+  same_source: boolean;
+  /** The same version as the installed one; and the same files */
+  same_version: boolean;
+  source: PluginSource;
+  version: string;
+}
+
+/** A request that was sent for a plugin: where and how much, nothing of what was in it. */
+export interface PluginRequest {
+  /** Unix milliseconds */
+  at: number;
+  /** "" when it went well */
+  error: string;
+  host: string;
+  /** GET, POST */
+  method: string;
+  ms: number;
+  /** Without the query */
+  path: string;
+  received: number;
+  sent: number;
+  /** 0: none came */
+  status: number;
+}
+
+export interface PluginRequests {
+  /** The last 200, oldest first */
+  requests: PluginRequest[];
+}
+
+/**
+ * A scan that a plugin wants, for the question to the user (docs/plugins.md, section 5.1): all of
+ * it is found out by the program, none said by the plugin.
+ */
+export interface PluginScanAsk {
+  /** It was begun, as nothing was known of its size, and stands still now: the items so far */
+  items: number | null;
+  places: PluginScanPlace[];
+  /** The user said no to one a moment ago: no dialog, a line in the plugin's panel */
+  quiet: boolean;
+  /** Those of all the plugin's scans that the user wasn't asked about */
+  together: number;
+}
+
+export interface PluginScanLast {
+  /** Unix seconds */
+  at: number;
+  bytes: number;
+  items: number;
+  seconds: number;
+}
+
+export interface PluginScanPlace {
+  /** How the plugin wrote it, when that is something else; "" when not */
+  given: string;
+  kind: "volume" | "removable" | "network" | "home" | "folder";
+  /** Of a whole drive: its name and sizes */
+  label: string;
+  /** The newest complete scan of it that was kept */
+  last: PluginScanLast | null;
+  /** Where it really is, links followed; what nobody sees in it is written out */
+  path: string;
+  /** Where the drive's data is, when it isn't on this computer (as VolumeInfo has it) */
+  place: "local" | "lan" | "network" | "cloud" | "host" | "other";
+  server: string;
+  service: string;
+  total: number | null;
+  used: number | null;
+}
+
+/** A key a plugin's requests need; its value is never here. */
+export interface PluginSecret {
+  /** The address it goes to, and no other */
+  endpoint: string;
+  /**
+   * It was typed, and isn't there any more (`set` is false): kept only until the program ended,
+   * or on another computer, or deleted in the system's own window
+   */
+  gone: boolean;
+  id: string;
+  /** Where it is ([`PluginKeyPlace`]); "" without */
+  kept: string;
+  /** It was typed for another address than there is now: not sent until the user says so */
+  other_address: boolean;
+  set: boolean;
+  title: string;
+}
+
+export interface PluginSecretParams {
+  id: string;
+  secret: string;
+  /** The key; "": forgets it; None: the one that is there may go to the address there is now */
+  value?: string | null;
+}
+
+export interface PluginSeenParams {
+  id: string;
+  /** `PluginAdvisory::mark` of those the user has read */
+  marks: string[];
+}
+
+export interface PluginSetting {
+  description: string;
+  key: string;
+  kind: "text" | "number" | "switch" | "choice";
+  max: number | null;
+  min: number | null;
+  options: PluginSettingOption[];
+  title: string;
+  value: unknown;
+}
+
+export interface PluginSettingOption {
+  title: string;
+  value: string;
+}
+
+export interface PluginSettingParams {
+  id: string;
+  key: string;
+  value: unknown;
+}
+
+/**
+ * What a plugin wants to change of the picture (docs/plugins.md, section 5.2). The user comes
+ * first: the window does it, or says why not.
+ */
+export interface PluginShow {
+  /** Put back what the plugin changed; nothing else of this counts then */
+  back: boolean;
+  colors: string | null;
+  depth: number | null;
+  /** In SpaceKnife's syntax; "" takes the filter away */
+  filter: string | null;
+  generation: number;
+  marks: PluginMark[];
+  /** Where to go: zoom into it, or select it in its folder. Ids of `generation` */
+  node: number | null;
+  /** The plugin's words: a line of plain text, shown as such with its name */
+  note: string;
+  /** A part of the window, of a fixed list; "" for none */
+  point_at: string;
+  /** "" for what is on the screen; one without a tab gets one */
+  scan_id: string;
+  visual: string | null;
+  zoom: boolean;
+}
+
+/** What the window did of a [`PluginShow`]. */
+export interface PluginShown {
+  colors: string;
+  depth: number;
+  done: string[];
+  not_done: PluginNotShown[];
+  /** Why nothing was done now; "" when something was */
+  not_now: string;
+  /** What is on the screen now */
+  visual: string;
+}
+
+export interface PluginSource {
+  commit: string;
+  kind: "file" | "official" | "listed" | "repository";
+  path: string;
+  tag: string;
+  /** A repository's address, the plugin's folder in it, the release's tag and the commit */
+  url: string;
+  /** The commit was confirmed with the repository's own host */
+  verified: boolean;
+  /** The host of the user's proxy, when only that could be asked; "" else */
+  via: string;
+}
+
+/**
+ * What a plugin wants to put into the Delete basket, for the question to the user
+ * (docs/plugins.md, section 5.4): what the program found out, not what the plugin says of it.
+ */
+export interface PluginStageAsk {
+  alloc: number;
+  /** The folder they are all in, when it is one of its own (no drive), and how large that is */
+  folder: string;
+  folder_alloc: number;
+  items: PluginStageItem[];
+  /** As [`PluginScanAsk::quiet`] */
+  quiet: boolean;
+  /** What it has in the basket already */
+  there: number;
+  there_alloc: number;
+}
+
+export interface PluginStageItem {
+  alloc: number;
+  dir: boolean;
+  facts: ItemFacts;
+  /**
+   * As in the basket ([`crate::ops::BasketItem`]): how many folders in it the user has hidden
+   * from the picture. For the question; the plugin isn't answered with it
+   */
+  hidden: number;
+  /** What nobody sees in it is written out */
+  path: string;
+  /** What is known of it when it is not only on this computer; None: nothing to tell */
+  place: NodePlace | null;
+}
+
+export interface PluginUninstallParams {
+  id: string;
+  /** Leave what it stored */
+  keep_data?: boolean;
+}
+
+export interface PluginUnlockParams {
+  /** None: the user doesn't want to type it now; an open plugin goes on as if there were no key */
+  passphrase?: string | null;
+}
+
+/** What the last look at an installed plugin's repository found. */
+export interface PluginUpdate {
+  /** It was installed without a release, and there is another commit by now */
+  commits: boolean;
+  /** Why nothing is known; "" else */
+  problem: string;
+  /** The author put the tag of the installed version on another commit */
+  retagged: boolean;
+  /** A newer version there is; "" for none */
+  version: string;
+}
+
+/** Something about an open plugin view (docs/plugins.md, section 2). */
+export interface PluginViewEvent {
+  busy: PluginBusy | null;
+  /** Which key, or how it ended */
+  detail: string;
+  looks: PluginLook[];
+  news: "show" | "ready" | "silent" | "answers" | "drawn" | "up" | "busy" | "looks" | "trouble" | "key" | "ended";
+  /** The plugin's id */
+  plugin: string;
+  view: string;
+}
+
+export interface PluginsEvent {
+  /** The switch over all plugins */
+  enabled: boolean;
+}
+
 /** ``polar.v1``: the zoom root is the centre disc, level k the k-th ring around it. */
 export interface PolarGeometry {
   /** Centre, physical px */
@@ -1240,6 +2536,42 @@ export interface PolarGeometry {
 export interface ProgressEvent {
   token: string;
   value: Record<string, unknown>;
+}
+
+/** What serves one purpose. */
+export interface PurposeGroup {
+  /** Allocated bytes */
+  bytes: number;
+  /** What most of its files are in the class tree: a place among its `details` (`class_version` says of which tree) */
+  detail: number | null;
+  files: number;
+  /** Places not named, and the allocated bytes in them */
+  more: number;
+  more_bytes: number;
+  /** `purpose` in the interface language */
+  name: string;
+  /** Largest first */
+  places: PurposePlace[];
+  purpose: string;
+  /** Of everything in the folder, 0 to 1 (by size where hardly anything of the folder is on this disk) */
+  share: number;
+}
+
+/** A folder (or a large file) in a group. */
+export interface PurposePlace {
+  by: "rule" | "place" | "contents" | "files";
+  /** Allocated bytes */
+  bytes: number;
+  files: number;
+  /** What the folder looks like; None: it is a file, or `by` is `files` or `place` */
+  kind: string | null;
+  /** In the interface language what it is: what the rule calls it when `by` is `rule`, else what `kind` says */
+  name: string | null;
+  node: number;
+  /** Only some of what is in the folder: the rest is in other groups */
+  partly: boolean;
+  path: string;
+  sure: "high" | "medium" | null;
 }
 
 export interface Range {
@@ -1317,8 +2649,28 @@ export interface ScanRescanParams {
 }
 
 export interface ScanRootInfo {
+  bytes_alloc: number;
+  /** The physical disk it is on, as in the scan's `disks`; '' when not known */
+  disk: string;
+  /** Everything of it was read */
+  done: boolean;
+  /** Seconds reading it took (so far) */
+  elapsed_s: number;
+  /** Why this root fell back to a hard scan */
+  fallback: string;
+  /** Files and folders in it so far */
+  items: number;
+  /**
+   * How this root was (or is being) read. A scan of several drives reads each one the fastest
+   * way it can
+   */
+  method: "hard" | "mft" | "snapshot";
   node: number;
   path: string;
+  /** Like the scan's `phase`, for this root; 'waiting': its $MFT is read after another drive's */
+  phase: string;
+  /** The cloud service that keeps the folder in sync ("OneDrive"); '' for none known */
+  synced_by: string;
   volume: VolumeInfo | null;
   whole_volume: boolean;
 }
@@ -1362,6 +2714,8 @@ export interface ScanStatus {
   /** Directories that could not be listed (capped) */
   denied: string[];
   dirs: number;
+  /** Of every physical disk being scanned: each keeps to the limit on its own */
+  disks: IoStatus[];
   elapsed_s: number;
   errors: number;
   /** Items of the last scan of the same roots */
@@ -1372,11 +2726,14 @@ export interface ScanStatus {
   finished_at: string | null;
   /** Free bytes (whole-volume scans only) */
   free: number | null;
-  /** Load state of the disk being scanned (W2) */
+  /** Load state of the disk being scanned (W2); of several, the busiest one */
   io: IoStatus | null;
   items: number;
   message: string;
-  /** How the tree was (or is being) read */
+  /**
+   * How the tree was (or is being) read; 'mft' only when every root is (each one's own way is
+   * in `roots`)
+   */
   method: "hard" | "mft" | "snapshot";
   /** The target is a whole local NTFS volume: scan.use_mft can switch to MFT */
   mft_available: boolean;
@@ -1423,7 +2780,7 @@ export interface SettingChange {
 
 export interface SettingMeta {
   applies: "now" | "next_scan" | "new_views";
-  category: "general" | "appearance" | "treemap" | "scan" | "classes" | "tags" | "keys" | "advanced" | "about";
+  category: "general" | "appearance" | "treemap" | "scan" | "classes" | "tags" | "keys" | "plugins" | "advanced" | "about";
   control: "switch" | "segmented" | "number" | "slider" | "color" | "text" | "folders";
   /** 'key' (a switch that must be on) or 'key=value' for this row to be editable */
   depends: string | null;
@@ -1478,7 +2835,7 @@ export interface SettingsImportResult {
 
 export interface SettingsResetParams {
   /** None resets every setting */
-  category?: "general" | "appearance" | "treemap" | "scan" | "classes" | "tags" | "keys" | "advanced" | "about" | null;
+  category?: "general" | "appearance" | "treemap" | "scan" | "classes" | "tags" | "keys" | "plugins" | "advanced" | "about" | null;
 }
 
 export interface SettingsState {
@@ -1526,6 +2883,14 @@ export interface SizeCond {
   text: string;
 }
 
+/** A folder the scan met and did not go into. */
+export interface SkippedFolder {
+  node: number;
+  path: string;
+  /** Why, and what drive is mounted there */
+  place: NodePlace;
+}
+
 export interface SnapshotInfo {
   bytes_alloc: number;
   created_at: string;
@@ -1536,7 +2901,13 @@ export interface SnapshotInfo {
   method: "hard" | "mft" | null;
   node_count: number;
   path: string;
+  /** Where the drive of its first root was then */
+  place: "local" | "lan" | "network" | "cloud" | "host" | "other";
   roots: string[];
+  /** Its server path */
+  server: string;
+  /** The service or protocol behind that drive */
+  service: string;
 }
 
 export interface SnapshotListResult {
@@ -1582,6 +2953,15 @@ export interface SummaryGap {
   part: "contents" | "classes" | "top_files" | "folder_class" | "tags" | "volume" | "parent";
   /** Why, in the interface language */
   reason: string;
+}
+
+/** A cloud service that keeps an item (or something in it) in sync. */
+export interface SyncedBy {
+  /** The service is known to have a command that frees the space here and keeps the files online (OneDrive's "Free up space") */
+  free_up: boolean;
+  relation: "inside" | "root" | "contains";
+  /** Its name ("OneDrive"); never an account */
+  service: string;
 }
 
 export interface SystemInfo {
@@ -1636,16 +3016,52 @@ export interface TreeFindResult {
   node: NodeInfo | null;
 }
 
+export interface TreeLookParams {
+  node: number;
+  scan_id: string;
+}
+
+export interface TreeLookResult {
+  /** An insight rule knows the folder: what that says comes first */
+  known: boolean;
+  look: FolderLook;
+}
+
 export interface TreeNodeParams {
   node: number;
   scan_id: string;
 }
 
 export interface TreeNodeResult {
+  /** Its class on every level; of a folder the one that takes the most. None: nothing in it */
+  class_at: ClassAt | null;
+  /** The known places its path leads through */
+  marks: PathMarks | null;
   node: NodeInfo;
   /** False inside the MFT pseudo folders ($NTFS 元数据, $孤立文件): no such path exists */
   on_disk: boolean;
   path: string;
+  /** What is known of it when it is not only on this computer; None: nothing to tell */
+  place: NodePlace | null;
+}
+
+export interface TreePurposesParams {
+  node: number;
+  /** How many places of each group to name */
+  places?: number;
+  scan_id: string;
+}
+
+/** A folder's space by what it is for, the largest group first; everything is in exactly one group. */
+export interface TreePurposesResult {
+  /** Allocated bytes */
+  bytes: number;
+  /** `ClassTree.version` the groups' `detail`s belong to */
+  class_version: number;
+  files: number;
+  /** The numbering of the node ids in it (FrameInfo.generation) */
+  generation: number;
+  groups: PurposeGroup[];
 }
 
 export interface TreeSummaryParams {
@@ -1667,11 +3083,19 @@ export interface TreeSummaryResult {
   generation: number;
   /** Newest modification time in the subtree (0 = unknown) */
   latest_mtime: number;
+  /** Its files by class on every level (`classes.tree`); `classes` above is the same as `tops` */
+  levels: ClassLevels | null;
+  /** The known places its path leads through */
+  marks: PathMarks | null;
   node: NodeInfo;
   /** False inside the MFT pseudo folders ($NTFS 元数据, $孤立文件): no such path exists */
   on_disk: boolean;
   parent: NodeInfo | null;
   path: string;
+  /** What is known of the node when it is not only on this computer (with the files in it that are only online); None: nothing to tell */
+  place: NodePlace | null;
+  /** Folders below it that the scan did not go into: network and cloud drives, other disks, folders only online (not the system's own, such as /proc); at most 50 */
+  skipped: SkippedFolder[];
   tag: "red" | "yellow" | "green" | "blue" | null;
   top_files: TopFile[];
   /** The volume of the scan root that holds the node */
@@ -1791,6 +3215,7 @@ export interface UpdateVersionParams {
 
 export interface ViewFilterParams {
   cursor?: number | null;
+  syntax?: "skf" | "everything";
   text: string;
   view_id: string;
 }
@@ -1798,6 +3223,16 @@ export interface ViewFilterParams {
 /** ``view.frame``: a frame pushed without a request (scan progress, time-based filters). */
 export interface ViewFrameEvent {
   frame: FrameInfo;
+}
+
+export interface ViewHideFolderParams {
+  /** The numbering it was read in (FrameInfo.generation): in another one it is something else */
+  generation: number;
+  /** True adds it to treemap.hidden_folders; false takes out the entries that name it */
+  hide: boolean;
+  /** A folder of the view's scan */
+  node: number;
+  view_id: string;
 }
 
 export interface ViewIdParams {
@@ -1810,6 +3245,55 @@ export interface ViewListParams {
 
 export interface ViewListResult {
   views: ViewState[];
+}
+
+/** Which blocks of the picture that is. Nothing in the view has changed. */
+export interface ViewLit {
+  generation: number;
+  /** And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown */
+  hidden: number;
+  /** It is a part of these */
+  inside: LitPart[];
+  /** The picture shows so many levels */
+  levels: number;
+  /** And so many are not in the scan */
+  missing: number;
+  /** The keys of the blocks that are it */
+  nodes: number[];
+  /** So many of the places are in the scan, but not in the folder that the picture shows */
+  outside: number;
+  seen: number;
+  /** Allocated bytes of all of it, and of what is in those blocks */
+  total: number;
+}
+
+/**
+ * What to find in a view's picture: files and folders (`nodes` or `paths`); with a condition
+ * (`class_id`, `filter`, `tag`, `purpose`: all that are given), what holds for it, in those or anywhere; or
+ * the block of the `free` or `unknown` space.
+ */
+export interface ViewLitParams {
+  class_id?: string | null;
+  filter?: string | null;
+  /** The numbering `nodes` were read in; needed with them */
+  generation?: number | null;
+  nodes?: number[] | null;
+  paths?: string[] | null;
+  /** What the files are for: the `purpose` of a group of `tree.purposes`, sorted as there for each of the places (none: for the whole scan) */
+  purpose?: string | null;
+  /** `free` or `unknown`; alone */
+  special?: string;
+  syntax?: "skf" | "everything";
+  tag?: "red" | "yellow" | "green" | "blue" | null;
+  view_id: string;
+}
+
+export interface ViewNodeParams {
+  /** The numbering it was read in (FrameInfo.generation) */
+  generation: number;
+  /** A node of the view's scan (not an aggregate block's key) */
+  node: number;
+  view_id: string;
 }
 
 export interface ViewOpenParams {
@@ -1871,7 +3355,7 @@ export interface ViewSettingsParams {
   colors?: Record<string, "class" | "flat" | "time" | "branch"> | null;
   detail?: number | null;
   /** Compare views: changes shown */
-  direction?: "all" | "grow" | "shrink" | null;
+  direction?: "all" | "grow" | "shrink" | "moved" | null;
   filter_mode?: "dim" | "hide" | null;
   /** The folders of the setting treemap.hidden_folders: taken out of the picture, or drawn */
   hide_folders?: boolean | null;
@@ -1898,7 +3382,7 @@ export interface ViewState {
   /** A compare view: areas are changes (W6) */
   compare: boolean;
   detail: number;
-  direction: "all" | "grow" | "shrink";
+  direction: "all" | "grow" | "shrink" | "moved";
   filter_mode: "dim" | "hide";
   /** The scan holds a recycle bin / trash folder (the toggle is offered) */
   has_trash: boolean;
@@ -1995,6 +3479,8 @@ export interface VolumeInfo {
   mount_point: string;
   /** Scannable but not recommended, and why (e.g. a Windows drive seen from WSL over 9P) */
   note: string;
+  /** Where its data is: this computer, a server, a cloud service */
+  place: "local" | "lan" | "network" | "cloud" | "host" | "other";
   /** Why the volume cannot be scanned now ('' = available) */
   reason: string;
   /** Network volumes: the server path (\\server\share, host:/export) */
@@ -2002,6 +3488,8 @@ export interface VolumeInfo {
   /** Free only for the super-user (ext4's 5 %): counted neither as used nor free */
   reserved: number;
   serial: string;
+  /** The service or protocol behind it ("Google Drive", "SMB"); '' for this computer's drives, or when not known */
+  service: string;
   total: number;
   used: number;
 }
@@ -2033,6 +3521,10 @@ export interface VolumeScan {
   /** Open and kept scans: the largest top-level folders */
   folders: FolderStat[];
   method: "hard" | "mft" | null;
+  /** Their bytes that are not on this computer */
+  online_bytes: number;
+  /** Open and kept scans: files whose contents are only online (they take no space here) */
+  online_files: number;
   running: boolean;
   /** The open scan (its tab can be shown) */
   scan_id: string | null;
@@ -2065,6 +3557,8 @@ export interface Methods {
   "classes.get": { params: Empty; result: ClassesState };
   /** Back to the built-in file classes. */
   "classes.reset": { params: Empty; result: ClassesState };
+  /** The file classes in three levels, and what the numbers in frames and summaries stand for. */
+  "classes.tree": { params: Empty; result: ClassTree };
   /** Replace the file class table (order = colour precedence); views recolour and filters re-run. */
   "classes.update": { params: ClassesUpdateParams; result: ClassesState };
   /** Forget a comparison (or stop computing it). */
@@ -2089,6 +3583,8 @@ export interface Methods {
   "filter.parse": { params: FilterParseParams; result: FilterParse };
   /** File classes and platform limits for the filter. */
   "filter.vocab": { params: Empty; result: FilterVocab };
+  /** What files are, from their first and last bytes (docs/identify.md): at most 4 KB are read from each end and 64 KB more for the details of some formats, only when the user asks. $/cancel stops it. */
+  "identify.files": { params: IdentifyParams; result: IdentifyResult };
   /** Load state of every local disk, with history. */
   "io.status": { params: Empty; result: IoStatusList };
   /** This computer's disks with their links, the volumes on each and what scans tell of each volume. */
@@ -2119,6 +3615,64 @@ export interface Methods {
   "palette.remember": { params: PaletteRememberParams; result: EmptyResult };
   /** A node's path four ways (copy path, W5-09…14). */
   "path.forms": { params: PathFormsParams; result: PathForms };
+  /** The known places paths lead through (Steam's library, a Docker store): which parts, what it is, and what it was known by. */
+  "path.marks": { params: PathMarksParams; result: PathMarksResult };
+  /** The user's answer to a plugin.ask. */
+  "plugin.answer": { params: PluginAnswerParams; result: EmptyResult };
+  /** Ask the user before a plugin puts something into the Delete basket, or don't. */
+  "plugin.ask_basket": { params: PluginAskBasketParams; result: PluginList };
+  /** Fetch the catalogs and advisories, when that is due (or `force`): the plugins page asks for it, nothing else does. */
+  "plugin.catalog": { params: PluginCatalogParams; result: PluginList };
+  /** Run one of the open plugin's commands. */
+  "plugin.command": { params: PluginCommandParams; result: EmptyResult };
+  /** Where the user is, for the open plugin (which hears of it what it may). */
+  "plugin.context": { params: PluginContextParams; result: EmptyResult };
+  /** Switch a plugin on or off; on only while its files are the ones the user agreed to. */
+  "plugin.enable": { params: PluginEnableParams; result: PluginList };
+  /** Type the address a plugin sends requests to, or take it away. */
+  "plugin.endpoint": { params: PluginEndpointParams; result: PluginEndpointResult };
+  /** Run a plugin from the folder its author builds into, and again when that changes; until the program ends. */
+  "plugin.follow": { params: PluginFollowParams; result: PluginFollowed };
+  /** Delete the keys of all plugins on this computer, or only the file with a passphrase. */
+  "plugin.forget_keys": { params: PluginForgetKeysParams; result: PluginList };
+  /** Give a plugin paths with the user's folder as ~, or as they are. */
+  "plugin.hide_home": { params: PluginHideHomeParams; result: PluginList };
+  /** Look at a plugin (a folder or .skplugin file) without installing it: what it is, asks for and brings. */
+  "plugin.inspect": { params: PluginInspectParams; result: PluginPreview };
+  /** Install a plugin that was looked at, exactly those files, with what the user agreed to; it is switched on. */
+  "plugin.install": { params: PluginInstallParams; result: PluginList };
+  /** Keep the keys of all plugins there from now on: those there are, are moved, and nothing stays behind. */
+  "plugin.keys": { params: PluginKeysParams; result: PluginList };
+  /** The installed plugins and how they are (docs/plugins.md). */
+  "plugin.list": { params: Empty; result: PluginList };
+  /** What a plugin's page printed, the last lines. */
+  "plugin.log": { params: PluginIdParams; result: PluginLog };
+  /** Put the plugins in another order. */
+  "plugin.order": { params: PluginOrderParams; result: PluginList };
+  /** Allow or refuse a permission the plugin asks for. */
+  "plugin.permission": { params: PluginPermissionParams; result: PluginList };
+  /** Show a plugin in one of the places it is offered in, or don't. */
+  "plugin.place": { params: PluginPlaceParams; result: PluginList };
+  /** What the user points a plugin to in the window. */
+  "plugin.quote": { params: PluginQuoteParams; result: PluginQuoted };
+  /** The last requests sent for a plugin. */
+  "plugin.requests": { params: PluginIdParams; result: PluginRequests };
+  /** Go back to the version before the installed one, with its settings and data of then. */
+  "plugin.rollback": { params: PluginIdParams; result: PluginList };
+  /** Type a key for a plugin, forget it, or let it go to a changed address. */
+  "plugin.secret": { params: PluginSecretParams; result: PluginList };
+  /** The user has read these advisories about a plugin: they are not stressed any more. */
+  "plugin.seen": { params: PluginSeenParams; result: PluginList };
+  /** Change one of a plugin's own settings. */
+  "plugin.setting": { params: PluginSettingParams; result: PluginList };
+  /** Ask the app's window to open a plugin's panel. */
+  "plugin.show": { params: PluginIdParams; result: EmptyResult };
+  /** Remove a plugin, and what it stored unless asked to keep it. */
+  "plugin.uninstall": { params: PluginUninstallParams; result: PluginList };
+  /** The passphrase the keys are encrypted with, once in a run. */
+  "plugin.unlock": { params: PluginUnlockParams; result: PluginList };
+  /** Look for newer versions of the plugins that came from a repository; nothing is fetched or installed. */
+  "plugin.updates": { params: Empty; result: PluginList };
   /** Stop a running scan (partial tree stays). */
   "scan.cancel": { params: ScanIdParams; result: ScanStatus };
   /** Validate typed paths and merge nested ones (UI-W1-25). */
@@ -2177,8 +3731,12 @@ export interface Methods {
   "tree.children": { params: TreeChildrenParams; result: TreeChildrenResult };
   /** Look up a node by absolute path. */
   "tree.find": { params: TreeFindParams; result: TreeFindResult };
+  /** What a folder looks like by the names, extensions and sizes of what is in it (never whether it may be deleted). */
+  "tree.look": { params: TreeLookParams; result: TreeLookResult };
   /** One node with its full path. */
   "tree.node": { params: TreeNodeParams; result: TreeNodeResult };
+  /** A folder's space sorted by what it is for, with the folders in each group. */
+  "tree.purposes": { params: TreePurposesParams; result: TreePurposesResult };
   /** Details-panel data of a node: parent, largest files, per-class totals, newest change, tag, volume. */
   "tree.summary": { params: TreeSummaryParams; result: TreeSummaryResult };
   /** Stop a running download. */
@@ -2203,10 +3761,16 @@ export interface Methods {
   "view.filter": { params: ViewFilterParams; result: ViewUpdate };
   /** Forward again. */
   "view.forward": { params: ViewIdParams; result: ViewUpdate };
+  /** Whether a folder of the view's scan is listed in treemap.hidden_folders, can be added, or why not (UI-W5-53). */
+  "view.hidden_folder": { params: ViewNodeParams; result: HiddenFolderInfo };
+  /** Add a folder of the view's scan to treemap.hidden_folders, or take out the entries that name it; open views follow at once (UI-W5-53). */
+  "view.hide_folder": { params: ViewHideFolderParams; result: SettingsState };
   /** Back to the whole scan / volume. */
   "view.home": { params: ViewIdParams; result: ViewUpdate };
   /** Views of this session (optionally of one scan). */
   "view.list": { params: ViewListParams; result: ViewListResult };
+  /** Which blocks of a view's picture are something named elsewhere, whole or in part. Nothing changes; a newer one for the same view ends it. */
+  "view.lit": { params: ViewLitParams; result: ViewLit };
   /** Open a view (tab / pane) on a scan; sends its first frame. */
   "view.open": { params: ViewOpenParams; result: ViewUpdate };
   /** Send a fresh frame of a view. */
@@ -2248,6 +3812,12 @@ export interface Events {
   "log.record": LogRecordEvent;
   /** Progress and results of a file operation. */
   "ops.progress": OpProgressEvent;
+  /** A plugin's page asks something of the window: show a path, save a file, a notice, a key. */
+  "plugin.ask": PluginAskEvent;
+  /** An open plugin view: it is ready, silent, answers again, ended, or a key of the window's was pressed in it. */
+  "plugin.view": PluginViewEvent;
+  /** The installed plugins or their switches changed (every session); plugin.list has them. */
+  "plugins.changed": PluginsEvent;
   /** Status of a scan for a 'scan' subscription. */
   "scan.progress": ScanProgressEvent;
   /** Settings changed (any client, or the file was edited). */

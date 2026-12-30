@@ -10,6 +10,7 @@ use sk_core::palette::commands::{
 use sk_core::palette::fuzzy::{score, utf16_spans};
 use sk_core::palette::paths::{self as ppaths, SearchOptions};
 use sk_core::palette::recents::Recents;
+use sk_protocol::filter::FilterSyntax;
 use sk_protocol::palette::{PaletteTab, PathState};
 use sk_store::testing::{Spec, build_with, d, f, find};
 use sk_store::{Entry, EntryBatch, Flags, Kind, Nodes, Store, Times};
@@ -309,6 +310,48 @@ fn availability_and_status() {
         s(false, "对比时不可用，先退出对比")
     );
     assert_eq!(evaluate(cmd("snapshot.save"), &comparing), s(true, ""));
+}
+
+#[test]
+fn hiding_the_selected_folder() {
+    use sk_core::view::FolderHide;
+    let _g = i18n::TEST_LOCK.lock();
+    let ctx = |hide: Option<FolderHide>| Context {
+        view: Some(ViewFacts {
+            selected: hide.as_ref().map(|_| 3),
+            selected_hide: hide,
+            selected_name: "Music".into(),
+            ..view()
+        }),
+        ..scan_ctx(view())
+    };
+    let (hide, show) = (cmd("item.hide_folder"), cmd("item.unhide_folder"));
+    assert_eq!((hide.icon, show.icon), ("eyeOff", "eye"));
+    assert!(hide.keys.is_empty() && show.keys.is_empty() && !hide.typed_only);
+    // a folder not listed yet: hide it, with its name as the status
+    let free = ctx(Some(FolderHide::Hide("/home/lenny/Music".into())));
+    assert_eq!(evaluate(hide, &free), s(true, "Music"));
+    assert_eq!(evaluate(show, &free), s(false, "设置里没有列出这个文件夹"));
+    // a listed one: show it again
+    let listed = ctx(Some(FolderHide::Listed(vec!["/home/lenny/Music".into()])));
+    assert_eq!(
+        evaluate(hide, &listed),
+        s(false, "设置里已经列出了这个文件夹")
+    );
+    assert_eq!(evaluate(show, &listed), s(true, "Music"));
+    // neither (the scan's root, a file, …): the view's reason for both
+    let root = ctx(Some(FolderHide::No("扫描的根不能隐藏".into())));
+    assert_eq!(evaluate(hide, &root), s(false, "扫描的根不能隐藏"));
+    assert_eq!(evaluate(show, &root), s(false, "扫描的根不能隐藏"));
+    // nothing selected, or no scan
+    assert_eq!(evaluate(hide, &ctx(None)), s(false, "没有选中项"));
+    assert_eq!(
+        evaluate(show, &Context::new(PaletteTab::Start)),
+        s(false, "需要先完成扫描")
+    );
+    // found by English words too
+    assert!(match_command(hide, "hide folder").is_some());
+    assert!(match_command(show, "unhide").is_some());
 }
 
 fn visual(id: &str, title: &str) -> ShownVisual {
@@ -733,10 +776,11 @@ fn recents_order_dedupe_clear_and_persistence() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("recent.json");
     let r = Recents::open(&file);
-    r.add_filter("*.iso;>1gb").unwrap();
+    let skf = FilterSyntax::Skf;
+    r.add_filter(skf, "*.iso;>1gb").unwrap();
     r.add_jump("C-abc", "C:\\Users\\lenny\\Videos").unwrap();
-    r.add_filter("*.mp4").unwrap();
-    r.add_filter("*.iso;>1gb").unwrap(); // again: moves to the front, no duplicate
+    r.add_filter(skf, "*.mp4").unwrap();
+    r.add_filter(skf, "*.iso;>1gb").unwrap(); // again: moves to the front, no duplicate
     let texts = |e: Vec<sk_core::palette::recents::Entry>| {
         e.into_iter().map(|e| e.text).collect::<Vec<_>>()
     };
@@ -750,6 +794,22 @@ fn recents_order_dedupe_clear_and_persistence() {
         r.add_jump("C-abc", "c:\\users\\lenny\\Videos\\").unwrap(); // the same place
         assert_eq!(texts(r.entries(Some("C-abc"))).len(), 3);
     }
+    // the same text in the other syntax is another filter, kept in a list of its own
+    r.add_filter(FilterSyntax::Everything, "*.mp4").unwrap();
+    let all = Recents::open(&file).entries(None);
+    let kinds: Vec<_> = all.iter().map(|e| (e.text.as_str(), e.syntax)).collect();
+    assert_eq!(
+        kinds,
+        [
+            ("*.mp4", FilterSyntax::Everything),
+            ("*.iso;>1gb", skf),
+            ("*.mp4", skf)
+        ]
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved["filters"].as_array().unwrap().len(), 2);
+    assert_eq!(saved["everything_filters"][0]["text"], "*.mp4");
     r.clear(Some("C-abc")).unwrap();
     assert!(Recents::open(&file).entries(Some("C-abc")).is_empty());
     std::fs::write(&file, "{broken").unwrap();

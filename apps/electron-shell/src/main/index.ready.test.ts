@@ -20,7 +20,7 @@ function inert(fields: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 vi.mock("electron", () => ({
-  app: inert({ isPackaged: false }),
+  app: inert({ isPackaged: false, commandLine: inert() }),
   BrowserWindow: inert(),
   Menu: inert(),
   clipboard: inert(),
@@ -30,6 +30,7 @@ vi.mock("electron", () => ({
   protocol: inert(),
   session: inert(),
   shell: inert(),
+  WebContentsView: inert(),
 }));
 
 describe("the main process as it starts", () => {

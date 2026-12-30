@@ -138,8 +138,9 @@ spaceknife-cli run scan "D:\Photos" filter "*.jpg;>5mb" export "Simple file list
 导出时可以带上过滤（[filter-syntax.md](filter-syntax.md) 的匹配结果，每个节点一个布尔值）：
 
 - 只导出匹配的文件，以及其下有匹配文件的文件夹；导出根始终保留。
+- Everything 式语法里匹配的空文件夹（`empty:`）也可见。
 - 文件夹的大小、计数、`contains…` 都只算可见的元素：导出的内容与过滤后的视图一致。
-- 命令行里 `filter` 之后的 `export` 都带上这个过滤；`save` 不受影响，始终保存完整的树。
+- 命令行里 `filter` 或 `search` 之后的 `export` 都带上这个过滤；`save` 不受影响，始终保存完整的树。
 
 ## 8. 诊断
 
@@ -200,7 +201,7 @@ spaceknife-cli run scan "D:\Photos" filter "*.jpg;>5mb" export "Simple file list
  ]}
 ```
 
-每个元素一行、按层级缩进；只有根带 `path`，文件夹带 `files` `folders` `children`；字段含义同 CSV，未知时间为 `null`。
+每个元素一行、按层级缩进；只有根带 `path`，文件夹带 `files` `folders` `children`；字段含义同 CSV，未知时间为 `null`。过滤用的是 Everything 式语法时，`filter` 后面多一个 `"filter_syntax": "everything"`。
 
 **HTML 报告**：单个自包含文件（内联 CSS，没有脚本、外部字体或图片；跟随系统深浅色，打印时为浅色）。内容：路径与生成时间（及过滤表达式）、占用 / 逻辑大小 / 文件数 / 文件夹数、文件夹结构（可折叠，默认 4 层、每层最大的 30 项，其余合并为一行）、最大的 50 个文件、占用最多的 20 种扩展名。报告的大小与树的规模无关。
 
@@ -212,7 +213,7 @@ spaceknife-cli run scan "D:\Photos" filter "*.jpg;>5mb" export "Simple file list
 spaceknife-cli run <命令> [<命令> …]
 ```
 
-按顺序执行与 SpaceSniffer 相同的命令，不打开任何窗口。整个序列先检查一遍（未知命令、缺少参数、`filter`/`save`/`export` 前面没有 `scan`/`load`），有错就一条也不执行，退出码 2。
+按顺序执行与 SpaceSniffer 相同的命令，不打开任何窗口。整个序列先检查一遍（未知命令、缺少参数、`filter`/`search`/`save`/`export` 前面没有 `scan`/`load`），有错就一条也不执行，退出码 2。
 
 | 命令 | 作用 |
 |---|---|
@@ -220,6 +221,7 @@ spaceknife-cli run <命令> [<命令> …]
 | `scan "<路径>"` | 扫描并打开一个视图。多个路径用 `;` 分隔，属于同一个视图（多个扫描根）；路径本身就是一个存在的文件夹时不拆分（文件夹名可以含 `;`） |
 | `load "<快照>"` | 打开 SpaceKnife 快照（`.sks`）为一个视图；一个 `load` 只打开一个快照 |
 | `filter "<表达式>"` | 对前一个视图应用过滤；表达式有错时列出每处错误并停止，只有警告时照常继续 |
+| `search "<表达式>"` | 同 `filter`，表达式按兼容 Everything 的语法写（[filter-syntax-everything.md](filter-syntax-everything.md)）。SpaceKnife 新增 |
 | `save "<文件>"` | 把前一个视图的完整结果保存为 SpaceKnife 快照（不受过滤影响） |
 | `export "<模板>" "<文件>"` | 把前一个视图（过滤后）导出到文件。`<模板>` 依次按内置模板名、`csv` / `json` / `html`、模板文件路径查找。写入是原子的（先写临时文件再改名），目标文件夹必须已存在 |
 | `autoclose` | 结束时不在终端显示视图摘要 |

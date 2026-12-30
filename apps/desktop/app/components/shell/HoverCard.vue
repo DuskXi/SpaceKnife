@@ -5,14 +5,23 @@ import { computed, ref, shallowRef, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
+import KnownPath from "@/components/ui/KnownPath.vue";
+import KnownPlace from "@/components/ui/KnownPlace.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { useHoverCard } from "@/composables/useHoverCard";
+import { useLook } from "@/composables/useLook";
 import { classColors } from "@/lib/classes";
 import { colorMeaning } from "@/lib/colorLegend";
 import { fmtAgo, fmtDateTime, fmtInt, fmtPct, fmtSize, sizeParts } from "@/lib/format";
 import { cardAvoid, hiddenGap, hoverFacts, placeCard, splitPlaceholders } from "@/lib/hoverCard";
 import { t } from "@/lib/i18n";
+import { litSpans, placeAtEnd, splitPath } from "@/lib/knownPath";
+import { lookColor, lookTitle, partsLine, partsShown } from "@/lib/look";
+import { nodeMarks } from "@/lib/places";
 import type { TreeNodeResult } from "@/protocol/generated";
 import { call } from "@/state/actions";
+import { colorsOf } from "@/state/classLevel";
+import { showsKnown } from "@/state/known";
 import { setting, useApp } from "@/state/store";
 import { type ColorMode, fillOf, labelColors } from "@/treemap/paint";
 import { Flag, Kind } from "@/visual/frame";
@@ -74,16 +83,6 @@ watch(
   { immediate: true },
 );
 
-// right of the block, top-aligned; else left; else below / above (UI-MAIN-29)
-watch(
-  [shown, info, () => props.bounds.w, () => props.bounds.h],
-  () => {
-    if (!shown.value || !card.value) return;
-    pos.value = placeCard(cardAvoid(shown.value), { w: card.value.offsetWidth, h: card.value.offsetHeight }, props.bounds);
-  },
-  { flush: "post" },
-);
-
 const view = computed(() => {
   const s = shown.value;
   if (!s) return null;
@@ -118,6 +117,51 @@ const view = computed(() => {
   const gap = hiddenGap(st, f.info.filter, dir, node?.alloc, facts.size);
   const notDrawn = gap > 0 ? hiddenText(!!st && !st.show_trash && st.has_trash, gap) : "";
   return { node, size: facts.size, fg, bg, num, unit, cls, dir, title, folder, parentName, flags, meaning, classSwatch, notDrawn };
+});
+
+// a cloud service, another drive: the scan's own drive is on the tab and in the status bar already
+const scanDrive = useApp((s) => (scanId.value ? s.scans[scanId.value]?.roots[0]?.volume : null));
+const places = computed(() => nodeMarks(info.value?.place, { dir: !!view.value?.dir, alloc: info.value?.node.alloc, known: scanDrive.value }));
+
+// what is known of the folder and of the ones it is in (UI-VZ-37), what it looks like by what is in
+// it (docs/composition.md); a file's own kind, down to the language or format
+const knownOn = useApp((s) => showsKnown(s));
+const marks = computed(() => (knownOn.value ? (info.value?.marks ?? null) : null));
+const known = computed(() => (view.value?.dir ? placeAtEnd(marks.value) : null));
+const above = computed(() => {
+  const m = marks.value;
+  if (!m || m.parts.length < 2) return { parts: view.value?.folder ? splitPath(view.value.folder) : [], spans: [] };
+  const last = m.parts.length - 2; // without the folder or file itself: its name is above
+  return { parts: m.parts.slice(0, -1), spans: litSpans(m).filter((s) => s.from <= last).map((s) => ({ ...s, to: Math.min(s.to, last) })) };
+});
+const tree = useApp((s) => s.classTree);
+const kindName = computed(() => {
+  const at = info.value?.class_at;
+  return at && tree.value?.version === at.version ? tree.value.say(tree.value.node(3, at.detail.index)) : "";
+});
+const colors = useApp((s) => (void s.theme, colorsOf(shown.value?.frame.info.view_id ?? "", s)));
+const look = useLook(() => {
+  const n = view.value?.node;
+  return n && view.value?.dir && scanId.value && !scanning.value && n.id > 0 ? { scanId: scanId.value, node: n.id, generation: shown.value!.frame.info.generation, bytes: n.alloc, files: n.files } : null;
+}, 120);
+// right of the block, top-aligned; else left; else below / above (UI-MAIN-29)
+watch(
+  [shown, info, look, () => props.bounds.w, () => props.bounds.h],
+  () => {
+    if (!shown.value || !card.value) return;
+    pos.value = placeCard(cardAvoid(shown.value), { w: card.value.offsetWidth, h: card.value.offsetHeight }, props.bounds);
+  },
+  { flush: "post" },
+);
+
+const contents = computed(() => {
+  const l = look.value?.look;
+  if (!l?.parts.length) return null;
+  const { parts, rest } = partsShown(l, 5);
+  const bar = parts.map((p) => ({ key: p.material, share: p.share, color: lookColor(p.detail, l.class_version, colors.value) }));
+  if (rest) bar.push({ key: "rest", share: rest.share, color: "transparent" });
+  // a rule has said what it is: here is only what is in it
+  return { parts: bar, title: known.value?.sure === "known" ? "" : lookTitle(l), line: partsLine(l) };
 });
 
 const share = computed(() => splitPlaceholders(t("占 {name} {share}")));
@@ -162,7 +206,7 @@ function trashText(bin: boolean, size: number): string {
         </div>
         <div class="hc-name">
           <div class="hc-title">{{ view.title }}</div>
-          <div v-if="view.folder" class="mono hc-path">{{ view.folder }}</div>
+          <KnownPath v-if="above.parts.length" class="hc-path" :parts="above.parts" :spans="above.spans" :cut="above.parts.length > 4 ? 2 : 0" names="none" />
         </div>
       </div>
       <div class="row-between">
@@ -182,12 +226,19 @@ function trashText(bin: boolean, size: number): string {
         <Icon name="basket" :size="12" />
         <span>{{ trashText((view.flags & Flag.TRASH_BIN) !== 0, view.size) }}</span>
       </div>
+      <PlaceMark v-for="m in places" :key="m.text" class="hc-place" :mark="m" />
+      <KnownPlace v-if="known" :place="known" />
       <div v-if="view.node" class="hc-class muted">
         <span v-if="view.dir">{{ t("{files} 个文件 · {dirs} 个文件夹", { files: fmtInt(view.node.files), dirs: fmtInt(view.node.dirs) }) }}</span>
         <template v-else>
           <span v-if="view.classSwatch" class="swatch" :style="{ background: view.bg }" />
-          <span>{{ view.cls?.name ?? t("其他") }}{{ view.node.ext ? ` · .${view.node.ext}` : "" }}</span>
+          <span>{{ kindName || (view.cls?.name ?? t("其他")) }}{{ view.node.ext ? ` · .${view.node.ext}` : "" }}</span>
         </template>
+      </div>
+      <div v-if="contents" class="hc-look">
+        <div class="cstat-stack" aria-hidden="true"><span v-for="p in contents.parts" :key="p.key" :style="{ flexGrow: p.share, background: p.color }" /></div>
+        <div v-if="contents.title">{{ contents.title }}</div>
+        <div class="muted">{{ contents.line }}</div>
       </div>
       <div v-if="view.notDrawn" class="hc-class muted">
         <Icon name="eyeOff" :size="12" />

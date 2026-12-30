@@ -8,6 +8,8 @@
 //! spaceknife-cli serve [--token-stdin] [--port N] …                             the WebSocket backend for a UI
 //! spaceknife-cli headless [--listen <address>] [--yes] [--tls-cert F --tls-key F] [--ui DIR]
 //! spaceknife-cli … --headless … | … --listen <address> …                        0.3.4's app's form of it
+//! spaceknife-cli identify <files>… [--json]                                      what files are, by their contents
+//! spaceknife-cli plugin check|pack <folder or .skplugin>                         for plugin authors
 //! spaceknife-cli helper …                                                        the elevated scan helper
 //! spaceknife-cli --apply-update <plan>                                           put an update in place
 //! ```
@@ -17,9 +19,13 @@
 //! ([`rich`]).
 
 pub mod headless;
+pub mod identify;
 pub mod mcp;
+pub mod new_plugin;
+pub mod plugin;
 pub mod rich;
 pub mod run;
+pub mod sample;
 pub mod scan;
 pub mod serve;
 
@@ -70,6 +76,12 @@ pub enum Command {
     /// Serve SpaceKnife to an AI assistant (MCP, over stdio): scans, snapshots, what is where and
     /// what can be cleaned up. The assistant starts it; see docs/mcp.md.
     Mcp(mcp::McpArgs),
+    /// Say what files are, from their first and last bytes: at most 4 KB are read from each end, and
+    /// only of the files named here (docs/identify.md).
+    Identify(identify::IdentifyArgs),
+    /// Begin, check or pack a plugin (docs/plugins.md); nothing is installed or run.
+    #[command(subcommand, arg_required_else_help = true)]
+    Plugin(plugin::PluginCommand),
     /// Print the backend and protocol versions.
     Version,
 }
@@ -142,6 +154,8 @@ fn dispatch(cli: Cli) -> i32 {
         Command::Snapshot(SnapshotCommand::Show(a)) => scan::snapshot_show(&a.file, a.top, a.depth),
         Command::Serve(a) => serve::serve(a),
         Command::Mcp(a) => mcp::mcp(a),
+        Command::Identify(a) => identify::run(a),
+        Command::Plugin(c) => plugin::plugin(c),
         Command::Headless { args } => {
             let mut argv: Vec<OsString> = vec!["spaceknife-cli".into(), "headless".into()];
             argv.extend(args);

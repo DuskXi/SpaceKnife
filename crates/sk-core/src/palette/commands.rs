@@ -17,10 +17,12 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use sk_protocol::CAP_VISUALS;
+use sk_protocol::filter::FilterSyntax;
 use sk_protocol::palette::PaletteTab;
 
 use super::fuzzy::{Scored, runs, score};
-use crate::i18n::{self, Arg, plural, t, tr_with};
+use crate::i18n::{self, Arg, t, tr_with};
+use crate::view::FolderHide;
 
 /// Colour mode -> its name (message id).
 pub const COLOR_NAMES: [(&str, &str); 4] = [
@@ -68,6 +70,12 @@ pub struct ViewFacts {
     pub hide_folders: bool,
     /// how many of them the scan holds
     pub hidden_folders: u32,
+    /// the language of what is in its filter box, when something is
+    pub filter_syntax: Option<FilterSyntax>,
+    /// 「在画面中隐藏这个文件夹」 for the selection (None: nothing selected)
+    pub selected_hide: Option<FolderHide>,
+    /// the selection's name (the status of the hide / show commands)
+    pub selected_name: String,
 }
 
 /// Where the palette was opened.
@@ -91,6 +99,8 @@ pub struct Context {
     pub caps: Vec<String>,
     /// the visualizations this window can show (see [`ShownVisual`])
     pub visuals: Vec<ShownVisual>,
+    /// the language filters are typed in (settings)
+    pub filter_syntax: FilterSyntax,
     /// the running app's version
     pub app_version: String,
     /// a newer release, "" when there is none
@@ -114,6 +124,7 @@ impl Context {
             basket: 0,
             caps: Vec::new(),
             visuals: Vec::new(),
+            filter_syntax: FilterSyntax::Skf,
             app_version: String::new(),
             update_version: String::new(),
             update_checking: false,
@@ -206,6 +217,27 @@ fn need_hidden_folders_view(c: &Context) -> Option<String> {
         Some(v) if v.hidden_folders > 0 => None,
         Some(_) => reason("这次扫描里没有设置里列出的文件夹"),
     }
+}
+fn selected_hide(c: &Context) -> Option<&FolderHide> {
+    c.view.as_ref().and_then(|v| v.selected_hide.as_ref())
+}
+/// 「在画面中隐藏这个文件夹」: a folder of the scan the list doesn't name yet (UI-W5-53).
+fn need_hide_folder(c: &Context) -> Option<String> {
+    need_selection(c).or_else(|| match selected_hide(c) {
+        Some(FolderHide::Hide(_)) => None,
+        Some(FolderHide::Listed(_)) => reason("设置里已经列出了这个文件夹"),
+        Some(FolderHide::No(why)) => Some(why.clone()),
+        None => reason("没有选中项"),
+    })
+}
+/// 「不再隐藏这个文件夹」: a folder the list names.
+fn need_unhide_folder(c: &Context) -> Option<String> {
+    need_selection(c).or_else(|| match selected_hide(c) {
+        Some(FolderHide::Listed(_)) => None,
+        Some(FolderHide::Hide(_)) => reason("设置里没有列出这个文件夹"),
+        Some(FolderHide::No(why)) => Some(why.clone()),
+        None => reason("没有选中项"),
+    })
 }
 /// A view of the scan itself: a comparison's view shows changes, its folders are not the scan's.
 fn need_scan_view(c: &Context) -> Option<String> {
@@ -363,6 +395,17 @@ pub fn visual_name(c: &Context, visual: &str) -> String {
         .find(|v| v.id == visual)
         .map_or_else(|| visual.to_owned(), |v| v.title.clone())
 }
+fn status_syntax(c: &Context) -> String {
+    let syntax = (c.view.as_ref())
+        .and_then(|v| v.filter_syntax)
+        .unwrap_or(c.filter_syntax);
+    let name = match syntax {
+        FilterSyntax::Skf => "SpaceSniffer 式",
+        FilterSyntax::Everything => "Everything 式",
+    };
+    tr_with("当前：{name}", &[("name", Arg::from(t(name)))])
+}
+
 fn status_visual(c: &Context) -> String {
     c.view.as_ref().map_or_else(String::new, |v| {
         tr_with(
@@ -399,24 +442,22 @@ fn status_hidden_folders(c: &Context) -> String {
         .as_ref()
         .map_or_else(String::new, |v| shown_hidden(!v.hide_folders))
 }
+fn status_selected_name(c: &Context) -> String {
+    c.view
+        .as_ref()
+        .map_or_else(String::new, |v| v.selected_name.clone())
+}
 fn status_basket(c: &Context) -> String {
     if c.basket == 0 {
         return t("空").to_owned();
     }
-    plural(
-        c.basket as i64,
+    tr_with(
         "{count} 项",
-        "1 item",
         &[("count", crate::fmt::count(c.basket as i64).into())],
     )
 }
 fn status_snapshots(c: &Context) -> String {
-    plural(
-        c.snapshots as i64,
-        "{count} 个快照",
-        "1 snapshot",
-        &[("count", Arg::from(c.snapshots))],
-    )
+    tr_with("{count} 个快照", &[("count", Arg::from(c.snapshots))])
 }
 fn status_update_check(c: &Context) -> String {
     if c.update_checking {
@@ -1084,6 +1125,54 @@ const DEFS: &[Def] = &[
         ],
         needs: &[need_hidden_folders_view],
         status: Some(status_hidden_folders),
+        ..D
+    },
+    Def {
+        id: "filter.syntax",
+        name: "切换过滤语法",
+        icon: "filter",
+        aliases: &[
+            "filter syntax",
+            "search syntax",
+            "everything",
+            "spacesniffer",
+        ],
+        needs: VIEW,
+        status: Some(status_syntax),
+        ..D
+    },
+    Def {
+        id: "view.cycle_class_level",
+        name: "切换类别粗细",
+        icon: "palette",
+        keys: &["Shift+C"],
+        aliases: &["class level", "class detail", "language", "format"],
+        needs: VIEW,
+        ..D
+    },
+    // the selected folder in or out of 「要隐藏的文件夹」 (UI-W5-53; after the others, as above)
+    Def {
+        id: "item.hide_folder",
+        name: "在画面中隐藏这个文件夹",
+        icon: "eyeOff",
+        aliases: &[
+            "hide folder",
+            "hide this folder",
+            "exclude folder",
+            "ignore folder",
+            "隐藏文件夹",
+        ],
+        needs: &[need_hide_folder],
+        status: Some(status_selected_name),
+        ..D
+    },
+    Def {
+        id: "item.unhide_folder",
+        name: "不再隐藏这个文件夹",
+        icon: "eye",
+        aliases: &["unhide folder", "show folder again", "取消隐藏"],
+        needs: &[need_unhide_folder],
+        status: Some(status_selected_name),
         ..D
     },
 ];

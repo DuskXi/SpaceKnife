@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
+use sk_native::columns::ino_key;
 use sk_protocol::compare::ChangeKind;
 use sk_protocol::ops::{BasketItemStatus, OpCode};
 use sk_store::lookup::PathIndex;
@@ -67,6 +68,9 @@ pub struct BasketItem {
     pub size: i64,
     pub files: i64,
     pub dirs: i64,
+    /// files in it whose contents are only online, and their bytes that are not here
+    pub online_files: i64,
+    pub online_bytes: i64,
     /// mount point of the volume holding it
     pub volume: String,
     /// the scan root it was found under
@@ -81,6 +85,10 @@ pub struct BasketItem {
     /// the basket's version when what it covers last grew, or when it was added: a confirmation
     /// names it ([`Basket::confirmed_targets`]); set by the basket
     pub rev: u64,
+    /// the plugin that put it there, by its id; "" for the user
+    pub plugin: String,
+    /// the user chose it in a picture that this plugin had changed
+    pub during: String,
 }
 
 impl BasketItem {
@@ -117,6 +125,12 @@ impl BasketItem {
             note: self.note.clone(),
             tag: None,
             rev: self.rev as i64,
+            plugin: self.plugin.clone(),
+            plugin_name: String::new(), // the server knows it, and the facts
+            during_name: String::new(),
+            facts: None,
+            place: None, // the server knows this too
+            hidden: 0,
         }
     }
 }
@@ -153,6 +167,9 @@ pub struct AddResult {
     pub absorbed: Vec<String>,
     pub refused: Vec<Refused>,
 }
+
+/// Items a plugin may have in the basket at once: few enough for the user to look through.
+pub const PLUGIN_ITEMS: usize = 200;
 
 /// One path to execute: an item's path, or one member of a group.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,6 +211,9 @@ struct Measure {
     link_alloc: Vec<i64>,
     nlink: Vec<i64>,
     member_sizes: Vec<i64>,
+    /// files whose contents are only online, and their bytes that are not here
+    online_files: i64,
+    online_bytes: i64,
     /// one item (Windows): the longest path below it, in UTF-16 units after its own
     longest: Option<usize>,
 }
@@ -210,6 +230,8 @@ impl Measure {
             link_alloc: cat(&a.link_alloc, &b.link_alloc),
             nlink: cat(&a.nlink, &b.nlink),
             member_sizes: cat(&a.member_sizes, &b.member_sizes),
+            online_files: a.online_files + b.online_files,
+            online_bytes: a.online_bytes + b.online_bytes,
             longest: None,
         }
     }
@@ -513,9 +535,14 @@ fn measure(nodes: &Nodes, ids: &[NodeId], members: bool) -> Measure {
         let counted = !flags.intersects(Flags::HARDLINK_DUP);
         let cloud = flags.intersects(Flags::CLOUD) && kind != Kind::Dir;
         let nlink = nodes.nlink(i) as i64;
-        let ino = nodes.ino(i);
+        // a monitored MFT tree holds ids with and without the record's reuse count
+        let ino = ino_key(nodes.ino(i));
         let linked = kind == Kind::File && nlink > 1 && ino != 0 && !cloud;
         let alloc = nodes.alloc(i);
+        if cloud && kind == Kind::File {
+            out.online_files += 1;
+            out.online_bytes += (nodes.size(i) - alloc).max(0);
+        }
         if counted && (cloud || linked) {
             // a placeholder frees nothing locally; links are counted by the basket-wide pass
             out.base -= alloc;
@@ -550,6 +577,8 @@ struct Inner {
     shared: HashMap<NodeId, HashSet<Vec<u8>>>,
     /// during one add(): folder → its names that compare the same as another one's
     twins: HashMap<NodeId, HashSet<String>>,
+    /// during one add(): the plugin that adds, "" for the user
+    plugin: String,
     version: u64,
 }
 
@@ -576,6 +605,7 @@ impl Basket {
                 volumes: HashMap::new(),
                 absorbed_paths: HashMap::new(),
                 shared: HashMap::new(),
+                plugin: String::new(),
                 twins: HashMap::new(),
                 version: 0,
             }),
@@ -605,6 +635,24 @@ impl Basket {
     pub fn get(&self, id: &str) -> Option<BasketItem> {
         let g = self.inner.lock();
         g.entries.iter().find(|e| e.item.id == id).map(Entry::out)
+    }
+
+    /// How many of the folders `inside` go with each item, by the item's id. One that is an item
+    /// itself is not in it; one that is a member of a group is.
+    pub fn holding(&self, nodes: &Nodes, inside: &[NodeId]) -> HashMap<String, i64> {
+        let mut g = self.inner.lock();
+        let mut out = HashMap::new();
+        for &id in inside {
+            let key = g.node_key(nodes, id);
+            let Some(item) = g.covering(&key) else {
+                continue;
+            };
+            if !g.entries.iter().any(|e| !e.group() && e.key == key) {
+                *out.entry(item).or_insert(0) += 1;
+            }
+        }
+        g.twins.clear();
+        out
     }
 
     /// Id of the item that covers `path` (it or an ancestor is in the basket), else None. By the
@@ -728,6 +776,67 @@ impl Basket {
         ids: &[i64],
         members: Option<&[i64]>,
     ) -> Result<AddResult, BasketError> {
+        self.add_for(nodes, scan_id, ids, members, "")
+    }
+
+    /// These were chosen in a picture that a plugin had changed.
+    pub fn chosen_during(&self, ids: &[String], plugin: &str) {
+        let mut g = self.inner.lock();
+        for e in g.entries.iter_mut().filter(|e| ids.contains(&e.item.id)) {
+            e.item.during = plugin.to_owned();
+        }
+    }
+
+    /// The plugins whose pictures items were chosen in, by the item's id.
+    pub fn during(&self) -> HashMap<String, String> {
+        let g = self.inner.lock();
+        let some = g.entries.iter().filter(|e| !e.item.during.is_empty());
+        some.map(|e| (e.item.id.clone(), e.item.during.clone()))
+            .collect()
+    }
+
+    /// How many items a plugin has here, and how much space they take.
+    pub fn of_plugin(&self, plugin: &str) -> (i64, i64) {
+        let g = self.inner.lock();
+        let own = g.entries.iter().filter(|e| e.item.plugin == plugin);
+        own.fold((0, 0), |a, e| (a.0 + 1, a.1 + e.item.alloc))
+    }
+
+    /// What would come of [`Basket::add_for`], one item after the other: why it is refused; None:
+    /// it would be in the basket (or is).
+    pub fn refuses(&self, nodes: &Nodes, ids: &[i64], plugin: &str) -> Vec<Option<String>> {
+        let mut g = self.inner.lock();
+        g.plugin = plugin.to_owned();
+        let one = |g: &mut Inner, node: i64| {
+            if let Some(bad) = g.check_node(nodes, node) {
+                return Some(bad.to_string());
+            }
+            if let Some(reason) = protected_reason(&Inner::node_path(nodes, node).0) {
+                return Some(reason);
+            }
+            let key = g.node_key(nodes, node as NodeId);
+            match g.covering(&key) {
+                Some(_) => None,
+                None => g.not_for_a_plugin(&key),
+            }
+        };
+        let out = ids.iter().map(|&n| one(&mut g, n)).collect();
+        g.plugin.clear();
+        g.shared.clear();
+        g.twins.clear();
+        out
+    }
+
+    /// As [`Basket::add`], for a plugin (its id): what is new is marked as its. What the user had
+    /// there already stays the user's.
+    pub fn add_for(
+        &self,
+        nodes: &Nodes,
+        scan_id: &str,
+        ids: &[i64],
+        members: Option<&[i64]>,
+        plugin: &str,
+    ) -> Result<AddResult, BasketError> {
         let mut g = self.inner.lock();
         let mut result = AddResult::default();
         match members {
@@ -738,9 +847,11 @@ impl Basket {
                 g.add_group(nodes, scan_id, ids[0], members, &mut result);
             }
             None => {
+                g.plugin = plugin.to_owned();
                 for &node in ids {
                     g.add_node(nodes, scan_id, node, &mut result);
                 }
+                g.plugin.clear();
             }
         }
         // an item added and absorbed within this call is simply merged into its absorber
@@ -1243,6 +1354,13 @@ impl Inner {
             result.merged.push(Merged { path, into });
             return;
         }
+        if let Some(reason) = self.not_for_a_plugin(&key) {
+            result.refused.push(Refused {
+                path: printable_path(&os_path),
+                reason,
+            });
+            return;
+        }
         let item = BasketItem {
             id: item_id(&key, false),
             path: path.clone(),
@@ -1260,6 +1378,8 @@ impl Inner {
             size: 0,
             files: 0,
             dirs: 0,
+            online_files: 0,
+            online_bytes: 0,
             volume: self.volume(nodes, id),
             root: root_path(nodes, id),
             status: ItemStatus::Ready,
@@ -1267,11 +1387,37 @@ impl Inner {
             key: String::new(),
             member_keys: Vec::new(),
             rev: 0,
+            plugin: self.plugin.clone(),
+            during: String::new(),
         };
         let mut entry = Entry::new(item, key);
         entry.measure = measure(nodes, &[id], false);
         entry.fingerprint = Some(fingerprint(nodes, &[id]));
         self.insert(entry, result, false);
+    }
+
+    /// Why the plugin that adds may not put an item here; None for the user. What the user (or
+    /// another plugin) put there must not vanish into a plugin's larger item: it would be taken out
+    /// with that one, and be counted as the plugin's.
+    fn not_for_a_plugin(&self, key: &str) -> Option<String> {
+        if self.plugin.is_empty() {
+            return None;
+        }
+        let entry = |id: &String| self.pos(id).map(|p| &self.entries[p].item);
+        if let Some(other) = self
+            .below(key)
+            .iter()
+            .filter_map(entry)
+            .find(|i| i.plugin != self.plugin)
+        {
+            return Some(crate::tr!(
+                "里面的 {path} 已经在删除篮里，不是这个插件放的：要放整个文件夹，由你自己来",
+                path = other.path.as_str()
+            ));
+        }
+        let own = self.entries.iter().filter(|e| e.item.plugin == self.plugin);
+        (own.count() >= PLUGIN_ITEMS)
+            .then(|| crate::tr!("一个插件最多往删除篮里放 {n} 项", n = PLUGIN_ITEMS))
     }
 
     fn add_group(
@@ -1429,6 +1575,8 @@ impl Inner {
                     size: 0,
                     files: 0,
                     dirs: 0,
+                    online_files: 0,
+                    online_bytes: 0,
                     volume: volume.to_string(),
                     root: root.to_string(),
                     status: ItemStatus::Ready,
@@ -1436,6 +1584,8 @@ impl Inner {
                     key: String::new(),
                     member_keys: Vec::new(),
                     rev: 0,
+                    plugin: self.plugin.clone(),
+                    during: String::new(),
                 };
                 self.groups.insert(folder_key.clone(), item.id.clone());
                 self.entries.push(Entry::new(item, folder_key.clone()));
@@ -1642,6 +1792,8 @@ impl Inner {
             e.item.size = e.measure.size;
             e.item.files = e.measure.files;
             e.item.dirs = e.measure.dirs;
+            e.item.online_files = e.measure.online_files;
+            e.item.online_bytes = e.measure.online_bytes;
             e.link_note = if short[i] > 0 && live {
                 if e.item.kind == ChangeKind::File {
                     fill(text("links_file"), &[("count", lacking[i].into())])

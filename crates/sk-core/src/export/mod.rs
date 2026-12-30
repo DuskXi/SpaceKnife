@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 use sk_store::{NodeId, Nodes};
 
 pub use formats::{
-    ATTRIBUTES, CSV_COLUMNS, ExportFormat, FORMATS, FormatKey, HtmlOptions, JSON_FORMAT,
-    JSON_VERSION, LocalTimes, REPORT_ORDER, attributes, csv_chunks, export_csv, export_html,
-    export_json, format, iso_time, json_chunks, kind_name,
+    ATTRIBUTES, CSV_COLUMNS, ExportFormat, FORMATS, FilterLabel, FormatKey, HtmlOptions,
+    JSON_FORMAT, JSON_VERSION, LocalTimes, REPORT_ORDER, attributes, csv_chunks, export_csv,
+    export_html, export_json, format, iso_time, json_chunks, kind_name,
 };
 pub use template::{
     BAD_CALL, BAD_IF, BAD_PAD, BAD_TAG, CHUNK_BYTES, ExportTemplate, MAX_PAD, Section, Severity,
@@ -201,6 +201,13 @@ pub fn resolve(name: &str, cwd: Option<&Path>) -> Result<Target, ExportError> {
     if let Some(f) = format(name) {
         return Ok(Target::Format(f));
     }
+    if name.starts_with(PACK_PREFIX) {
+        let packs = PACKS.read();
+        let found = packs.iter().find(|p| p.name == name);
+        return found
+            .map(|p| Target::Template(Box::new(parse_template(&p.source, &p.title))))
+            .ok_or_else(|| ExportError::NotFound(name.to_owned()));
+    }
     let mut path = expand_user(name);
     if let Some(cwd) = cwd
         && !path.is_absolute()
@@ -223,18 +230,49 @@ pub fn resolve(name: &str, cwd: Option<&Path>) -> Result<Target, ExportError> {
     Ok(Target::Template(Box::new(parse_template(&source, &stem))))
 }
 
+/// A template of an extension pack (docs/plugins.md, section 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackTemplate {
+    /// what [`resolve`] takes: `plugin:<plugin id>/<file name>`
+    pub name: String,
+    pub title: String,
+    pub pack: crate::plugins::manifest::Text,
+    pub source: String,
+}
+
+/// Names of extension packs' templates start with this.
+pub const PACK_PREFIX: &str = "plugin:";
+
+/// What an extension pack's template may be saved as: plain text to every program that opens it. An
+/// `.xml` with the right namespace is a web page to a browser, and a page (some Markdown readers
+/// too) loads pictures from the net: each file's path could be in their address.
+pub const PACK_ENDINGS: [&str; 5] = ["txt", "csv", "tsv", "json", "log"];
+
+/// Whether an extension pack's template may be saved under this name.
+pub fn pack_may_write(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, e)| PACK_ENDINGS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+static PACKS: parking_lot::RwLock<Vec<PackTemplate>> = parking_lot::RwLock::new(Vec::new());
+
+/// The extension packs' templates in use.
+pub fn set_packs(templates: Vec<PackTemplate>) {
+    *PACKS.write() = templates;
+}
+
 /// The output of `target` for the tree below `root` (0: every scan root), in pieces.
-pub fn export_chunks(
+pub fn export_chunks<'a>(
     target: &Target,
     nodes: &Nodes,
     root: NodeId,
     mask: Mask<'_>,
-    filter_text: &str,
+    filter: impl Into<FilterLabel<'a>>,
     sink: &mut Sink<'_>,
 ) -> Result<(), ExportError> {
     match target {
         Target::Template(t) => render_chunks(nodes, root, t, mask, None, CHUNK_BYTES, sink),
-        Target::Format(f) => f.chunks(nodes, root, mask, filter_text, sink),
+        Target::Format(f) => f.chunks(nodes, root, mask, filter, sink),
     }
 }
 
@@ -296,9 +334,20 @@ pub fn protocol_targets() -> Vec<sk_protocol::export::ExportTarget> {
                 extension: "txt".into(),
                 file_name: t.file_name,
                 spacesniffer: b.spacesniffer,
+                pack: String::new(),
             }
         })
         .collect();
+    out.extend(PACKS.read().iter().map(|p| ExportTarget {
+        name: p.name.clone(),
+        title: p.title.clone(),
+        description: String::new(),
+        kind: ExportTargetKind::Template,
+        extension: "txt".into(),
+        file_name: parse_template(&p.source, &p.title).file_name,
+        spacesniffer: false,
+        pack: p.pack.shown(),
+    }));
     out.extend(FORMATS.iter().map(|f| ExportTarget {
         name: f.key.into(),
         title: f.title(),
@@ -307,6 +356,7 @@ pub fn protocol_targets() -> Vec<sk_protocol::export::ExportTarget> {
         extension: f.extension.into(), // with the dot, as the Python server sent it
         file_name: String::new(),
         spacesniffer: false,
+        pack: String::new(),
     }));
     out
 }

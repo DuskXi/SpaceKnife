@@ -59,6 +59,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 first = first
             )));
         }
+        if p.source.is_none()
+            && p.target.starts_with(export::PACK_PREFIX)
+            && !export::pack_may_write(&p.path)
+        {
+            return Err(RpcError::invalid_params(pack_endings()));
+        }
         let path = PathBuf::from(&p.path);
         let folder = path.parent().map(PathBuf::from).unwrap_or_default();
         if !folder.is_dir() {
@@ -67,6 +73,18 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
                 folder = folder.display().to_string()
             )));
         }
+        let drives: Vec<sk_core::volume::VolumeInfo> = call
+            .server
+            .scans
+            .lookup(&host.scan_id)
+            .map(|h| {
+                h.roots
+                    .read()
+                    .iter()
+                    .filter_map(|r| r.volume.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let out = path.clone();
         let written = crate::compute::compute(move || {
             let v = host.view.lock();
@@ -83,17 +101,22 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             } else {
                 0
             };
-            let text = if res.is_some() {
-                v.filter.text.clone()
+            let (text, syntax) = if res.is_some() {
+                (v.filter.text.clone(), v.filter.syntax)
             } else {
-                String::new()
+                Default::default()
             };
             let store = v.store().clone();
             drop(v);
             let nodes = store.read();
-            let mask = res.as_ref().map(|r| r.matched.as_slice());
+            let mask = res.as_ref().map(|r| r.export_mask());
+            let filter = export::FilterLabel {
+                text: &text,
+                syntax,
+                drives: &drives,
+            };
             export::write_export(&out, target.bom(), |sink| {
-                export::export_chunks(&target, &nodes, root, mask, &text, sink)
+                export::export_chunks(&target, &nodes, root, mask.as_deref(), filter, sink)
             })
             .map_err(|e| {
                 let reason = match &e {
@@ -114,4 +137,12 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             issues: protocol_issues(&issues),
         })
     });
+}
+
+/// What a template of an extension pack may be saved as (docs/plugins.md, section 3).
+pub fn pack_endings() -> String {
+    tr!(
+        "扩展包的模板只能存成 {endings}：别的格式打开时可能运行代码或者联网",
+        endings = export::PACK_ENDINGS.join(sk_core::i18n::t("、"))
+    )
 }

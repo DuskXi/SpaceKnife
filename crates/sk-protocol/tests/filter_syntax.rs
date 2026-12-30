@@ -529,7 +529,9 @@ fn json_shape_of_a_parse() {
     assert_eq!(v["completion"], serde_json::Value::Null);
     // and back
     let again: FilterParse = serde_json::from_value(v).unwrap();
-    assert_eq!(again, r);
+    // what the engine evaluates stays in the backend
+    let sent = FilterParse { query: None, ..r };
+    assert_eq!(again, sent);
 }
 
 // --------------------------------------------------------------------------- properties

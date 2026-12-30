@@ -1,0 +1,261 @@
+//! A plugin's view on macOS: a WKWebView with a store of its own. The proxy doesn't cover this
+//! computer's and the local network's addresses there, nor WebRTC: a content rule list stops every
+//! request but the page's own before it is sent, and WebRTC is switched off in WebKit's
+//! preferences. Without both the page is not loaded.
+
+use std::sync::Arc;
+
+use objc2::rc::Retained;
+use objc2::runtime::AnyClass;
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+use objc2_foundation::{
+    NSArray, NSDataBase64EncodingOptions, NSDictionary, NSError, NSString, NSURL,
+};
+use objc2_web_kit::{
+    WKContentRuleList, WKContentRuleListStore, WKFrameInfo, WKMediaCaptureType, WKNavigationAction,
+    WKOpenPanelParameters, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView,
+    WKWebViewConfiguration, WKWindowFeatures,
+};
+use sk_server::app::Server;
+use sk_server::plugins::End;
+use tauri::WebviewWindow;
+use wry::WebViewExtMacOS as _;
+
+use super::{Place, Shown};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+const RULES: &str = r#"[
+    {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+    {"trigger": {"url-filter": "^skplugin://"}, "action": {"type": "ignore-previous-rules"}},
+    {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
+    {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}}
+]"#;
+
+define_class!(
+    /// What the page asks of the program's window: nothing is given. In place of wry's delegate,
+    /// which opens the file dialog; what isn't answered here (alert, confirm, prompt) WebKit
+    /// answers without asking anyone.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SKPluginUIDelegate"]
+    struct Deny;
+
+    unsafe impl NSObjectProtocol for Deny {}
+
+    unsafe impl WKUIDelegate for Deny {
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn open_panel(
+            &self,
+            _view: &WKWebView,
+            _parameters: &WKOpenPanelParameters,
+            _frame: &WKFrameInfo,
+            done: &block2::Block<dyn Fn(*mut NSArray<NSURL>)>,
+        ) {
+            done.call((std::ptr::null_mut(),));
+        }
+
+        #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
+        fn capture(
+            &self,
+            _view: &WKWebView,
+            _origin: &WKSecurityOrigin,
+            _frame: &WKFrameInfo,
+            _kind: WKMediaCaptureType,
+            decide: &block2::Block<dyn Fn(WKPermissionDecision)>,
+        ) {
+            decide.call((WKPermissionDecision::Deny,));
+        }
+
+        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+        fn window(
+            &self,
+            _view: &WKWebView,
+            _configuration: &WKWebViewConfiguration,
+            _action: &WKNavigationAction,
+            _features: &WKWindowFeatures,
+        ) -> Option<Retained<WKWebView>> {
+            None
+        }
+    }
+);
+
+thread_local! {
+    /// WebKit holds its delegate weakly: one for every view, kept for good.
+    static DENY: std::cell::OnceCell<Retained<Deny>> = const { std::cell::OnceCell::new() };
+}
+
+/// The system's web view runs its pages in a sandbox, whatever this program does.
+pub fn has_sandbox() -> bool {
+    true
+}
+
+/// Whether no view may be made here that the user didn't ask for; what to tell them then.
+pub fn unasked() -> Option<&'static str> {
+    None
+}
+
+/// Whether the open view's process is in one; None: not looked at here.
+pub fn kept_in(_shown: &Shown) -> Option<bool> {
+    None
+}
+
+/// WebRTC can be switched off, and the web process ended: both by private methods (as wry sets
+/// other switches), so asked for first. A plugin is not run with one of them missing.
+pub fn can_isolate() -> bool {
+    let has = |class: &AnyClass, sel| class.instance_method(sel).is_some();
+    has(class!(WKPreferences), sel!(_setPeerConnectionEnabled:))
+        && has(class!(WKWebView), sel!(_webProcessIdentifier))
+}
+
+pub fn build(
+    window: &WebviewWindow,
+    builder: wry::WebViewBuilder<'_>,
+    server: &Arc<Server>,
+    id: &str,
+) -> Result<wry::WebView> {
+    use wry::WebViewBuilderExtDarwin as _;
+    let (s, id) = (server.clone(), id.to_owned());
+    let view = builder
+        .with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint {
+            host: "127.0.0.1".into(),
+            port: "1".into(),
+        }))
+        .with_on_web_content_process_terminate_handler(move || {
+            super::ended(&s, &id, End::Crashed);
+        })
+        .build_as_child(window)?;
+    // SAFETY: can_isolate found the method; a BOOL argument, no result
+    unsafe {
+        let preferences = view.webview().configuration().preferences();
+        let on = super::leaks(super::Wall::WebRtc);
+        let _: () = msg_send![&*preferences, _setPeerConnectionEnabled: on];
+    }
+    let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
+    DENY.with(|d| {
+        let deny = d.get_or_init(|| {
+            // SAFETY: NSObject's init on a new object without fields
+            unsafe { msg_send![Deny::alloc(mtm), init] }
+        });
+        // SAFETY: on the main thread; the delegate outlives every view
+        unsafe {
+            view.webview()
+                .setUIDelegate(Some(ProtocolObject::from_ref(&**deny)));
+        }
+    });
+    Ok(view)
+}
+
+/// Compiles the rules, puts them in place, then loads the page: compiling is asynchronous.
+pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
+    let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
+    let (server, id) = (server.clone(), id.to_owned());
+    let done = block2::RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+        // SAFETY: WebKit hands over a list or an error, valid during the call
+        let list = unsafe { list.as_ref() };
+        let Some(list) = list else {
+            let why = unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string());
+            tracing::error!("plugin view: no content rules: {}", why.unwrap_or_default());
+            super::ended(&server, &id, End::Failed);
+            return;
+        };
+        super::with(&id, |v| {
+            // SAFETY: on the main thread, a live content controller
+            if !super::leaks(super::Wall::Requests) {
+                unsafe { v.view.manager().addContentRuleList(list) };
+            }
+        });
+        if let Err(e) = super::load_now(&id, &url) {
+            tracing::error!("plugin view: {e}");
+        }
+    });
+    // SAFETY: on the main thread; the block is copied by WebKit
+    unsafe {
+        let store = WKContentRuleListStore::defaultStore(mtm).ok_or("no content rule store")?;
+        store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+            Some(&NSString::from_str("spaceknife-plugins")),
+            Some(&NSString::from_str(RULES)),
+            Some(&done),
+        );
+    }
+    Ok(())
+}
+
+/// The system's framework: the same until the program ends.
+pub fn version(_shown: &Shown) -> String {
+    String::new()
+}
+
+pub fn place(view: &wry::WebView, place: Place) {
+    let _ = view.set_bounds(place.rect());
+}
+
+pub fn focus_main(main: tauri::webview::PlatformWebview) {
+    // SAFETY: the main web view and its window, on the main thread
+    unsafe {
+        let view: *mut objc2::runtime::AnyObject = main.inner().cast();
+        let window: *mut objc2::runtime::AnyObject = msg_send![view, window];
+        if !window.is_null() {
+            let _: bool = msg_send![window, makeFirstResponder: view];
+        }
+    }
+}
+
+/// The page as it is drawn, as a JPEG in base 64; "" for none.
+pub fn picture(view: &wry::WebView, then: impl FnOnce(String) + 'static) {
+    let then = std::cell::Cell::new(Some(then));
+    let done = block2::RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+        // SAFETY: null, or an image that lives through this call
+        let jpeg = unsafe { image.as_ref() }.and_then(|i| {
+            let rep = NSBitmapImageRep::imageRepWithData(&*i.TIFFRepresentation()?)?;
+            // SAFETY: no properties, so none of a wrong type
+            unsafe {
+                rep.representationUsingType_properties(
+                    NSBitmapImageFileType::JPEG,
+                    &NSDictionary::new(),
+                )
+            }
+        });
+        let plain = NSDataBase64EncodingOptions::empty();
+        let text = jpeg.map(|d| d.base64EncodedStringWithOptions(plain).to_string());
+        if let Some(then) = then.take() {
+            then(text.unwrap_or_default());
+        }
+    });
+    // SAFETY: on the main thread; the block is kept by the view until it is called
+    unsafe {
+        view.webview()
+            .takeSnapshotWithConfiguration_completionHandler(None, &done)
+    };
+}
+
+fn process(shown: &Shown) -> i32 {
+    // SAFETY: can_isolate found the method; it returns a pid_t
+    unsafe { msg_send![&*shown.view.webview(), _webProcessIdentifier] }
+}
+
+pub fn end_process(shown: &Shown) {
+    let pid = process(shown);
+    if pid > 1 {
+        // SAFETY: a signal to the view's own web process
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+}
+
+pub fn memory(shown: &Shown) -> u64 {
+    let pid = process(shown);
+    if pid <= 1 {
+        return 0;
+    }
+    // SAFETY: a zeroed struct of the version asked for
+    unsafe {
+        let mut u: libc::rusage_info_v4 = std::mem::zeroed();
+        let r = libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V4, (&raw mut u).cast());
+        if r == 0 { u.ri_phys_footprint } else { 0 }
+    }
+}
+
+#[cfg(feature = "probe")]
+pub fn click(_shown: &Shown) {}

@@ -10,16 +10,18 @@ import type { FilterParse } from "@/protocol/generated";
 import { type AppState, resetState, set } from "@/state/store";
 
 const editFilter = vi.fn(async (_view: string, _text: string, _cursor: number | null, _now?: boolean) => {});
+const switchFilterSyntax = vi.fn(async (_view: string, _to: string) => {});
 vi.mock("@/state/actions", async (orig) => ({
   ...(await orig<typeof import("@/state/actions")>()),
   editFilter: (v: string, text: string, cursor: number | null, now?: boolean) => editFilter(v, text, cursor, now),
+  switchFilterSyntax: (v: string, to: string) => switchFilterSyntax(v, to),
 }));
 
 const { default: FilterBox } = await import("./FilterBox.vue");
 
-function view(text: string, parse: Partial<FilterParse> | null) {
+function view(text: string, parse: Partial<FilterParse> | null, filterSyntax = "skf") {
   const p = parse ? ({ text, tokens: [], diagnostics: [], completion: null, conditions: [], normal: null, pending: null, ...parse } as FilterParse) : null;
-  set({ views: { v1: { filterText: text, parse: p } } as unknown as AppState["views"] });
+  set({ views: { v1: { filterText: text, filterSyntax, parse: p } } as unknown as AppState["views"] });
 }
 
 describe("FilterBox", () => {
@@ -66,6 +68,52 @@ describe("FilterBox", () => {
     expect(editFilter).not.toHaveBeenCalled();
     await input.trigger("keydown", { key: "Escape" });
     expect(editFilter).toHaveBeenLastCalledWith("v1", "", 0, true);
+    w.unmount();
+  });
+
+  it("offers the two languages from its icon and says which one it reads", async () => {
+    view("report", null, "everything");
+    const w = mount(FilterBox, { props: { viewId: "v1" }, attachTo: document.body });
+    const button = w.find(".syntax-btn");
+    expect(button.attributes("aria-label")).toBe("过滤语法：Everything 式");
+    expect(w.find(".syntax-mark").exists()).toBe(true);
+    expect(w.find("input").attributes("placeholder")).toContain("ext:pdf");
+    await button.trigger("click");
+    await nextTick();
+    const items = w.findAll('[role="menuitemradio"]');
+    expect(items.map((i) => i.attributes("aria-checked"))).toEqual(["false", "true"]);
+    expect(document.activeElement).toBe(items[1]!.element);
+    await w.find('[role="menu"]').trigger("keydown", { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[0]!.element);
+    await items[0]!.trigger("click");
+    expect(switchFilterSyntax).toHaveBeenLastCalledWith("v1", "skf");
+    expect(w.find('[role="menu"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(w.find("input").element);
+    w.unmount();
+  });
+
+  it("says what a name does beside it, and points at a `;` that means nothing here", async () => {
+    view("si", { syntax: "everything", completion: { context: "keyword", start: 0, end: 2, typed: "si", candidates: ["size:", "size-on-disk:"] } as FilterParse["completion"] }, "everything");
+    const w = mount(FilterBox, { props: { viewId: "v1" }, attachTo: document.body });
+    await w.find("input").trigger("focus");
+    expect(w.findAll(".panel-row .detail").map((d) => d.text())).toEqual(["文件长度", "占用大小"]);
+    expect(w.find(".panel-cheats").text()).toContain("size:>1gb");
+    const hint = { code: "other_syntax", severity: "warning", start: 1, end: 2, cond_start: 0, cond_end: 3, expected: ["|"], text: ";" } as FilterParse["diagnostics"][number];
+    view("a;b", { syntax: "everything", diagnostics: [hint] }, "everything");
+    await nextTick();
+    expect(w.find(".panel-error").exists()).toBe(false);
+    expect(w.find(".panel-hint").text()).toContain("或者");
+    w.unmount();
+  });
+
+  it("shows a mistake elsewhere although the word at the caret is complete", async () => {
+    const mistake = { code: "unsupported_function", severity: "error", start: 0, end: 5, cond_start: 0, cond_end: 5, expected: [], text: "dupe:" } as FilterParse["diagnostics"][number];
+    const completion = { context: "date", start: 9, end: 14, typed: "today", candidates: ["today"] } as FilterParse["completion"];
+    view("dupe: dm:today", { syntax: "everything", completion, diagnostics: [mistake] }, "everything");
+    const w = mount(FilterBox, { props: { viewId: "v1" }, attachTo: document.body });
+    await w.find("input").trigger("focus");
+    expect(w.findAll(".panel-row")).toHaveLength(0);
+    expect(w.find(".panel-error").text()).toContain("没有记录这项信息");
     w.unmount();
   });
 

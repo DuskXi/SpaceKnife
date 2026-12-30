@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 use crate::compares::CompareManager;
 use crate::monitors::MonitorManager;
 use crate::ops_service::OpsService;
+use crate::plugins::shelf::LocalCatalog;
 use crate::rpc::Router;
 use crate::scans::ScanManager;
 use crate::session::Session;
@@ -59,6 +60,21 @@ pub struct ServeOptions {
     pub static_dir: Option<PathBuf>,
     /// HTTPS / WSS: (certificate chain PEM, private key PEM)
     pub tls: Option<(PathBuf, PathBuf)>,
+    /// why plugins with code can't run in this frontend (docs/plugins.md, section 10); None: its
+    /// shell gives them views of their own
+    pub no_plugin_code: Option<sk_core::plugins::NoCode>,
+    /// the shell is another process and talks to the plugin views over HTTP
+    /// ([`crate::plugins::http`])
+    pub plugin_http: bool,
+    /// started with `--no-plugins`: no plugin works in this run, whatever the settings say
+    pub no_plugins: bool,
+    /// plugins may come from a repository on this computer, without TLS: only for tests, no command
+    /// line or setting reaches it
+    pub local_repositories: bool,
+    /// with it: a proxy to those repositories, in the place of the setting for GitHub
+    pub local_proxy: Option<String>,
+    /// other keys and places for the catalogs of plugins, also only for tests
+    pub local_catalog: Option<LocalCatalog>,
 }
 
 impl Default for ServeOptions {
@@ -73,6 +89,12 @@ impl Default for ServeOptions {
             system_locale: None,
             static_dir: None,
             tls: None,
+            no_plugin_code: Some(sk_core::plugins::NoCode::NoWindow),
+            plugin_http: false,
+            no_plugins: false,
+            local_repositories: false,
+            local_proxy: None,
+            local_catalog: None,
         }
     }
 }
@@ -96,10 +118,23 @@ pub struct Tuning {
     pub settings_file: Option<PathBuf>,
     /// the log bus the `log` topic reads (None: [`LogBus::global`])
     pub log_bus: Option<Arc<LogBus>>,
+    /// Test seam: the ports that are taken first, as if the system had picked them
+    /// ([`crate::ports::picked`]).
+    #[doc(hidden)]
+    pub first_ports: Vec<u16>,
     /// Test seam: every scan's [`sk_core::scan::ScanOptions::fault`] (a panic in a step of the
     /// scan, to see the server go on).
     #[doc(hidden)]
     pub scan_fault: Option<sk_core::scan::ScanFault>,
+    /// Test seam: gives the tree of a root instead of the helper reading its $MFT, and every root
+    /// of a scan of several counts as a drive that has one.
+    #[doc(hidden)]
+    pub fast_read: Option<crate::scans::FastRead>,
+    /// Test seam: called before what a plugin keeps is read or written ("store": a slow one is a slow
+    /// disk), when a plugin's page is made and nobody knows of it yet ("open"), and as the task of a
+    /// `view.hover` begins ("hover").
+    #[doc(hidden)]
+    pub plugin_fault: Option<sk_core::scan::ScanFault>,
     /// Test seam: the disk-load sampler (None: the platform's,
     /// [`sk_core::io::default_sampler`]); a slow one shows what waits for its start.
     #[doc(hidden)]
@@ -125,9 +160,12 @@ impl Default for Tuning {
             update_checks: true,
             io_sampling: true,
             routes: None,
+            first_ports: crate::ports::first(),
             settings_file: None,
             log_bus: None,
             scan_fault: None,
+            fast_read: None,
+            plugin_fault: None,
             io_sampler: None,
             limits: crate::http::Limits::default(),
             on_socket: None,
@@ -171,9 +209,25 @@ pub struct Config {
     pub secure: bool,
     /// [`Tuning::scan_fault`]
     pub scan_fault: Option<sk_core::scan::ScanFault>,
+    /// [`Tuning::fast_read`]
+    pub fast_read: Option<crate::scans::FastRead>,
+    /// [`Tuning::plugin_fault`]
+    pub plugin_fault: Option<sk_core::scan::ScanFault>,
     /// [`Tuning::io_sampler`]
     pub io_sampler: Option<IoSamplerFactory>,
     pub on_socket: Option<crate::http::SocketHook>,
+    /// [`ServeOptions::no_plugin_code`]
+    pub no_plugin_code: Option<sk_core::plugins::NoCode>,
+    /// [`ServeOptions::plugin_http`]
+    pub plugin_http: bool,
+    /// [`ServeOptions::no_plugins`]
+    pub no_plugins: bool,
+    /// [`ServeOptions::local_repositories`]
+    pub local_repositories: bool,
+    /// [`ServeOptions::local_proxy`]
+    pub local_proxy: Option<String>,
+    /// [`ServeOptions::local_catalog`]
+    pub local_catalog: Option<LocalCatalog>,
 }
 
 /// Everything the sessions share.
@@ -192,6 +246,12 @@ pub struct Server {
     pub summaries: VolumeSummaries,
     /// the app's MCP server ([`crate::mcp::http`])
     pub mcp: crate::mcp::http::McpHttp,
+    pub plugins: sk_core::plugins::Plugins,
+    /// the open views of plugins
+    pub plugin_host: crate::plugins::PluginHost,
+    pub plugin_waiting: crate::plugins::http::Waiting,
+    /// what is computed for plugins and assistants, and what that cost
+    pub callers: crate::compute::Callers,
     pub server_info: ServerInfo,
     pub schema_hash: String,
     pub started_at: sk_protocol::DateTime,
@@ -362,7 +422,17 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         Some((cert, key)) => Some(crate::http::tls_acceptor(cert, key)?),
         None => None,
     };
-    let listener = tokio::net::TcpListener::bind(SocketAddr::new(opts.host, opts.port)).await?;
+    let at = |port| std::net::TcpListener::bind(SocketAddr::new(opts.host, port));
+    let listener = match opts.port {
+        0 => {
+            let port = |l: &std::net::TcpListener| Ok(l.local_addr()?.port());
+            crate::ports::picked(&tuning.first_ports, at, port)?
+        }
+        // (the user's own choice, whatever browsers say to it)
+        port => at(port)?,
+    };
+    listener.set_nonblocking(true)?;
+    let listener = tokio::net::TcpListener::from_std(listener)?;
     let port = listener.local_addr()?.port();
 
     let origins = allowed_origins(opts.host, &opts.allow_origins);
@@ -385,8 +455,16 @@ pub async fn start_with(opts: ServeOptions, tuning: Tuning) -> anyhow::Result<Se
         static_dir: opts.static_dir.clone(),
         secure: tls.is_some(),
         scan_fault: tuning.scan_fault,
+        fast_read: tuning.fast_read,
+        plugin_fault: tuning.plugin_fault,
         io_sampler: tuning.io_sampler,
         on_socket: tuning.on_socket,
+        no_plugin_code: opts.no_plugin_code,
+        plugin_http: opts.plugin_http,
+        no_plugins: opts.no_plugins,
+        local_repositories: opts.local_repositories,
+        local_proxy: opts.local_proxy,
+        local_catalog: opts.local_catalog,
     };
     let server = build(config, tuning.routes, tuning.settings_file, tuning.log_bus);
     server.port.store(port, Ordering::SeqCst);
@@ -468,6 +546,10 @@ fn build(
         updates: UpdateService::new(&config, &settings),
         summaries: VolumeSummaries::new(&config, &settings),
         mcp: crate::mcp::http::McpHttp::default(),
+        plugins: crate::handlers::plugins::manager(&config),
+        plugin_host: Default::default(),
+        callers: Default::default(),
+        plugin_waiting: Default::default(),
         server_info: ServerInfo {
             name: "spaceknife-backend".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -499,6 +581,7 @@ fn after_start(server: &Arc<Server>) {
         let state = st.state();
         server.broadcast::<SettingsChanged>(&SettingsChangedEvent { state }, None);
         crate::handlers::settings::apply_live(&server, st);
+        crate::ops_service::OpsService::follow_hidden(&server);
     });
     crate::handlers::settings::apply_live(server, &server.settings);
     // external edits of the settings file
@@ -508,6 +591,8 @@ fn after_start(server: &Arc<Server>) {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let Some(server) = weak.upgrade() else { return };
             let st = server.settings.clone();
+            // and of the plugins' (another copy of the app, the command line)
+            crate::handlers::plugins::poll(&server).await;
             drop(server);
             let _ = tokio::task::spawn_blocking(move || st.poll()).await;
         }

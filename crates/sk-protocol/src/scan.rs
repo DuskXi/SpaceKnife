@@ -4,9 +4,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::base::{DateTime, yes};
+use crate::class_tree::{ClassAt, ClassLevels};
 use crate::filter::TagColor;
 use crate::io::{IoStatus, LoadLevel};
+use crate::known::PathMarks;
 use crate::macros::str_enum;
+use crate::place::{NodePlace, PlaceKind};
 use crate::validate::{self as v, Validate, ValidationResult};
 
 pub const TOPIC_SCAN: &str = "scan";
@@ -116,6 +119,12 @@ pub struct VolumeInfo {
     /// Free only for the super-user (ext4's 5 %): counted neither as used nor free
     #[serde(default)]
     pub reserved: i64,
+    /// Where its data is: this computer, a server, a cloud service
+    #[serde(default)]
+    pub place: PlaceKind,
+    /// The service or protocol behind it ("Google Drive", "SMB"); '' for this computer's drives, or when not known
+    #[serde(default)]
+    pub service: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -243,6 +252,33 @@ pub struct ScanRootInfo {
     pub whole_volume: bool,
     #[serde(default)]
     pub volume: Option<VolumeInfo>,
+    /// The cloud service that keeps the folder in sync ("OneDrive"); '' for none known
+    #[serde(default)]
+    pub synced_by: String,
+    /// How this root was (or is being) read. A scan of several drives reads each one the fastest
+    /// way it can
+    #[serde(default)]
+    pub method: ScanMethodUsed,
+    /// Like the scan's `phase`, for this root; 'waiting': its $MFT is read after another drive's
+    #[serde(default)]
+    pub phase: String,
+    /// Why this root fell back to a hard scan
+    #[serde(default)]
+    pub fallback: String,
+    /// Everything of it was read
+    #[serde(default)]
+    pub done: bool,
+    /// Files and folders in it so far
+    #[serde(default)]
+    pub items: i64,
+    #[serde(default)]
+    pub bytes_alloc: i64,
+    /// Seconds reading it took (so far)
+    #[serde(default)]
+    pub elapsed_s: f64,
+    /// The physical disk it is on, as in the scan's `disks`; '' when not known
+    #[serde(default)]
+    pub disk: String,
 }
 
 str_enum! {
@@ -343,7 +379,8 @@ pub struct ScanStatus {
     pub snapshot: Option<String>,
     #[serde(default)]
     pub source: ScanSource,
-    /// How the tree was (or is being) read
+    /// How the tree was (or is being) read; 'mft' only when every root is (each one's own way is
+    /// in `roots`)
     #[serde(default)]
     pub method: ScanMethodUsed,
     /// What a fast scan is doing: helper (starting the read-only helper, may wait for the administrator prompt), mft (reading and parsing the $MFT), receive, build; empty otherwise
@@ -357,9 +394,12 @@ pub struct ScanStatus {
     pub mft_available: bool,
     #[serde(default)]
     pub paused: bool,
-    /// Load state of the disk being scanned (W2)
+    /// Load state of the disk being scanned (W2); of several, the busiest one
     #[serde(default)]
     pub io: Option<IoStatus>,
+    /// Of every physical disk being scanned: each keeps to the limit on its own
+    #[serde(default)]
+    pub disks: Vec<IoStatus>,
     /// Live change monitoring; None: not monitored (off, or a snapshot)
     #[serde(default)]
     pub monitor: Option<MonitorStatus>,
@@ -467,6 +507,15 @@ pub struct TreeNodeResult {
     /// False inside the MFT pseudo folders ($NTFS 元数据, $孤立文件): no such path exists
     #[serde(default = "yes")]
     pub on_disk: bool,
+    /// What is known of it when it is not only on this computer; None: nothing to tell
+    #[serde(default)]
+    pub place: Option<NodePlace>,
+    /// Its class on every level; of a folder the one that takes the most. None: nothing in it
+    #[serde(default)]
+    pub class_at: Option<ClassAt>,
+    /// The known places its path leads through
+    #[serde(default)]
+    pub marks: Option<PathMarks>,
 }
 
 str_enum! {
@@ -603,6 +652,15 @@ pub struct SummaryGap {
     pub reason: String,
 }
 
+/// A folder the scan met and did not go into.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SkippedFolder {
+    pub node: u32,
+    pub path: String,
+    /// Why, and what drive is mounted there
+    pub place: NodePlace,
+}
+
 /// Everything the details panel shows for one node (UI-MAIN-35…43, G11).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TreeSummaryResult {
@@ -632,6 +690,18 @@ pub struct TreeSummaryResult {
     /// The numbering of the node ids in it (FrameInfo.generation)
     #[serde(default)]
     pub generation: u64,
+    /// What is known of the node when it is not only on this computer (with the files in it that are only online); None: nothing to tell
+    #[serde(default)]
+    pub place: Option<NodePlace>,
+    /// Folders below it that the scan did not go into: network and cloud drives, other disks, folders only online (not the system's own, such as /proc); at most 50
+    #[serde(default)]
+    pub skipped: Vec<SkippedFolder>,
+    /// Its files by class on every level (`classes.tree`); `classes` above is the same as `tops`
+    #[serde(default)]
+    pub levels: Option<ClassLevels>,
+    /// The known places its path leads through
+    #[serde(default)]
+    pub marks: Option<PathMarks>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -672,6 +742,15 @@ pub struct SnapshotInfo {
     /// How the saved tree was read (None: saved before M4, a hard scan)
     #[serde(default)]
     pub method: Option<TreeMethod>,
+    /// Where the drive of its first root was then
+    #[serde(default)]
+    pub place: PlaceKind,
+    /// The service or protocol behind that drive
+    #[serde(default)]
+    pub service: String,
+    /// Its server path
+    #[serde(default)]
+    pub server: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

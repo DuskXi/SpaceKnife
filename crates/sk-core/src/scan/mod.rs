@@ -21,14 +21,17 @@ pub mod winopts;
 
 use std::path::{Path, PathBuf};
 
-use sk_native::hardscan::{DeviceHint, Entries, LinkSet, Medium, Ref, SliceResult, Task};
-use sk_store::{Appender, EntryBatch, Flags, NodeId, SliceRef, StoreError};
+use sk_native::hardscan::{
+    DeviceHint, Entries, LinkSet, Medium, Ref, RootOptions, SliceResult, Task, ino_key, kind,
+};
+use sk_store::links::LinkRules;
+use sk_store::{Appender, EntryBatch, Flags, NodeId, SliceRef, StoreError, Writer};
 
 pub use gate::{IoGate, Permit};
 pub use scanner::{
     BYTES_CEILING, ESTIMATE_AFTER_S, LaneProfile, MAX_RECORDED_DENIED, RATE_WINDOW_S, RootInfo,
-    ScanError, ScanFault, ScanOptions, ScanProfile, ScanProgress, Scanner, panic_message,
-    scan_path,
+    RootProgress, ScanError, ScanFault, ScanOptions, ScanProfile, ScanProgress, Scanner,
+    panic_message, scan_path,
 };
 pub use sk_protocol::scan::ScanStateName as ScanState;
 
@@ -62,6 +65,18 @@ fn fixed_threads() -> Option<usize> {
         .and_then(|v| v.trim().parse::<usize>().ok())
         .filter(|&n| n > 0)
         .map(|n| n.min(64))
+}
+
+/// `SPACEKNIFE_SCAN_BUDGET_MS` (0–60,000): how long every slice lists, the first ones too (tests
+/// that compare rows). What a slice has no time left for comes with a later one, so on a busy
+/// machine the rows' order, and which of two files of equal size stands first, is up to the clock.
+fn fixed_budget() -> Option<std::time::Duration> {
+    budget_value(&std::env::var("SPACEKNIFE_SCAN_BUDGET_MS").ok()?)
+}
+
+fn budget_value(v: &str) -> Option<std::time::Duration> {
+    let ms = v.trim().parse::<u64>().ok()?;
+    Some(std::time::Duration::from_millis(ms.min(60_000)))
 }
 
 /// Whether a scan's calls follow the walker ([`sk_native::hardscan::wanted_calls`]): on the
@@ -200,6 +215,37 @@ pub fn entry_batch(app: &Appender<'_>, mut entries: Entries, ext_table: &[Vec<u8
     }
 }
 
+/// The files of a listing that may have another name in the tree (`ino_key`s): the listing says
+/// they have several, or cannot say.
+pub fn maybe_linked(e: &Entries) -> impl Iterator<Item = u64> + '_ {
+    (0..e.len())
+        .filter(|&i| e.nlink[i] != 1 && e.kind[i] == kind::FILE && e.ino[i] != 0)
+        .map(|i| ino_key(e.ino[i]))
+}
+
+/// Lets one name of every file in `inos` count, the one whose path sorts first
+/// ([`sk_store::links::settle`]). `roots` are the scan roots' nodes with the devices they were
+/// listed with.
+pub fn settle_links(
+    w: &mut Writer<'_>,
+    inos: Vec<u64>,
+    roots: &[(NodeId, &RootOptions)],
+) -> Vec<(NodeId, i64)> {
+    if inos.is_empty() {
+        return Vec::new();
+    }
+    let devices: Vec<(NodeId, u64)> = roots.iter().map(|(n, o)| (*n, o.dev)).collect();
+    sk_store::links::settle(
+        w,
+        inos,
+        &LinkRules {
+            devices: &devices,
+            mixed: roots.iter().any(|(_, o)| o.cross_mounts),
+            count_names: cfg!(windows),
+        },
+    )
+}
+
 /// What [`fold_slice`] did.
 #[derive(Debug, Default)]
 pub struct Folded {
@@ -241,6 +287,12 @@ pub fn fold_slice(
         && !entries.is_empty()
     {
         links.mark_entries(&mut entries);
+    }
+    if cfg!(windows) {
+        // «not known» has done its work: a row says 1 until a second name turns up
+        for n in &mut entries.nlink {
+            *n = (*n).max(1);
+        }
     }
     let count = entries.len();
     let batch = entry_batch(app, entries, &ext_table);
@@ -305,6 +357,14 @@ pub fn fold_slice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fixed_budget_is_read_from_its_variable() {
+        let ms = |v| budget_value(v).map(|d| d.as_millis());
+        assert_eq!([ms("0"), ms(" 250 ")], [Some(0), Some(250)]);
+        assert_eq!(ms("99999999"), Some(60_000)); // a scan can still be stopped
+        assert_eq!([ms(""), ms("-1"), ms("fast")], [None; 3]);
+    }
 
     #[test]
     fn a_volume_tells_the_walker_its_medium() {

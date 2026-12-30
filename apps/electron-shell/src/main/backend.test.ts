@@ -21,10 +21,11 @@ describe("the ready file (SPACEKNIFE_READY_FILE)", () => {
 
 describe("the backend the Electron shell starts", () => {
   it("is spaceknife-cli serve with the token on stdin, as 0.3.4's backend was", () => {
-    expect(backendArgs([])).toEqual(["serve", "--token-stdin", "--log-format", "plain"]);
-    expect(backendArgs(["http://localhost:3000"])).toEqual(["serve", "--token-stdin", "--log-format", "plain", "--allow-origin", "http://localhost:3000"]);
+    expect(backendArgs([])).toEqual(["serve", "--token-stdin", "--log-format", "plain", "--plugin-views"]);
+    expect(backendArgs([], undefined, true)).toEqual(["serve", "--token-stdin", "--log-format", "plain", "--plugin-views", "--no-plugins"]);
+    expect(backendArgs(["http://localhost:3000"])).toEqual(["serve", "--token-stdin", "--log-format", "plain", "--plugin-views", "--allow-origin", "http://localhost:3000"]);
     // the ready file of the end-to-end tests (SPACEKNIFE_READY_FILE), as the Tauri shell writes it
-    expect(backendArgs([], "ready.json")).toEqual(["serve", "--token-stdin", "--log-format", "plain", "--ready-file", resolve("ready.json")]);
+    expect(backendArgs([], "ready.json")).toEqual(["serve", "--token-stdin", "--log-format", "plain", "--plugin-views", "--ready-file", resolve("ready.json")]);
   });
 
   it("is told how the app runs in its environment, this shell included", () => {

@@ -9,11 +9,13 @@ import type { SettingsPageId } from "@/state/store";
 import type { RGBA } from "@/treemap/paint";
 import { branchFill } from "@/visual/colors";
 import { Kind } from "@/visual/frame";
+import { foldedClass } from "@/visual/kinds";
 import type { VisualFrame } from "@/visual/types";
 
 import { colorOf } from "./classes";
 import { t } from "./i18n";
 import { palette } from "./theme";
+import type { Stands } from "@/state/pointAt";
 
 /** 「时间」's bands: how long ago a file was last modified (sk-core view/state.rs TONE_LIMITS: 1, 7,
  * 30, 365 days; a file without a time is in the last). The frame's `tone` is the index. */
@@ -25,6 +27,10 @@ export const TIME_BANDS: readonly (() => string)[] = [
   () => t("1 年以上"),
 ];
 
+/** The files of each band as the picture has them. In Everything's syntax, whose `!` takes in the
+ * files without a time as well (docs/filter-syntax-everything.md, section 5.2). */
+const TIME_FILTERS = ["dm:last1day", "dm:last7days !dm:last1day", "dm:last30days !dm:last7days", "dm:last365days !dm:last30days", "!dm:last365days"];
+
 const bandLabel = (tone: number): string => (TIME_BANDS[tone] ?? TIME_BANDS[TIME_BANDS.length - 1]!)();
 
 /** Branches the legend names; the rest are counted. */
@@ -35,6 +41,8 @@ export interface LegendRow {
   label: string;
   /** a row of its own across the columns (the folded blocks after the classes) */
   wide?: boolean;
+  /** what it is in the picture (UI-VZ-38): a band's files, a branch */
+  stands?: Pick<Stands, "filter" | "syntax" | "nodes" | "generation">;
 }
 
 export interface ColorLegend {
@@ -49,7 +57,7 @@ export interface ColorLegend {
   settings: SettingsPageId;
 }
 
-export const cssColor = (c: RGBA): string => `rgb(${c.slice(0, 3).map((x) => Math.round(x * 255)).join(",")})`;
+export const hexColor = (c: RGBA): string => `#${c.slice(0, 3).map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("")}`;
 
 /** The settings page a colour mode's colours belong to: the classes' colours are the user's, the
  * other modes' come from the theme (外观 holds the default colour mode and the contrasts). */
@@ -66,6 +74,9 @@ function branches(f: VisualFrame): { row: number; slot: number }[] {
   return out.sort((a, b) => b.size - a.size);
 }
 
+/** What is grey when colouring by class. */
+export const MIXED = () => t("混得更杂的文件夹、「+N 项」");
+
 /** The legend of a colour mode. `frame`: the view's latest picture (「分支」 names its branches). */
 export function colorLegend(mode: ColorModeName, vocab: FilterVocab | null | undefined, frame: VisualFrame | null | undefined): ColorLegend {
   const T = palette().treemap;
@@ -76,9 +87,9 @@ export function colorLegend(mode: ColorModeName, vocab: FilterVocab | null | und
       return {
         title: t("类别配色"),
         lead: t("按文件类别着色，类别和颜色在「文件类别」设置里改"),
-        rows: [...(vocab?.classes ?? []).map((c) => ({ color: colorOf(c), label: c.name })), folded],
+        rows: [...(vocab?.classes ?? []).map((c) => ({ color: colorOf(c), label: c.name })), { ...folded, label: MIXED() }],
         more: 0,
-        notes: [t("「N 个小项」取占一半及以上空间的类别，都不到一半的算「其他」")],
+        notes: [t("「N 个小项」取占一半及以上空间的类别，都不到一半的算「其他」。折叠的文件夹里八成以上是同一类时，带一点那一类的颜色。")],
         settings,
       };
     case "flat":
@@ -94,7 +105,7 @@ export function colorLegend(mode: ColorModeName, vocab: FilterVocab | null | und
       return {
         title: t("时间配色"),
         lead: t("按距上次修改的时间着色"),
-        rows: [...TIME_BANDS.map((label, i) => ({ color: (T.time as Record<string, string>)[String(i)]!, label: label() })), folded],
+        rows: [...TIME_BANDS.map((label, i) => ({ color: (T.time as Record<string, string>)[String(i)]!, label: label(), stands: { filter: TIME_FILTERS[i], syntax: "everything" as const } })), folded],
         more: 0,
         notes: [t("没有修改时间的文件算作 1 年以上；「N 个小项」取占空间最多的一档")],
         settings,
@@ -104,7 +115,7 @@ export function colorLegend(mode: ColorModeName, vocab: FilterVocab | null | und
       return {
         title: t("分支配色"),
         lead: t("当前位置下每个顶层项目一种颜色，里面各层沿用它的颜色，越往里越深"),
-        rows: all.slice(0, LEGEND_BRANCHES).map((b) => ({ color: cssColor(branchFill(b.slot, 2)), label: frame!.names[b.row] || "" })),
+        rows: all.slice(0, LEGEND_BRANCHES).map((b) => ({ color: hexColor(branchFill(b.slot, 2)), label: frame!.names[b.row] || "", stands: { nodes: [frame!.node[b.row]!], generation: frame!.info.generation } })),
         more: Math.max(0, all.length - LEGEND_BRANCHES),
         notes: [all.length ? t("颜色共 8 种，分支更多时会重复使用") : t("打开扫描视图后，这里列出当前位置的顶层分支")],
         settings,
@@ -115,7 +126,7 @@ export function colorLegend(mode: ColorModeName, vocab: FilterVocab | null | und
 
 /** What the colour of `row` stands for in `mode`, for the hover card; null when the card's other
  * lines say it already (a file's class in 「类别」) or the colour means nothing more (「扁平」, a
- * folded block, a comparison's colours). */
+ * folded block without a tint, a comparison's colours). */
 export function colorMeaning(mode: ColorModeName, f: VisualFrame, row: number, vocab: FilterVocab | null | undefined): string | null {
   if (row < 0 || row >= f.count || f.delta) return null;
   const kind = f.kind[row]!;
@@ -130,7 +141,15 @@ export function colorMeaning(mode: ColorModeName, f: VisualFrame, row: number, v
     if (kind === Kind.SMALL) return t("距上次修改：{band}（占空间最多的一档）", { band: bandLabel(f.tone[row]!) });
     return null;
   }
+  // down to the group or kind its colour stands for (「类别粗细」)
+  const at = mode === "class" ? f.shades?.tree.at(f.shades.node(row)) : undefined;
+  if (kind === Kind.COLLAPSED && at?.level === 1 && f.shades!.level !== 1) return t("几种混着，八成以上是「{cls}」", { cls: at.name });
+  if (kind === Kind.COLLAPSED && mode === "class" && (!f.shades || f.shades.level === 1)) {
+    const cls = vocab?.classes[foldedClass(f, row)];
+    return cls ? t("大部分是「{cls}」", { cls: cls.name }) : null;
+  }
   if (mode === "class" && kind === Kind.SMALL && vocab) {
+    if (at) return t("大部分是「{cls}」", { cls: at.name });
     const cls = vocab.classes[f.cls[row]!];
     return cls ? t("大部分是「{cls}」", { cls: cls.name }) : t("多种类别混合，没有一类达到一半");
   }

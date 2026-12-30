@@ -16,6 +16,12 @@ path = "src/lib.rs"
 name = "spaceknife"
 path = "src/main.rs"
 
+[features]
+# the isolation tests measure the window and click into plugins (src/probe.rs; never in a release)
+probe = []
+# as sk-server's: official plugins from a folder, to try them out (never in a release)
+test-catalog = ["sk-server/test-catalog"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -33,10 +39,31 @@ percent-encoding = "2"
 sk-server = { workspace = true }
 sk-core = { workspace = true }
 tracing = { workspace = true }
+tokio = { workspace = true }
+# plugins' views (plugin_view.rs) are made with wry itself, the version Tauri uses, on whose types
+# the platform modules work too
+wry = { version = "0.57", default-features = false, features = ["os-webview", "linux-body", "mac-proxy"] }
+http = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.18", features = ["v3_24"] }
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
+soup3 = "0.5"
+libc = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep"] }
+objc2-foundation = "0.3"
+objc2-web-kit = "0.3"
+block2 = "0.6"
+libc = { workspace = true }
 
 # Windows: the dialog that says why the window can't open (dialog.rs)
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+webview2-com = "0.39"
+windows-core = "0.62"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

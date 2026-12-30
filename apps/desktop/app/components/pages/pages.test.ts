@@ -87,7 +87,7 @@ describe("pages", () => {
   it("shows the settings nav and waits for the settings", () => {
     set({ settingsPage: "general" });
     const w = mount(SettingsPage);
-    expect(w.findAll(".settings-nav-item")).toHaveLength(9);
+    expect(w.findAll(".settings-nav-item")).toHaveLength(10);
     expect(w.find(".settings-nav-item.on").text()).toContain("常规");
     expect(w.text()).toContain("正在读取设置…");
     w.unmount();

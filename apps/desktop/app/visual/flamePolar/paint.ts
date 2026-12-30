@@ -4,13 +4,17 @@
 // the compare scale, then 「顶层分支」, then file colours with ring tones for folders.
 
 import type { PolarGeometry } from "@/protocol/generated";
+import { isMoved, rowBadge } from "@/lib/diff";
 import { palette } from "@/lib/theme";
-import { fillOf, labelColors, Pattern, rgba, type RGBA, type TagItem } from "@/treemap/paint";
+import { fillOf, fillStripes, labelColors, Pattern, placeEdge, rgba, type RGBA, type TagItem } from "@/treemap/paint";
 
-import { branchFill, center, haloOverlay, ringFill } from "../colors";
-import { DStat, Flag, Kind } from "../frame";
+import { badgeInSector } from "../changeBadge";
+import { branchFill, center, folderFill, haloOverlay } from "../colors";
+import { Flag, Kind } from "../frame";
+import { BAR, barColor, DEPTH, flatInk, lightColors, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "../known";
+import { placeColor, rowPlace } from "../places";
 import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame } from "../types";
-import { discRadius, polarGeometry, polarOf } from "./geometry";
+import { discRadius, polarGeometry, polarOf, TURN } from "./geometry";
 import { rowLabel, type LabelSpec } from "./labels";
 
 /** Floats per instance. */
@@ -24,7 +28,7 @@ export const SLOT = {
   pattern: 12,
   /** border width, pattern, pattern size, dashed */
   shape: 16,
-  /** alpha, gap, inset (negative: grown, the selection rings and shadow), unused */
+  /** alpha, gap, inset (negative: grown, the selection rings and shadow), fresh */
   extra: 20,
 } as const;
 
@@ -47,6 +51,9 @@ export interface SectorStyle {
   gap?: number;
   /** outline moved in by this many px; negative grows it */
   inset?: number;
+  /** Pattern.GLOW: how deep it sheds, of the ring; the place is new in the picture */
+  deep?: number;
+  fresh?: boolean;
 }
 
 /** Instances in a buffer that only grows: a repaint reuses the array it is given. */
@@ -76,11 +83,11 @@ export class SectorBuilder {
     d[at + SLOT.shape] = o.borderWidth ?? 0;
     d[at + SLOT.shape + 1] = o.pattern ?? Pattern.NONE;
     d[at + SLOT.shape + 2] = o.patternSize ?? 0;
-    d[at + SLOT.shape + 3] = o.dashed ? 1 : 0;
+    d[at + SLOT.shape + 3] = o.deep ?? (o.dashed ? 1 : 0);
     d[at + SLOT.extra] = o.alpha ?? 1;
     d[at + SLOT.extra + 1] = o.gap ?? 0;
     d[at + SLOT.extra + 2] = o.inset ?? 0;
-    d[at + SLOT.extra + 3] = 0;
+    d[at + SLOT.extra + 3] = o.fresh ? 1 : 0;
   }
 }
 
@@ -90,7 +97,7 @@ export function sectorFill(f: PolarFrame, i: number, s: PaintSettings): RGBA {
   const kind = f.kind[i]!;
   if (s.diffTiers && f.delta) return fillOf(f, i, s.colorMode, s.classIds, s.diffTiers, s.classColors);
   if (s.colorMode === "branch") return branchFill(f.branch ? f.branch[i]! : 0, f.depth[i]!);
-  if (kind === Kind.FOLDER || kind === Kind.COLLAPSED) return ringFill(f.depth[i]!);
+  if (kind === Kind.FOLDER || kind === Kind.COLLAPSED) return folderFill(f, i, s);
   return fillOf(f, i, s.colorMode, s.classIds, undefined, s.classColors);
 }
 
@@ -102,6 +109,8 @@ export interface Painted {
 export interface PolarOverlay extends Painted {
   /** the rows lit (the halo), whose labels take their lit colours */
   lit: Set<number>;
+  /** and the disc */
+  disc: boolean;
 }
 
 export interface PolarPaint extends Painted {
@@ -140,12 +149,30 @@ function pushRow(b: SectorBuilder, f: PolarFrame, g: PolarGeometry, i: number, s
     });
     return { alpha, text: S.text, sub: S.sub };
   }
+  const place = rowPlace(kind, f.flags[i]!);
+  if (place?.hollow && !(s.diffTiers && f.delta)) {
+    // not entered, or only online: nothing solid is here
+    b.push(t0, t1, r0, r1, rgba(T.pending.stripeA), {
+      border: rgba(placeColor(place.tone)),
+      borderWidth: Math.max(1, Math.round(dpr)),
+      pattern: Pattern.STRIPES_135,
+      patternColor: rgba(T.pending.stripeB),
+      patternSize: 5 * dpr,
+      dashed: true,
+      alpha,
+      gap: g.gap,
+    });
+    return { alpha, text: T.pending.text, sub: T.pending.sub };
+  }
   const fill = sectorFill(f, i, s);
   const aggregate = kind === Kind.SMALL || kind === Kind.MORE;
   b.push(t0, t1, r0, r1, fill, {
+    border: place ? placeEdge(place.tone, fill) : undefined,
+    borderWidth: place ? Math.max(1, Math.round(1.5 * dpr)) : 0,
     pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
     patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,
     patternSize: 6 * dpr,
+    ...(s.diffTiers && !aggregate && isMoved(f.dstat?.[i]) ? fillStripes(fill, dpr) : null),
     alpha,
     gap: g.gap,
   });
@@ -157,7 +184,8 @@ function pushRow(b: SectorBuilder, f: PolarFrame, g: PolarGeometry, i: number, s
 export function paintFrame(f: PolarFrame, s: PaintSettings, reuse?: Float32Array | null): PolarPaint {
   const T = palette().treemap;
   const g = polarOf(f);
-  const b = new SectorBuilder(reuse, f.count + 1);
+  const known = s.diffTiers && f.delta ? null : f.known;
+  const b = new SectorBuilder(reuse, f.count + 1 + (known?.size ?? 0));
   const labels: LabelSpec[] = [];
   const tags: TagItem[] = [];
   let selected = -1;
@@ -165,7 +193,7 @@ export function paintFrame(f: PolarFrame, s: PaintSettings, reuse?: Float32Array
   const dpr = f.info.dpr;
   const tagAt = (hit: Hit, tag: number, alpha: number) => {
     const p = polarGeometry.anchor(f, hit, "tag");
-    if (p) tags.push({ x: p.x - 7 * dpr, y: p.y - 7 * dpr, tag, alpha });
+    if (p) tags.push({ x: p.x - 7 * dpr, y: p.y - 7 * dpr, tag, alpha, row: hit });
   };
 
   const root = f.info.root;
@@ -180,14 +208,41 @@ export function paintFrame(f: PolarFrame, s: PaintSettings, reuse?: Float32Array
     if (f.flags[i]! & Flag.SELECTED) selected = i;
     const { alpha, text, sub } = pushRow(b, f, g, i, s);
     const label = rowLabel(f, i, s, text, sub, alpha);
+    // a known place marked flat: with the bar in front of its name, or by the colour of that
+    const k = known?.get(i);
+    if (label && k?.mark && !(f.flags[i]! & Flag.DIM)) {
+      const [fill, px] = [sectorFill(f, i, s), dpr * s.fontScale];
+      if (k.mark === "bar") label.bar = { color: barColor(k, fill, text) ?? text, w: BAR.w * px, h: BAR.h * px, room: BAR.room * px };
+      else label.lines[0]!.color = flatInk(fill, text);
+    }
     if (label) labels.push(label);
     if (f.tag[i]) tagAt(i, f.tag[i]!, alpha);
-    // 「新增」 / 「已删除」 where the sector holds a 70 × 40 box (UI-W6-16)
-    const st = f.dstat ? f.dstat[i]! : DStat.SAME;
-    if (st === DStat.NEW || st === DStat.DELETED) {
-      const p = polarGeometry.anchor(f, i, "badge");
-      if (p) tags.push({ x: p.x - 15 * dpr, y: p.y - 7.5 * dpr, tag: 0, alpha, badge: st === DStat.NEW ? "new" : "deleted" });
-    }
+    // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 where the sector holds a 70 × 40 box (UI-W6-16)
+    const badge = rowBadge(f.dstat, i, f.parent[i]!);
+    const spot = badge && polarGeometry.anchor(f, i, "badge") ? badgeInSector({ cx: g.cx, cy: g.cy, r0: f.r0[i]!, r1: f.r1[i]!, t0: f.a0[i]! / g.unit, t1: f.a1[i]! / g.unit, gap: g.gap }, label, badge, dpr) : null;
+    if (badge && spot) tags.push({ ...spot, tag: 0, alpha, badge, row: i });
+  }
+  // the light on the known folders: along the outer arc, where what is in them is
+  for (const [i, k] of known ?? []) {
+    if (k.mark) continue;
+    if ((f.a1[i]! - f.a0[i]!) * (TURN / g.unit) * f.r1[i]! < 8 * dpr || (f.flags[i]! & Flag.DIM) !== 0) continue;
+    const [c1, c2, c3] = lightColors();
+    const p = strength(k);
+    // its label lies in the middle of the ring, a line on each side
+    const ring = (f.r1[i]! - f.r0[i]!) / dpr;
+    const fill = sectorFill(f, i, s);
+    const x = Math.max(0, (((f.a1[i]! - f.a0[i]!) * (TURN / g.unit) * f.r1[i]!) / dpr) / 2 - 60);
+    const shed = shedRoom(fill, labelColors(fill).map((ink) => ({ ink, x, away: Math.max(3, ring / 2 - 7) })), REACH[k.part], DEPTH.bar * ring, SHED.bar * p);
+    b.push(f.a0[i]! / g.unit, f.a1[i]! / g.unit, f.r0[i]!, f.r1[i]!, [c1[0], c1[1], c1[2], LINE_ALPHA * p], {
+      border: [c2[0], c2[1], c2[2], k.part === "link" ? 0 : shed],
+      patternColor: c3,
+      borderWidth: (k.part === "link" ? 1 : 2) * dpr,
+      pattern: Pattern.GLOW,
+      patternSize: REACH[k.part] * dpr,
+      deep: DEPTH.bar,
+      fresh: k.fresh,
+      gap: g.gap,
+    });
   }
   return { instances: b.data, count: b.n, labels, tags, selected };
 }
@@ -201,7 +256,7 @@ export function paintOverlay(f: PolarFrame, s: PaintSettings, hovered: Hit, sele
   const HALO = haloOverlay();
   const g = polarOf(f);
   const b = new SectorBuilder(reuse, overlayLimit(s.haloLevels, g?.rings ?? 0));
-  if (!g) return { instances: b.data, count: 0, lit: new Set() };
+  if (!g) return { instances: b.data, count: 0, lit: new Set(), disc: false };
   const dpr = f.info.dpr;
   const gap = g.gap;
   const rd = discRadius(g);
@@ -259,6 +314,6 @@ export function paintOverlay(f: PolarFrame, s: PaintSettings, hovered: Hit, sele
     b.push(...row(selected), NONE, { border: rgba(T.state.selectOuter), borderWidth: r, gap, inset: -2 * r });
     b.push(...row(selected), NONE, { border: rgba(T.state.selectRing), borderWidth: r, gap, inset: -r });
   }
-  return { instances: b.data, count: b.n, lit };
+  return { instances: b.data, count: b.n, lit, disc: litDisc };
 }
 

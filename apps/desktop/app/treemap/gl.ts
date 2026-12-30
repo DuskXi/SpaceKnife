@@ -2,10 +2,12 @@
 //
 // Each instance is a rounded rectangle evaluated as a signed distance field in its own pixel
 // space: fill, optional (dashed) border, stripes / dot patterns, or a soft shadow (optionally with
-// a hole where the block casting it lies). A picture can be drawn under an affine transform and an
-// opacity, which is all the zoom animation needs.
+// a hole where the block casting it lies), or the light on a known place (visual/known.ts). A picture
+// can be drawn under an affine transform and an opacity, which is all the zoom animation needs, and
+// with its fills on their way from other ones (another class level).
 
-import { ATTRIBUTES } from "@/visual/glContext";
+import { link, webgl2 } from "@/visual/glContext";
+import { GLOW_GLSL } from "@/visual/known";
 
 import { STRIDE } from "./paint";
 
@@ -17,7 +19,9 @@ layout(location=2) in vec4 a_fill;
 layout(location=3) in vec4 a_border;
 layout(location=4) in vec4 a_pcolor;
 layout(location=5) in vec4 a_shape;   // radius, topOnly, borderWidth, pattern
-layout(location=6) in vec4 a_extra;   // patternSize, dashed, alpha, -
+layout(location=6) in vec4 a_extra;   // patternSize, dashed, alpha, fresh
+layout(location=7) in vec4 a_from;    // the fill before, while the fills change
+uniform float u_mix;                  // how far they have, 0..1
 uniform vec2 u_res;
 uniform vec4 u_xform;                 // scale x, scale y, translate x, translate y
 out vec2 v_local;
@@ -35,7 +39,7 @@ void main() {
   px = px * u_xform.xy + u_xform.zw;
   v_local = local - a_rect.zw * 0.5;
   v_half = a_rect.zw * 0.5;
-  v_fill = a_fill; v_border = a_border; v_pcolor = a_pcolor; v_shape = a_shape; v_extra = a_extra;
+  v_fill = mix(a_from, a_fill, u_mix); v_border = a_border; v_pcolor = a_pcolor; v_shape = a_shape; v_extra = a_extra;
   vec2 clip = px / u_res * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
 }`;
@@ -51,12 +55,13 @@ flat in vec4 v_shape;
 flat in vec4 v_extra;
 uniform float u_alpha;
 uniform float u_scale;
+uniform float u_glow;                 // how bright a known place that is new in the picture is
 out vec4 o;
 float sdRound(vec2 p, vec2 h, float r) {
   vec2 q = abs(p) - h + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
-vec4 over(vec4 top, vec4 under) { return top + under * (1.0 - top.a); }
+vec4 over(vec4 top, vec4 under) { return top + under * (1.0 - top.a); }${GLOW_GLSL}
 void main() {
   float radius = v_shape.x;
   if (v_shape.y > 0.5 && v_local.y > 0.0) radius = 0.0;     // rounded top corners only
@@ -83,6 +88,14 @@ void main() {
   float inside = clamp(0.5 - d / (2.0 * aa), 0.0, 1.0);
   if (inside <= 0.0) discard;
   vec2 p = v_local + v_half;                                   // 0..w, 0..h
+  if (pattern == 5.0) {                                        // light: patternSize its reach, dashed slot the line's y
+    float below = p.y - v_extra.y;
+    float deep = below > 0.0 ? 2.0 * v_half.y - v_extra.y : v_extra.y;
+    // the colours' alphas: how strong the line is, and what it sheds below and above
+    vec4 g = glow(p.x / v_extra.x, abs(below), v_shape.z, deep, vec2(v_fill.a, below > 0.0 ? v_border.a : v_pcolor.a), v_fill.rgb, v_border.rgb, v_pcolor.rgb);
+    o = g * min(inside * alpha * mix(1.0, u_glow, v_extra.w), 1.0 / max(g.a, 1e-3));
+    return;
+  }
   vec4 col = v_fill;
   float ps = v_extra.x;
   if (pattern == 1.0 || pattern == 2.0) {
@@ -113,6 +126,8 @@ export interface Picture {
   buffer: WebGLBuffer;
   count: number;
   capacity: number; // bytes the buffer holds: it only grows, and is updated in place
+  /** the fills it had, only while they change to the ones it has */
+  from?: WebGLBuffer | null;
 }
 
 export class GlRenderer {
@@ -123,10 +138,11 @@ export class GlRenderer {
   private uXform: WebGLUniformLocation;
   private uAlpha: WebGLUniformLocation;
   private uScale: WebGLUniformLocation;
+  private uMix: WebGLUniformLocation;
+  private uGlow: WebGLUniformLocation;
 
   constructor(canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext("webgl2", ATTRIBUTES); // the host's context (visual/glContext.ts)
-    if (!gl) throw new Error("WebGL2 is not available");
+    const gl = webgl2(canvas); // the host's context (visual/glContext.ts)
     this.gl = gl;
     this.program = link(gl, VS, FS);
     this.quad = gl.createBuffer()!;
@@ -136,6 +152,8 @@ export class GlRenderer {
     this.uXform = gl.getUniformLocation(this.program, "u_xform")!;
     this.uAlpha = gl.getUniformLocation(this.program, "u_alpha")!;
     this.uScale = gl.getUniformLocation(this.program, "u_scale")!;
+    this.uMix = gl.getUniformLocation(this.program, "u_mix")!;
+    this.uGlow = gl.getUniformLocation(this.program, "u_glow")!;
   }
 
   /** Instances into a picture. `previous` keeps its vertex array and its buffer, which only grows
@@ -201,12 +219,16 @@ export class GlRenderer {
     gl.uniform2f(this.uRes, width, height);
   }
 
-  draw(p: Picture, sx = 1, sy = 1, tx = 0, ty = 0, alpha = 1): void {
+  /** `mix`: how far the fills are from the ones before (recolor); `glow`: how bright a known place
+   * that is new in the picture is. */
+  draw(p: Picture, sx = 1, sy = 1, tx = 0, ty = 0, alpha = 1, mix = 1, glow = 1): void {
     if (!p.count || alpha <= 0) return;
     const gl = this.gl;
     gl.uniform4f(this.uXform, sx, sy, tx, ty);
     gl.uniform1f(this.uAlpha, alpha);
     gl.uniform1f(this.uScale, Math.min(sx, sy));
+    gl.uniform1f(this.uMix, p.from ? mix : 1);
+    gl.uniform1f(this.uGlow, glow);
     gl.bindVertexArray(p.vao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, p.count);
     gl.bindVertexArray(null);
@@ -216,21 +238,37 @@ export class GlRenderer {
     if (!p) return;
     this.gl.deleteVertexArray(p.vao);
     this.gl.deleteBuffer(p.buffer);
+    if (p.from) this.gl.deleteBuffer(p.from);
+  }
+
+  recolor(p: Picture, fills: Float32Array | null): void {
+    recolor(this.gl, p, fills);
   }
 }
 
-function link(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram {
-  const compile = (type: number, src: string) => {
-    const s = gl.createShader(type)!;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader error");
-    return s;
-  };
-  const p = gl.createProgram()!;
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "link error");
-  return p;
+/** The fills of `count` instances: 4 floats of each `stride`, from float 4 on (both programs'). */
+export function fillsOf(data: Float32Array, count: number, stride: number = STRIDE): Float32Array {
+  const out = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) out.set(data.subarray(i * stride + 4, i * stride + 8), i * 4);
+  return out;
+}
+
+/** Attribute 7 of a picture: the fills it had, to be drawn on their way to the ones it has; null:
+ * they have arrived, the buffer goes. */
+export function recolor(gl: WebGL2RenderingContext, p: { vao: WebGLVertexArrayObject; from?: WebGLBuffer | null }, fills: Float32Array | null): void {
+  if (!fills && !p.from) return;
+  gl.bindVertexArray(p.vao);
+  if (fills) {
+    p.from ??= gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, p.from);
+    gl.bufferData(gl.ARRAY_BUFFER, fills, gl.STREAM_DRAW);
+    gl.enableVertexAttribArray(7);
+    gl.vertexAttribPointer(7, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(7, 1);
+  } else {
+    gl.disableVertexAttribArray(7);
+    gl.deleteBuffer(p.from!);
+    p.from = null;
+  }
+  gl.bindVertexArray(null);
 }

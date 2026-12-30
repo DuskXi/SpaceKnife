@@ -5,10 +5,13 @@ import { computed } from "vue";
 
 import FolderList from "@/components/pages/FolderList.vue";
 import SettingControl from "@/components/pages/SettingControl.vue";
+import SettingLook from "@/components/pages/SettingLook.vue";
 import { t } from "@/lib/i18n";
 import { dependsOk, markOnce, type SettingValue } from "@/lib/settingsPages";
+import { SCHEME_KEY } from "@/lib/theme";
 import type { SettingMeta } from "@/protocol/generated";
 import { updateSettings } from "@/state/actions";
+import { MARK_KEY } from "@/state/known";
 import { useApp } from "@/state/store";
 
 const props = defineProps<{ meta: SettingMeta; query?: string }>();
@@ -21,10 +24,13 @@ const disabled = computed(() => !props.meta.enabled || !dependsOk(props.meta.dep
 const id = computed(() => `set-${props.meta.key}`);
 const name = computed(() => markOnce(props.meta.name, props.query));
 const save = (v: SettingValue) => void updateSettings({ [props.meta.key]: v });
+/** Chosen by what it looks like: with a sample of each. */
+const LOOKS = [SCHEME_KEY, MARK_KEY];
+const look = computed(() => LOOKS.includes(props.meta.key));
 </script>
 
 <template>
-  <div :id="id" :class="['set-row', { disabled, wide: meta.control === 'folders' }]">
+  <div :id="id" :class="['set-row', { disabled, wide: meta.control === 'folders' || look }]">
     <div class="set-text">
       <div class="set-name">
         {{ name[0] }}<mark v-if="name[1]">{{ name[1] }}</mark>{{ name[2] }}
@@ -36,6 +42,7 @@ const save = (v: SettingValue) => void updateSettings({ [props.meta.key]: v });
     </div>
     <div class="set-control">
       <FolderList v-if="meta.control === 'folders'" :value="String(value ?? '')" :label="meta.name" :disabled="disabled" :described-by="`${id}-desc`" @save="save" />
+      <SettingLook v-else-if="look" :meta="meta" :value="value" :disabled="disabled" :described-by="`${id}-desc`" @save="save" />
       <SettingControl v-else :meta="meta" :value="value" :disabled="disabled" :described-by="`${id}-desc`" @save="save" />
     </div>
   </div>

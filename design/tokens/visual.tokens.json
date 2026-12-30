@@ -155,6 +155,32 @@
       "$value": "#FFFFFF1A",
       "$description": "分区布局里悬停/选中项的祖先段上叠的一层光晕"
     },
+    "known": {
+      "$type": "color",
+      "$description": "认得的地方（UI-VZ-35）的光：从名字那头起的三个颜色，青到粉；别处没有渐变，所以认得出。ink 是同一段渐变里读得清的字色",
+      "light": {
+        "1": {
+          "$value": "#6FE0F2"
+        },
+        "2": {
+          "$value": "#C3A6FF"
+        },
+        "3": {
+          "$value": "#FFAFD0"
+        }
+      },
+      "ink": {
+        "1": {
+          "$value": "#A9ECF7"
+        },
+        "2": {
+          "$value": "#D9C8FF"
+        },
+        "3": {
+          "$value": "#FFD0E3"
+        }
+      }
+    },
     "flame": {
       "$type": "dimension",
       "$description": "火焰图：条高（含缝）在 rowMin–rowMax CSS px 之间，乘字号缩放",

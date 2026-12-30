@@ -115,7 +115,20 @@ async fn pushed(c: &Client) -> (Value, Frame) {
     }
 }
 
+/// A finished scan of a small tree that nothing watches: the monitor lists folders again that
+/// changed within the scan's first second (Linux, macOS), and a frame of its own follows, among
+/// the pushes these tests count.
 async fn scanned(c: &Client, tmp: &Path) -> (String, TreeFacts) {
+    scanned_with(c, tmp, false).await
+}
+
+/// [`scanned`], watched for changes or not (the setting outlives a test: they share a home).
+async fn scanned_with(c: &Client, tmp: &Path, monitor: bool) -> (String, TreeFacts) {
+    c.ok(
+        "settings.update",
+        json!({"values": {"scan.monitor": monitor}}),
+    )
+    .await;
     let facts = build_tree(&tmp.join("root"));
     let st = c
         .ok(
@@ -201,6 +214,30 @@ async fn open_navigate_and_back() {
     };
     assert_eq!(update["changed"], false);
     assert!(frame.is_none());
+    srv.shutdown();
+}
+
+/// Two filters sent in the same moment, each answered in a task of its own: the view keeps the one
+/// that was sent last.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_filter_of_a_moment_stays() {
+    let _g = SERIAL.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let (scan_id, _) = scanned(&c, tmp.path()).await;
+    let open = json!({"scan_id": scan_id, "viewport": viewport(600.0, 400.0)});
+    let (update, _) = vok(&c, "view.open", open).await;
+    let view_id = update["state"]["view_id"].as_str().unwrap().to_owned();
+    let set = |text: &str| c.send("view.filter", json!({"view_id": view_id, "text": text}));
+    for i in 0..60 {
+        // one file, or nothing
+        let texts = ["*.mp4", "*.none"];
+        let (one, other) = (set(texts[i % 2]), set(texts[(i + 1) % 2]));
+        let _ = (one.1.await, other.1.await);
+        let res = c.ok("view.results", json!({"view_id": view_id})).await;
+        assert_eq!(res["files"], json!(i % 2), "round {i}: {res}");
+    }
     srv.shutdown();
 }
 
@@ -684,7 +721,7 @@ async fn monitored_changes_reach_open_views() {
     let srv = server().await;
     let c = Client::open(&srv.url).await;
     let tmp = tempfile::tempdir().unwrap();
-    let (scan_id, facts) = scanned(&c, tmp.path()).await;
+    let (scan_id, facts) = scanned_with(&c, tmp.path(), true).await;
     let handle = srv.server.scans.get(&scan_id).unwrap();
     for _ in 0..250 {
         if srv
@@ -769,14 +806,15 @@ async fn new_views_take_the_settings_and_follow_live_geometry() {
     .await;
     assert_eq!(update["state"]["detail"], 3);
     assert_eq!(update["state"]["visual"], "flame");
-    c.drain_events().await;
     c.ok(
         "settings.update",
         json!({"values": {"treemap.sort_by_size": false}}),
     )
     .await;
-    let ev = c.event("settings.changed", 5.0).await;
-    assert_eq!(ev["state"]["values"]["treemap.sort_by_size"], false);
+    c.event_where("settings.changed", 5.0, |e| {
+        e["state"]["values"]["treemap.sort_by_size"] == false
+    })
+    .await;
     let (info, _) = pushed(&c).await;
     assert_eq!(info["reason"], "settings");
     let e = c
@@ -788,5 +826,388 @@ async fn new_views_take_the_settings_and_follow_live_geometry() {
     assert_eq!(e.code, code(ErrorCode::SettingsConflict));
     c.ok("settings.reset", json!({})).await;
     let _ = Arc::strong_count(&srv.server);
+    srv.shutdown();
+}
+
+/// `view.lit`: what is named elsewhere, found in the picture; the view stays as it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_lit() {
+    let _g = SERIAL.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |rel: &str, kb: usize| {
+        let p = tmp.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, vec![1u8; kb << 10]).unwrap();
+    };
+    for (rel, kb) in [
+        ("v/one.mp4", 900),
+        ("v/two.mp4", 700),
+        ("mix/a.mp4", 300),
+        ("mix/deep/er/b.txt", 900),
+    ] {
+        write(rel, kb);
+    }
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let id = scan(&c, tmp.path()).await["scan_id"].clone();
+    let port = json!({"width": 900, "height": 700, "dpr": 1});
+    let v = c
+        .ok(
+            "view.open",
+            json!({"scan_id": id, "viewport": port, "settings": {"detail": 1}}),
+        )
+        .await;
+    let view = v["state"]["view_id"].clone();
+    let node = async |rel: &str| {
+        c.ok(
+            "tree.find",
+            json!({"scan_id": id, "path": tmp.path().join(rel)}),
+        )
+        .await["node"]["id"]
+            .clone()
+    };
+    let (videos, mix) = (node("v").await, node("mix").await);
+    let lit = async |mut p: Value| {
+        p["view_id"] = view.clone();
+        c.ok("view.lit", p).await
+    };
+    let r = lit(json!({"class_id": "video"})).await;
+    assert_eq!(r["nodes"], json!([videos]), "{r}");
+    assert_eq!(r["inside"][0]["key"], mix);
+    let part = r["inside"][0]["part"].as_f64().unwrap();
+    assert!((0.2..0.3).contains(&part), "{r}");
+    assert_eq!((&r["levels"], &r["seen"]), (&json!(1), &r["total"]));
+    // in a folder; by number, and only in the numbering they were read in
+    let r = lit(json!({"class_id": "video", "paths": [tmp.path().join("mix")]})).await;
+    assert_eq!(
+        (
+            r["nodes"].as_array().unwrap().len(),
+            r["inside"].as_array().unwrap().len()
+        ),
+        (0, 1)
+    );
+    let deep = node("mix/deep/er/b.txt").await;
+    let r = lit(json!({"nodes": [deep], "generation": r["generation"]})).await;
+    let i = &r["inside"][0];
+    assert_eq!(
+        (&i["key"], &i["level"], &i["name"]),
+        (&mix, &json!(4), &json!("b.txt"))
+    );
+    let r = lit(json!({"nodes": [deep], "generation": 9_000_000})).await;
+    assert_eq!((&r["nodes"], &r["inside"]), (&json!([]), &json!([])));
+    for bad in [
+        json!({}),
+        json!({"nodes": [1]}),
+        json!({"special": "free", "class_id": "video"}),
+        json!({"filter": ":nosuch:x"}),
+    ] {
+        let mut p = bad.clone();
+        p["view_id"] = view.clone();
+        c.err("view.lit", p).await;
+    }
+    let after = c.ok("view.render", json!({"view_id": view})).await;
+    assert_eq!(after["state"]["filter"], v["state"]["filter"]);
+}
+
+/// What the user set in an open view stays there when a setting changes: hiding a folder changes one
+/// (treemap.hidden_folders), and so do the defaults for new views. Both panes of a split.
+#[tokio::test]
+async fn what_was_set_in_a_view_stays_when_the_settings_change() {
+    let _g = SERIAL.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let (scan_id, facts) = scanned(&c, tmp.path()).await;
+    let own = [
+        json!({"detail": 7, "color_mode": "time", "show_free": false, "show_unknown": false, "show_trash": false}),
+        json!({"visual": "flame", "color_mode": "flat", "detail": 2, "filter_mode": "hide", "hide_folders": false}),
+    ];
+    let mut before = Vec::new();
+    for settings in own {
+        let p = json!({"scan_id": scan_id, "viewport": viewport(800.0, 600.0)});
+        let (update, _) = vok(&c, "view.open", p).await;
+        let p = json!({"view_id": update["state"]["view_id"], "settings": settings});
+        let (update, _) = vok(&c, "view.set", p).await;
+        for (key, v) in settings.as_object().unwrap() {
+            assert_eq!(&update["state"][key], v, "{key}");
+        }
+        before.push(update["state"].clone());
+    }
+    let hidden = facts.root.join("a");
+    for values in [
+        json!({"treemap.hidden_folders": hidden.to_string_lossy()}),
+        json!({"treemap.font_scale": 120, "treemap.initial_detail": 4}),
+        json!({"treemap.show_free": true, "treemap.show_unknown": true, "treemap.show_trash": true}),
+        json!({"appearance.default_visual": "flame_polar", "appearance.class_level": "fine"}),
+    ] {
+        c.ok("settings.update", json!({"values": values})).await;
+        for was in &before {
+            let p = json!({"view_id": was["view_id"]});
+            let (update, _) = vok(&c, "view.render", p).await;
+            let mut now = update["state"].clone();
+            assert_eq!(now["hidden_folders"], 1);
+            now["hidden_folders"] = was["hidden_folders"].clone();
+            assert_eq!(&now, was, "{values}");
+        }
+    }
+    c.ok("settings.reset", json!({})).await;
+    srv.shutdown();
+}
+
+/// A folder hidden from the picture goes with what is put in the delete basket, and the basket says
+/// so: of the folder around it, and of the 「+N 项」 that one is among once it looks small. Nothing
+/// is deleted here.
+#[tokio::test]
+async fn the_basket_says_what_is_hidden_in_its_items() {
+    let _g = SERIAL.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    // (each of the little ones is too small for a block, all of them together large enough for one)
+    let little = (0..15).map(|i| (format!("little{i}/x.txt"), 20_000));
+    let others = [
+        ("plain/b.bin", 16 << 20),
+        ("outer/films/a.mp4", 4 << 20),
+        ("outer/note.txt", 20_000),
+    ];
+    for (rel, size) in others
+        .map(|(p, n)| (p.to_owned(), n))
+        .into_iter()
+        .chain(little)
+    {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, vec![7u8; size]).unwrap();
+    }
+    c.ok(
+        "settings.update",
+        json!({"values": {"scan.monitor": false, "treemap.min_element": 20}}),
+    )
+    .await;
+    let st = c
+        .ok(
+            "scan.start",
+            json!({"roots": [root], "workers": 0, "auto_snapshot": false}),
+        )
+        .await;
+    let scan_id = st["scan_id"].as_str().unwrap().to_owned();
+    wait_final(&c, &scan_id, false).await;
+    let (update, _) = vok(
+        &c,
+        "view.open",
+        json!({"scan_id": scan_id, "viewport": viewport(500.0, 500.0)}),
+    )
+    .await;
+    let view_id = update["state"]["view_id"].as_str().unwrap().to_owned();
+    let films = root.join("outer").join("films");
+    let add = async |rel: &str| {
+        let path = root.join(rel);
+        let r = c
+            .ok(
+                "tree.find",
+                json!({"scan_id": scan_id, "path": path.to_string_lossy()}),
+            )
+            .await;
+        c.ok("basket.clear", json!({})).await;
+        let nodes = json!([r["node"]["id"]]);
+        let r = c.ok("basket.add", json!({"scan_id": scan_id, "nodes": nodes}));
+        r.await["state"]["items"][0]["hidden"].clone()
+    };
+    let hide = async |list: &str| {
+        c.ok(
+            "settings.update",
+            json!({"values": {"treemap.hidden_folders": list}}),
+        )
+        .await;
+    };
+
+    // nothing is hidden; then it is, and the basket says it anew by itself
+    // (what adding it said may still be on its way)
+    assert_eq!(add("outer").await, 0);
+    hide(&films.to_string_lossy()).await;
+    c.event_where("basket.changed", 10.0, |e| {
+        e["state"]["items"][0]["hidden"] == 1
+    })
+    .await;
+    // the hidden folder itself was chosen as such, and nothing hidden is in the others
+    assert_eq!(add("outer/films").await, 0);
+    assert_eq!(add("plain").await, 0);
+
+    // without the films the folder around them is small, and drawn as one of 「+N 项」
+    let (info, frame) = {
+        let p = json!({"view_id": view_id});
+        let (u, f) = vok(&c, "view.render", p).await;
+        (u["frame"].clone(), f.expect("a frame"))
+    };
+    let more = (0..frame.len()).find(|&i| frame.col("kind", i) == 5);
+    let more = more.unwrap_or_else(|| panic!("{:?} {:?}", frame.names, frame.cols["kind"]));
+    let key = frame.col("key", more);
+    c.ok("basket.clear", json!({})).await;
+    let p = json!({"scan_id": scan_id, "view_id": view_id, "key": key, "generation": info["generation"]});
+    let r = c.ok("basket.add", p).await;
+    let item = &r["state"]["items"][0];
+    assert_eq!(
+        (&item["kind"], &item["members"]),
+        (&json!("group"), &json!(16))
+    );
+    assert_eq!(item["hidden"], 1);
+
+    // its scan is closed: what was known of it stays
+    c.ok("scan.close", json!({"scan_id": scan_id})).await;
+    let items = &c.ok("basket.list", json!({})).await["items"];
+    assert_eq!(items[0]["hidden"], 1);
+    c.ok("basket.clear", json!({})).await;
+    c.ok("settings.reset", json!({})).await;
+    srv.shutdown();
+}
+
+/// 「在画面中隐藏这个文件夹」 / 「不再隐藏这个文件夹」 (UI-W5-53): the menu's question, the change
+/// to treemap.hidden_folders, the view following it, and the palette's commands.
+#[tokio::test]
+async fn a_folder_is_hidden_and_shown_again_from_the_view() {
+    let _g = SERIAL.lock().await;
+    let srv = server().await;
+    let c = Client::open(&srv.url).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let (scan_id, facts) = scanned(&c, tmp.path()).await;
+    let (update, _) = vok(
+        &c,
+        "view.open",
+        json!({"scan_id": scan_id, "viewport": viewport(800.0, 600.0)}),
+    )
+    .await;
+    let view_id = update["state"]["view_id"].as_str().unwrap().to_owned();
+    let find = async |rel: &str| {
+        let r = c
+            .ok(
+                "tree.find",
+                json!({"scan_id": scan_id, "path": facts.root.join(rel).to_string_lossy()}),
+            )
+            .await;
+        r["node"]["id"].as_u64().unwrap()
+    };
+    let (a, file) = (find("a").await, find("c.txt").await);
+    let generation = update["frame"]["generation"].as_u64().unwrap();
+    let root = c
+        .ok(
+            "tree.find",
+            json!({"scan_id": scan_id, "path": facts.root.to_string_lossy()}),
+        )
+        .await["node"]["id"]
+        .as_u64()
+        .unwrap();
+    let ask = async |node: u64| {
+        c.ok(
+            "view.hidden_folder",
+            json!({"view_id": view_id, "node": node, "generation": generation}),
+        )
+        .await
+    };
+    // a folder not listed: hiding it adds its path
+    let info = ask(a).await;
+    let path = facts.root.join("a").to_string_lossy().into_owned();
+    assert_eq!(info, json!({"listed": [], "path": path, "reason": ""}));
+    // the root and a file: not, and why
+    assert_eq!(ask(root).await["reason"], "扫描的根不能隐藏");
+    assert_eq!(ask(file).await["reason"], "只有文件夹可以隐藏");
+    // in another numbering of the tree that number may be another folder's: nothing is hidden for it
+    let old = json!({"view_id": view_id, "node": a, "generation": generation + 1});
+    let old = c.ok("view.hidden_folder", old).await;
+    assert_eq!(
+        old,
+        json!({"listed": [], "path": "", "reason": "这个块已经不在视图里了，请再试一次"})
+    );
+    let e = c
+        .err(
+            "view.hide_folder",
+            json!({"view_id": view_id, "node": a, "generation": generation + 1, "hide": true}),
+        )
+        .await;
+    assert_eq!(e.code, code(ErrorCode::InvalidParams));
+    let e = c
+        .err(
+            "view.hide_folder",
+            json!({"view_id": view_id, "node": root, "generation": generation, "hide": true}),
+        )
+        .await;
+    assert_eq!(e.code, code(ErrorCode::InvalidParams));
+    assert_eq!(e.message, "扫描的根不能隐藏");
+
+    // hide it: the setting has it, every client hears of it, the view redraws without it
+    let st = c
+        .ok(
+            "view.hide_folder",
+            json!({"view_id": view_id, "node": a, "generation": generation, "hide": true}),
+        )
+        .await;
+    assert_eq!(st["values"]["treemap.hidden_folders"], path.as_str());
+    c.event_where("settings.changed", 5.0, |e| {
+        e["state"]["values"]["treemap.hidden_folders"] == path.as_str()
+    })
+    .await;
+    let (info, frame) = pushed(&c).await;
+    assert_eq!(info["hidden_folders"], 1);
+    assert!(!frame.names.iter().any(|n| n == "a"), "{:?}", frame.names);
+    // what is in it is nowhere in the picture: it isn't lit as a part of the folder around it
+    let movie = facts.root.join("a").join("sub").join("movie.mp4");
+    for what in [
+        json!({"paths": [movie.to_string_lossy()]}),
+        json!({"filter": "*.mp4"}),
+    ] {
+        let mut p = what.clone();
+        p["view_id"] = json!(view_id);
+        let r = c.ok("view.lit", p).await;
+        assert_eq!((&r["nodes"], &r["inside"]), (&json!([]), &json!([])), "{r}");
+        assert_eq!((&r["seen"], &r["hidden"]), (&json!(0), &r["total"]), "{r}");
+        assert!(r["hidden"].as_i64().unwrap() >= 123456, "{r}");
+    }
+    // asked again (the menu, a second click): listed, and hiding it again changes nothing
+    assert_eq!(
+        ask(a).await,
+        json!({"listed": [path], "path": "", "reason": ""})
+    );
+    let again = c
+        .ok(
+            "view.hide_folder",
+            json!({"view_id": view_id, "node": a, "generation": generation, "hide": true}),
+        )
+        .await;
+    assert_eq!(again["values"]["treemap.hidden_folders"], path.as_str());
+
+    // the palette offers 「不再隐藏这个文件夹」 for it once it is selected
+    vok(&c, "view.select", json!({"view_id": view_id, "key": a})).await;
+    let on_scan = json!({"tab": "scan", "scan_id": scan_id, "view_id": view_id});
+    let check = async |id: &str| {
+        c.ok("palette.check", json!({"id": id, "context": on_scan}))
+            .await
+    };
+    let show = check("item.unhide_folder").await;
+    assert_eq!(
+        (&show["enabled"], &show["status"]),
+        (&json!(true), &json!("a"))
+    );
+    let hide = check("item.hide_folder").await;
+    assert_eq!(hide["enabled"], false);
+    assert_eq!(hide["status"], "设置里已经列出了这个文件夹");
+
+    // shown again: the entries naming it go, the others stay
+    let other = facts.root.join("deep").to_string_lossy().into_owned();
+    let both = format!("{path}\n{other}");
+    c.ok(
+        "settings.update",
+        json!({"values": {"treemap.hidden_folders": both}}),
+    )
+    .await;
+    let st = c
+        .ok(
+            "view.hide_folder",
+            json!({"view_id": view_id, "node": a, "generation": generation, "hide": false}),
+        )
+        .await;
+    assert_eq!(st["values"]["treemap.hidden_folders"], other.as_str());
+    assert_eq!(ask(a).await["path"], path.as_str());
+    assert_eq!(check("item.hide_folder").await["enabled"], true);
+    c.ok("settings.reset", json!({})).await;
     srv.shutdown();
 }

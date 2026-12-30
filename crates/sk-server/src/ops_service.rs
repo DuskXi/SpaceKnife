@@ -25,8 +25,9 @@ use sk_core::tr;
 use sk_protocol::ErrorCode;
 use sk_protocol::methods::{BasketChanged, OpsProgress};
 use sk_protocol::ops::{
-    BasketAddParams, BasketAddResult, BasketEvent, BasketExecuteParams, BasketState, BasketVolume,
-    OpCode, OpMode, OpPhase, OpProgressEvent, OpTask, PathForms, Refusal,
+    BasketAddParams, BasketAddResult, BasketEvent, BasketExecuteParams, BasketItemKind,
+    BasketState, BasketVolume, ItemFacts, OpCode, OpMode, OpPhase, OpProgressEvent, OpTask,
+    PathForms, Refusal,
 };
 use sk_store::{NodeId, Store};
 
@@ -198,11 +199,20 @@ struct Live {
 }
 
 /// The basket and the operations of this backend.
+/// An item's facts: of which state of it (`rev`, its size and files), in which language.
+type Known = ((i64, i64, i64), sk_core::i18n::Language, Option<ItemFacts>);
+
 pub struct OpsService {
     pub basket: Arc<Basket>,
     runs: Mutex<Vec<Arc<OpRun>>>,
     ids: AtomicU64,
     trash_info: Mutex<HashMap<String, (Instant, TrashStatus)>>,
+    /// [`OpsService::with_facts`], by the item's id
+    facts: Mutex<HashMap<String, Known>>,
+    /// [`OpsService::seen`], by path
+    fresh: Mutex<HashMap<String, ItemFacts>>,
+    /// [`OpsService::with_hidden`]: of which list, and by the item's id
+    hidden: Mutex<(Vec<String>, HashMap<String, i64>)>,
     dirty_at: Mutex<Option<Instant>>,
     refreshing: AtomicBool,
     locking: AtomicBool,
@@ -223,6 +233,9 @@ impl OpsService {
             runs: Mutex::new(Vec::new()),
             ids: AtomicU64::new(1),
             trash_info: Mutex::new(HashMap::new()),
+            facts: Mutex::default(),
+            fresh: Mutex::default(),
+            hidden: Mutex::default(),
             dirty_at: Mutex::new(None),
             refreshing: AtomicBool::new(false),
             locking: AtomicBool::new(false),
@@ -280,9 +293,9 @@ impl OpsService {
             .map(|i| i.volume.clone())
             .collect();
         let mut volumes = Vec::new();
+        let mut known = HashMap::new();
         for mount in mounts {
-            let (total, free) = sk_core::volume::volume_for(Path::new(&mount))
-                .map_or((0, 0), |v| (v.total, v.free));
+            let on = sk_core::volume::volume_for(Path::new(&mount)).unwrap_or_default();
             let st = self.trash(&mount);
             let note = if st.available {
                 let mut note = if st.same_volume {
@@ -303,15 +316,30 @@ impl OpsService {
             };
             volumes.push(BasketVolume {
                 freeable: freeable.get(&mount).copied().unwrap_or(0),
-                mount_point: mount,
-                total,
-                free,
+                mount_point: mount.clone(),
+                total: on.total,
+                free: on.free,
                 trash: st.available,
                 trash_note: note,
+                place: on.place,
+                service: on.service.clone(),
+                server: on.remote_path.clone(),
             });
+            known.insert(mount, on);
         }
         BasketState {
-            items: items.iter().map(BasketItem::to_protocol).collect(),
+            items: items
+                .iter()
+                .map(|i| {
+                    let online = Some((i.online_files, i.online_bytes));
+                    let volume = known.get(&i.volume);
+                    let place = sk_core::view::places::facts_of_path(&i.path, volume, online);
+                    sk_protocol::ops::BasketItem {
+                        place: (!place.is_plain()).then_some(place),
+                        ..i.to_protocol()
+                    }
+                })
+                .collect(),
             volumes,
             freeable: freeable.values().sum(),
         }
@@ -319,7 +347,118 @@ impl OpsService {
 
     pub async fn state(&self, server: &Arc<Server>) -> RpcResult<BasketState> {
         let srv = server.clone();
-        crate::compute::blocking(move || srv.ops.state_sync()).await
+        crate::compute::blocking(move || {
+            let mut state = srv.ops.state_sync();
+            srv.ops.with_facts(&srv, &mut state);
+            srv.ops.with_hidden(&srv, &mut state);
+            let name = |id: &str| {
+                let m = srv.plugins.get(id).and_then(|p| p.manifest);
+                m.map_or_else(|| id.to_owned(), |m| srv.plugin_host.name_since(id, &m))
+            };
+            let during = srv.ops.basket.during();
+            for i in &mut state.items {
+                if !i.plugin.is_empty() {
+                    i.plugin_name = name(&i.plugin);
+                } else if let Some(id) = during.get(&i.id) {
+                    i.during_name = name(id);
+                }
+            }
+            state
+        })
+        .await
+    }
+
+    /// What was just seen of an item on the disk, for the question about it: the basket says the
+    /// same, not what an older scan has.
+    pub fn seen(&self, path: &Path, facts: &ItemFacts) {
+        let mut all = self.fresh.lock();
+        if all.len() > 1000 {
+            all.clear();
+        }
+        let path = sk_store::names::printable(path.as_os_str().as_encoded_bytes());
+        all.insert(path.into_owned(), facts.clone());
+    }
+
+    /// Beside each item what SpaceKnife knows of it: all of it for what a plugin put there, for the
+    /// user's own what its rules say to keep. Kept until the item changes.
+    fn with_facts(&self, server: &Server, state: &mut BasketState) {
+        use crate::plugins::stage;
+        let lang = sk_core::i18n::language();
+        let mut kept = self.facts.lock();
+        kept.retain(|id, _| state.items.iter().any(|i| i.id == *id));
+        for i in &mut state.items {
+            if let Some((rev, l, f)) = kept.get(&i.id)
+                && (*rev, *l) == ((i.rev, i.alloc, i.files), lang)
+            {
+                i.facts = f.clone();
+                continue;
+            }
+            let dir = i.kind == BasketItemKind::Dir;
+            let scan = server.scans.lookup(&i.scan_id);
+            let own = !i.plugin.is_empty();
+            // (once: when the item changes after that, what the scan has is the newer)
+            let fresh = own.then(|| self.fresh.lock().remove(&i.path)).flatten();
+            let whole = fresh.or_else(|| {
+                let h = scan.filter(|_| own)?;
+                let node = h.store.read().find_shown(Path::new(&i.path))?;
+                Some(stage::facts(&h, node))
+            });
+            let facts = whole.or_else(|| {
+                let known = match i.kind {
+                    BasketItemKind::Group => None,
+                    _ => stage::known_at(&i.path, dir, i.alloc),
+                };
+                let some = own || known.as_ref().is_some_and(|k| k.keep);
+                some.then(|| ItemFacts {
+                    files: i.files,
+                    known,
+                    ..ItemFacts::default()
+                })
+            });
+            kept.insert(
+                i.id.clone(),
+                ((i.rev, i.alloc, i.files), lang, facts.clone()),
+            );
+            i.facts = facts;
+        }
+    }
+
+    /// Beside each item how many hidden folders are in it: the picture doesn't show that they go too.
+    /// Of an item whose scan was closed what was known then.
+    fn with_hidden(&self, server: &Server, state: &mut BasketState) {
+        let list = crate::handlers::view::hidden_list(&server.settings);
+        // each scan's (None: closed), before the lock: a scan that is busy keeps its readers waiting
+        let mut scans: HashMap<String, Option<HashMap<String, i64>>> = HashMap::new();
+        for i in &state.items {
+            scans.entry(i.scan_id.clone()).or_insert_with(|| {
+                let h = server.scans.lookup(&i.scan_id)?;
+                let nodes = h.store.read();
+                let folders = sk_core::view::hidden_folders(&nodes, &list);
+                Some(self.basket.holding(&nodes, &folders))
+            });
+        }
+        let mut last = self.hidden.lock();
+        for i in &mut state.items {
+            i.hidden = match &scans[&i.scan_id] {
+                Some(found) => found.get(&i.id).copied().unwrap_or(0),
+                None => last.1.get(&i.id).copied().unwrap_or(0),
+            };
+        }
+        let now = state.items.iter().map(|i| (i.id.clone(), i.hidden));
+        *last = (list, now.collect());
+    }
+
+    /// The settings changed: when the list of hidden folders did, what the basket says of its items.
+    pub fn follow_hidden(server: &Arc<Server>) {
+        let ops = &server.ops;
+        let list = crate::handlers::view::hidden_list(&server.settings);
+        if ops.basket.is_empty() || ops.hidden.lock().0 == list {
+            return;
+        }
+        let srv = server.clone();
+        server.rt.spawn(async move {
+            let _ = srv.ops.broadcast(&srv).await;
+        });
     }
 
     /// The basket to every session.
@@ -438,20 +577,32 @@ impl OpsService {
         if !nodes.is_empty() && members.as_ref().is_none_or(|m| !m.is_empty()) {
             let basket = self.basket.clone();
             let id = handle.id.clone();
+            let plugin = crate::tools::plugin_of(session).unwrap_or("").to_owned();
+            let plugins = server.clone();
             result = crate::compute::compute(move || {
+                // the user may have taken it away since the call came
+                if !plugin.is_empty()
+                    && let Some(no) = crate::plugins::may_not_stage(&plugins, &plugin)
+                {
+                    let no = format!("the user has not allowed {}", no.as_str());
+                    return Err(RpcError::invalid_request(no));
+                }
                 let r = handle.store.read();
                 // renumbered since the ids were read: they name other items now
                 if generation.is_some_and(|g| g != handle.store.generation()) {
                     return Err(stale_nodes());
                 }
                 basket
-                    .add(&r, &id, &nodes, members.as_deref())
+                    .add_for(&r, &id, &nodes, members.as_deref(), &plugin)
                     .map_err(|e| RpcError::invalid_params(e.to_string()))
             })
             .await??;
         }
         result.refused.splice(0..0, refused);
         let new_items = result.added.clone();
+        if !p.during.is_empty() && !session.is_internal() {
+            self.basket.chosen_during(&new_items, &p.during);
+        }
         let out = self.added(server, result).await;
         self.check_locks(server, new_items);
         out

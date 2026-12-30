@@ -159,6 +159,11 @@ identities out of pages, palette results and every frame (keys, names, branch co
 rows), which hides real differences; fixtures without ties would need hundreds of files of
 distinct block counts, and new goldens.
 
+The Rust scan keeps that order only within one slice. A slice ends after 10 ms at first, and the
+folders it had no time for come with a later one: on a busy machine a deep folder's files came after
+those of its later neighbours, and two files of equal size changed places (`scan_tree`, step 17). So
+both replayers set `SPACEKNIFE_SCAN_BUDGET_MS=60000`, and a fixture is listed in one slice.
+
 The replayer and `parity.py check` replay each scenario in the system's temp folder (a folder on
 its volume, as when recorded: the basket's volumes and trash), list the fixture folders they built
 and compare with `listing.json`:
@@ -175,6 +180,9 @@ built-in insight rule `posix-temp` (`/tmp`, `/var/tmp`, `/private/tmp`, `/privat
 fixture of the goldens is a temporary file, and `compare` gives that note as a change's reason
 ("Temporary files"). A fixture outside those paths has no reason.
 
+On Windows the temp folder may be on another NTFS drive than the recording's C: (the replayer takes
+that drive for it), as long as its path ends like the system's: `TEMP=G:\work\AppData\Local\Temp`.
+
 CI's Linux job makes an ext4 with the recording's hash seed (`mkfs.ext4 -E hash_seed=…`,
 `.github/workflows/ci.yml`), mounts it at `/tmp/sk-parity` and sets `SPACEKNIFE_PARITY_TMP` to
 it; Windows needs nothing (NTFS). On the machine the Linux goldens were recorded on (WSL's ext4)
@@ -186,7 +194,10 @@ and its volume (a basket's mount point) could not pass anywhere but there; none 
 ## Known differences
 
 `known_diffs.json` (every scenario) and a scenario's `known_diffs` list path patterns of the
-comparison (`steps/<step index>/…`; `*` within a segment, `**` any segments) with why. One with
+comparison (`steps/<step index>/…`; `*` within a segment, `**` any segments) with why. A number that
+changed by design names both values too (`"expected"`, `"actual"`): any other value is a difference
+again. The Linux goldens only compare on an ext4 like the recording's (above), so a field added to
+`compare`'s lists may pass on Windows and in a container and fail in CI. One with
 `"bug"` is a product bug found by the gate, kept visible in the status line until it is fixed.
 None is open. Those found so far are fixed, each with a test in the normal suites:
 

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
-use sk_core::filter::{FilterContext, evaluate, unix_now};
+use sk_core::filter::{FilterContext, evaluate_query, unix_now};
 use sk_core::layout::StoreSizes;
 use sk_core::layout::registry;
 use sk_core::palette::fuzzy::protocol_spans;
@@ -15,9 +15,10 @@ use sk_core::palette::paths::{self as ppaths, SearchOptions, Sizes};
 use sk_core::palette::{
     Context, Recents, ShownVisual, ViewFacts, label, match_command, registry as commands, score,
 };
+use sk_core::tr;
 use sk_core::view::{View, showable};
 use sk_protocol::EmptyResult;
-use sk_protocol::filter::Severity;
+use sk_protocol::filter::{FilterSyntax, Severity};
 use sk_protocol::methods::{
     PaletteCheck, PaletteClear, PaletteCommands, PalettePathsMethod, PalettePreviewMethod,
     PaletteQuery, PaletteRemember,
@@ -45,9 +46,12 @@ const PREVIEWS_KEPT: usize = 64;
 
 /// Filter syntax in the input (UI-W4-31): wildcards, separators, negation, comparisons, keywords,
 /// quotes, or a single leading backslash (folder mask; a double one is a UNC path).
-pub fn looks_like_filter(text: &str) -> bool {
-    text.chars().any(|c| "*?;|<>:\"".contains(c))
-        || (text.starts_with('\\') && !text.starts_with("\\\\"))
+pub fn looks_like_filter(syntax: FilterSyntax, text: &str) -> bool {
+    let signs = match syntax {
+        FilterSyntax::Skf => "*?;|<>:\"",
+        FilterSyntax::Everything => "*?|<>:\"!",
+    };
+    text.chars().any(|c| signs.contains(c)) || (text.starts_with('\\') && !text.starts_with("\\\\"))
 }
 
 fn target_of(h: Option<&ScanHandle>) -> Option<String> {
@@ -65,6 +69,11 @@ fn snapshot_count(target: Option<&str>) -> u32 {
         .count() as u32
 }
 
+/// The language filters are typed in (settings): the filter box follows and changes it.
+fn filter_syntax(server: &Server) -> FilterSyntax {
+    FilterSyntax::from_str(&server.settings.get_str("general.filter_syntax")).unwrap_or_default()
+}
+
 fn recents() -> &'static Recents {
     static R: OnceLock<Recents> = OnceLock::new();
     R.get_or_init(Recents::open_default)
@@ -75,10 +84,16 @@ fn view_of(server: &Server, session: &Session, view_id: Option<&str>) -> Option<
     (host.session_id == session.id).then(|| host.view.clone())
 }
 
-fn facts(v: &View) -> ViewFacts {
+/// `hidden`: the folders of treemap.hidden_folders as they are now (the hide / show commands).
+fn facts(v: &View, hidden: &[String]) -> ViewFacts {
     let len = v.store().len() as u32;
+    let selected = v.selected.filter(|&s| s > 0 && s < len);
     ViewFacts {
-        selected: v.selected.filter(|&s| s > 0 && s < len),
+        selected,
+        selected_hide: selected.map(|s| v.folder_hide(s, v.store().generation(), hidden)),
+        selected_name: selected.map_or_else(String::new, |s| {
+            sk_store::names::printable(v.store().read().name_bytes(s)).into_owned()
+        }),
         has_trash: v.has_trash(),
         compare: v.compare.is_some(),
         back: !v.back.is_empty(),
@@ -91,6 +106,7 @@ fn facts(v: &View) -> ViewFacts {
         show_trash: v.show_trash,
         hide_folders: v.hide_folders,
         hidden_folders: v.hidden_folder_count(),
+        filter_syntax: (!v.filter.text.is_empty()).then_some(v.filter.syntax),
     }
 }
 
@@ -136,7 +152,8 @@ fn context_of(
         .map_or(ScanSource::Scan, |h| h.source)
         .as_str()
         .to_owned();
-    ctx.view = view.as_ref().map(|v| facts(&v.lock()));
+    let hidden = super::view::hidden_list(&server.settings);
+    ctx.view = view.as_ref().map(|v| facts(&v.lock(), &hidden));
     ctx.snapshots = snapshot_count(target_of(handle.as_deref()).as_deref());
     ctx.basket = c.basket;
     ctx.visuals = registry::all_visuals()
@@ -149,6 +166,7 @@ fn context_of(
         })
         .collect();
     ctx.caps = caps;
+    ctx.filter_syntax = filter_syntax(server);
     ctx.app_version = update.current.clone();
     ctx.update_version = update
         .latest
@@ -175,6 +193,60 @@ type Ranked<'a> = (
     Vec<(usize, usize)>,
 );
 
+/// The commands of the plugins that are on, and opening each, where the query matches
+/// (docs/plugins.md, section 4). They come after the program's own and say whose they are.
+fn plugin_rows(server: &Server, q: &str, has_scan: bool) -> Vec<PaletteCommand> {
+    use sk_core::plugins::manifest::{Permission, When};
+    if !server.plugins.on() || server.plugins.code.is_err() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for p in server.plugins.list().0.iter().filter(|p| p.works()) {
+        let Some(m) = p.manifest.as_ref().filter(|m| m.has_code()) else {
+            continue;
+        };
+        let name = server.plugin_host.name_of(&p.id, m);
+        let open = tr!("打开插件「{name}」", name = name.as_str());
+        let mut row = |id: String, title: String, enabled: bool| {
+            if out.len() >= COMMANDS_SHOWN {
+                return;
+            }
+            let hit = score(q, &title);
+            if hit.is_none() && score(q, &name).is_none() {
+                return;
+            }
+            let hits = hit.map(|(_, h)| h).unwrap_or_default();
+            out.push(PaletteCommand {
+                id,
+                hits: protocol_spans(&title, &hits),
+                name: title,
+                status: if enabled {
+                    tr!("插件「{name}」", name = name.as_str())
+                } else {
+                    tr!("先打开一次扫描")
+                },
+                enabled,
+                keys: Vec::new(),
+                icon: "plugin".into(),
+                more: false,
+            });
+        };
+        row(format!("plugin:{}", p.id), open, true);
+        for c in &m.commands {
+            let id = format!("plugin:{}/{}", p.id, c.id);
+            row(id, c.title.shown(), c.when == When::Always || has_scan);
+        }
+        let quotes = m.page.as_ref().is_some_and(|x| x.quotes);
+        if quotes && crate::plugins::api::allows(p, Permission::ScanRead) {
+            let title = tr!("把选中的引用到「{name}」", name = name.as_str());
+            row(format!("quote:{}", p.id), title, has_scan);
+            let title = tr!("把整个画面引用到「{name}」", name = name.as_str());
+            row(format!("quote-view:{}", p.id), title, has_scan);
+        }
+    }
+    out
+}
+
 fn build(
     server: &Server,
     session: &Session,
@@ -185,6 +257,7 @@ fn build(
     let target = target_of(w.handle.as_deref());
     let q = params.text.trim();
     let vocab = current_vocab();
+    let syntax = filter_syntax(server);
     // the view's selection before the store: a render takes the view, then reads the store (twice);
     // the other way round, with a file change's write waiting between those reads, the palette, the
     // render and the change would each wait for another for ever
@@ -203,6 +276,7 @@ fn build(
         let r = ppaths::resolve(nodes, sizes_dyn, q);
         direct.push(PaletteDirect {
             kind: DirectKind::Path,
+            syntax,
             text: r.path,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
@@ -213,8 +287,8 @@ fn build(
             alloc: r.alloc,
             complete: r.complete,
         });
-    } else if !q.is_empty() && looks_like_filter(q) {
-        let parsed = vocab.parse(q, None);
+    } else if !q.is_empty() && looks_like_filter(syntax, q) {
+        let parsed = vocab.parse_as(syntax, q, None);
         let errors: Vec<_> = parsed
             .diagnostics
             .iter()
@@ -223,8 +297,9 @@ fn build(
             .collect();
         direct.push(PaletteDirect {
             kind: DirectKind::Filter,
+            syntax,
             text: q.to_owned(),
-            valid: parsed.normal.as_ref().is_some_and(|n| !n.is_empty()) && errors.is_empty(),
+            valid: parsed.query.as_ref().is_some_and(|q| !q.is_empty()) && errors.is_empty(),
             tokens: parsed.tokens,
             diagnostics: errors.into_iter().take(4).collect(),
             state: None,
@@ -247,6 +322,7 @@ fn build(
             kind: e.kind,
             hits: protocol_spans(&e.text, &hits),
             text: e.text.clone(),
+            syntax: e.syntax,
             tokens: Vec::new(),
             exists: true,
             node: None,
@@ -267,7 +343,7 @@ fn build(
                 _ => r.exists = false,
             }
         } else {
-            r.tokens = vocab.parse(&e.text, None).tokens;
+            r.tokens = vocab.parse_as(e.syntax, &e.text, None).tokens;
         }
         recent.push((-s, r));
     }
@@ -290,10 +366,13 @@ fn build(
             .map(|(_, _, c, h)| (c, h))
             .collect()
     };
-    let rows = chosen
+    let mut rows: Vec<PaletteCommand> = chosen
         .iter()
         .map(|(c, h)| command_row(c, &w.ctx, h))
         .collect();
+    if !q.is_empty() {
+        rows.extend(plugin_rows(server, q, w.handle.is_some()));
+    }
 
     let seed = match (selected, nodes) {
         (Some(sel), Some(n)) => Some(sel)
@@ -384,33 +463,36 @@ fn find_paths(
     }
 }
 
-type PreviewKey = (String, String, u64, usize);
+type PreviewKey = (String, FilterSyntax, String, u64, usize);
 
 fn preview(
     h: &ScanHandle,
+    syntax: FilterSyntax,
     text: &str,
     cache: &Mutex<VecDeque<(PreviewKey, PalettePreview)>>,
 ) -> PalettePreview {
     let invalid = PalettePreview {
         text: text.to_owned(),
+        syntax,
         valid: false,
         files: 0,
         alloc: 0,
         size: 0,
     };
-    let parsed = h.ctx.vocab.read().clone().parse(text, None);
-    let Some(normal) = parsed.normal.filter(|n| !n.is_empty()) else {
+    let parsed = h.ctx.vocab.read().clone().parse_as(syntax, text, None);
+    let Some(query) = parsed.query.filter(|q| !q.is_empty()) else {
         return invalid;
     };
     let nodes = h.store.read();
     let key: PreviewKey = (
         h.id.clone(),
-        normal.canonical.clone(),
+        syntax,
+        query.canonical.clone(),
         nodes.version(),
         nodes.len(),
     );
     // an age condition's result moves with the clock, a tag condition's with the tags
-    let cacheable = normal.ages.is_empty() && normal.tags.is_none() && normal.not_tags.is_empty();
+    let cacheable = !query.uses_clock() && !query.uses_tags();
     if cacheable {
         let mut c = cache.lock();
         if let Some(i) = c.iter().position(|(k, _)| *k == key) {
@@ -423,8 +505,7 @@ fn preview(
             return out;
         }
     }
-    let tags = (normal.tags.is_some() || !normal.not_tags.is_empty())
-        .then(|| h.ctx.tags.lock().bits(&nodes));
+    let tags = (query.uses_tags()).then(|| h.ctx.tags.lock().bits(&nodes));
     let ctx = FilterContext {
         now: unix_now(),
         classes: h.ctx.basis.class_map(),
@@ -432,10 +513,11 @@ fn preview(
         tags,
         names: Some(h.ctx.names.clone()),
     };
-    let res = evaluate(&nodes, &normal, &ctx);
+    let res = evaluate_query(&nodes, &query, &ctx);
     let (files, alloc, size) = res.totals(0);
     let out = PalettePreview {
         text: text.to_owned(),
+        syntax,
         valid: true,
         files,
         alloc,
@@ -529,7 +611,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             let h = call.server.scans.get(&p.scan_id)?;
             latest
                 .run(("palette.preview", call.session.id.clone()), move || {
-                    preview(&h, &p.text, &cache)
+                    preview(&h, p.syntax, &p.text, &cache)
                 })
                 .await
         }
@@ -539,7 +621,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         match p.kind {
             RecentKind::Filter => {
                 let text = p.text.trim().to_owned();
-                crate::compute::blocking(move || recents().add_filter(&text))
+                crate::compute::blocking(move || recents().add_filter(p.syntax, &text))
                     .await?
                     .map_err(io_err)?;
             }

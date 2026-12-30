@@ -274,7 +274,7 @@ async fn serve(
     let limits = crate::http::Limits {
         max_sockets: 32,
         header_timeout: Duration::from_secs(20),
-        request_timeout: Duration::from_secs(super::SCAN_WAIT_MAX as u64 + 60),
+        request_timeout: Duration::from_secs(crate::tools::SCAN_WAIT_MAX as u64 + 60),
     };
     crate::http::serve_guarded(listener, app, None, limits, shutdown).await;
     shared.close();

@@ -44,6 +44,262 @@
     {
       "path": "**/defaults/advanced.mcp_port",
       "why": "0.3.7 by design (AI assistants, docs/mcp.md): the new setting advanced.mcp_port, the port of the app's MCP server, 47330 by default."
+    },
+    {
+      "path": "**/syntax",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): which language a filter is written in: \"skf\" here, the only one 0.3.4 had. A new field of FilterParse, FilterInfo and the palette's filters."
+    },
+    {
+      "path": "**/chips",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): the conditions of an Everything-syntax expression, empty for this one. A new field of FilterParse."
+    },
+    {
+      "path": "**/filter/folders",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): the folders that match, 0 in this syntax, which counts files. A new field of FilterInfo."
+    },
+    {
+      "path": "**/values/general.filter_syntax",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): the new setting general.filter_syntax, \"skf\" by default."
+    },
+    {
+      "path": "**/defaults/general.filter_syntax",
+      "why": "0.3.8 by design (the second filter syntax, docs/filter-syntax-everything.md): the new setting's default."
+    },
+    {
+      "path": "**/values/plugins.enabled",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting plugins.enabled, the switch over all plugins, off by default."
+    },
+    {
+      "path": "**/defaults/plugins.enabled",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting's default."
+    },
+    {
+      "path": "**/values/plugins.github_proxy",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting plugins.github_proxy, the user's own proxy to GitHub for plugins, none by default."
+    },
+    {
+      "path": "**/defaults/plugins.github_proxy",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the new setting's default."
+    },
+    {
+      "path": "**/values/plugins.show_looking",
+      "why": "0.3.8 by design (plugins, docs/plugins.md, section 5.8): the new setting plugins.show_looking, whether the picture shows which folder a plugin is looking at."
+    },
+    {
+      "path": "**/defaults/plugins.show_looking",
+      "why": "0.3.8 by design (plugins, docs/plugins.md, section 5.8): the new setting's default."
+    },
+    {
+      "path": "**/targets/*/pack",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the extension pack an export template comes from, \"\" for the program's own. A new field of ExportTarget."
+    },
+    {
+      "path": "**/items/*/plugin",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): the plugin that put an item into the Delete basket, \"\" for the user. A new field of BasketItem."
+    },
+    {
+      "path": "**/items/*/plugin_name",
+      "why": "0.3.8 by design (plugins, docs/plugins.md): that plugin's name. A new field of BasketItem."
+    },
+    {
+      "path": "**/place",
+      "why": "0.3.8 by design (docs/places.md): where a drive, an item or a snapshot is when it is not (only) on this computer: \"local\" or null here. A new field of VolumeInfo, SnapshotInfo, BasketVolume, BasketItem, TreeNodeResult and TreeSummaryResult."
+    },
+    {
+      "path": "**/service",
+      "why": "0.3.8 by design (docs/places.md): the service or protocol behind a drive, \"\" for this computer's. A new field beside `place`."
+    },
+    {
+      "path": "**/server",
+      "why": "0.3.8 by design (docs/places.md): the server path of a drive, \"\" for this computer's. A new field of SnapshotInfo and BasketVolume."
+    },
+    {
+      "path": "**/synced_by",
+      "why": "0.3.8 by design (docs/places.md): the cloud service that keeps a scanned folder in sync, \"\" for none. A new field of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/method",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/phase",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/fallback",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/done",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/items",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/bytes_alloc",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/elapsed_s",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/roots/*/disk",
+      "why": "0.3.8 by design (docs/native.md 4.3): how each root of a scan is read, how far it is and on which disk. New fields of ScanRootInfo."
+    },
+    {
+      "path": "**/status/disks",
+      "why": "0.3.8 by design (docs/native.md 4.3): the load of every physical disk a scan reads, [] once it is over. A new field of ScanStatus."
+    },
+    {
+      "path": "steps/*/wait_scan/disks",
+      "why": "0.3.8 by design (docs/native.md 4.3): the load of every physical disk a scan reads, [] once it is over. A new field of ScanStatus."
+    },
+    {
+      "path": "steps/*/result/scans/*/disks",
+      "why": "0.3.8 by design (docs/native.md 4.3): the load of every physical disk a scan reads, [] once it is over. A new field of ScanStatus."
+    },
+    {
+      "path": "**/away_classes",
+      "why": "0.3.8 by design (docs/places.md): the file classes of the volumes that are not this computer's, null for none. A new field of MachineDisks."
+    },
+    {
+      "path": "**/unsupported_attrs/#len",
+      "why": "0.3.8 by design (docs/places.md): Linux lists the new attribute `cloud` among those its file systems don't record, after the ten 0.3.4 had."
+    },
+    {
+      "path": "**/diagnostics/*/expected/#len",
+      "why": "0.3.8 by design (docs/places.md): one file attribute more, `cloud` (:attr:cl), named after the others when an attribute isn't known."
+    },
+    {
+      "path": "**/skipped",
+      "why": "0.3.8 by design (docs/places.md): the folders below a node that the scan did not go into, none here. A new field of TreeSummaryResult."
+    },
+    {
+      "path": "**/items/*/facts",
+      "why": "0.3.8 by design (docs/plugins.md, section 5.4): what SpaceKnife itself found out about an item that a plugin put there, or that its rules say to keep. A new field of BasketItem."
+    },
+    {
+      "path": "**/items/*/hidden",
+      "why": "0.3.8 by design (docs/UI-SPEC.md, UI-W5-54): how many folders in an item the user has hidden from the picture. A new field of BasketItem."
+    },
+    {
+      "path": "**/items/*/during_name",
+      "why": "0.3.8 by design (docs/plugins.md, section 5.2): the plugin that had changed the picture in which the user chose an item, \"\" for none. A new field of BasketItem."
+    },
+    {
+      "path": "**/columns/top",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/top_share",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/mid",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/mid_share",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/detail",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/detail_share",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): what takes the most of a row on each level of the class tree, and its percent. A new column."
+    },
+    {
+      "path": "**/columns/place_part",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): which folder of a known place a row is. A new column (so is `place`)."
+    },
+    {
+      "path": "**/frame/class_tree",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the version of classes.tree the new columns belong to. A new field of FrameInfo."
+    },
+    {
+      "path": "**/frame/known",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the known places drawn. A new field of FrameInfo."
+    },
+    {
+      "path": "**/class_at",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): an item's class on each level. A new field of TreeNodeResult."
+    },
+    {
+      "path": "**/marks",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the known places a path leads through. A new field of TreeNodeResult and TreeSummaryResult."
+    },
+    {
+      "path": "**/levels",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the files of a folder on every level of the class tree. A new field of TreeSummaryResult."
+    },
+    {
+      "path": "**/kinds",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): the classes inside the classes. A new field of FilterVocab."
+    },
+    {
+      "path": "**/classes/*/extensions/#len",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): 121 extensions that were in no class until 0.3.8 are in one now, at the end of its list (section 1.2)."
+    },
+    {
+      "path": "**/defaults/*/extensions/#len",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): 121 extensions that were in no class until 0.3.8 are in one now, at the end of its list (section 1.2)."
+    },
+    {
+      "path": "**/root/place_part",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md): as the column place_part, for the zoom root. A new field of FrameRoot (so is `place`)."
+    },
+    {
+      "path": "**/values/classes.projects",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md, section 1.1): the new setting classes.projects, what files in project folders count as; by default what they are by themselves, output being code."
+    },
+    {
+      "path": "**/defaults/classes.projects",
+      "why": "0.3.8 by design (docs/class-tree-and-places.md, section 1.1): the new setting classes.projects, what files in project folders count as; by default what they are by themselves, output being code."
+    },
+    {
+      "path": "**/values/appearance.class_level",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.class_level, how finely the classes are told apart in the picture."
+    },
+    {
+      "path": "**/defaults/appearance.class_level",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.class_level, how finely the classes are told apart in the picture."
+    },
+    {
+      "path": "**/values/appearance.known_places",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.known_places, whether the folders the program knows are lit."
+    },
+    {
+      "path": "**/defaults/appearance.known_places",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.known_places, whether the folders the program knows are lit."
+    },
+    {
+      "path": "**/values/appearance.point_lights",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.point_lights, whether pointing at a row of a list lights its blocks."
+    },
+    {
+      "path": "**/defaults/appearance.point_lights",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.point_lights, whether pointing at a row of a list lights its blocks."
+    },
+    {
+      "path": "**/values/appearance.class_colors",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.class_colors, how the file classes are coloured."
+    },
+    {
+      "path": "**/defaults/appearance.class_colors",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.class_colors, how the file classes are coloured."
+    },
+    {
+      "path": "**/values/appearance.known_mark",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.known_mark, how the folders the program knows are marked."
+    },
+    {
+      "path": "**/defaults/appearance.known_mark",
+      "why": "0.3.8 by design (docs/visuals.md): the new setting appearance.known_mark, how the folders the program knows are marked."
     }
   ]
 }

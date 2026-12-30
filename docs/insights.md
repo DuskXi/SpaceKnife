@@ -13,6 +13,7 @@
 |---|---|---|
 | 内置规则 | 安装包内的 `spaceknife/insights/builtin.toml` | 随版本更新，不要修改 |
 | 用户规则 | 配置目录下的 `insights/*.toml`（`spaceknife.insights.user_rules_dir()`；设置了 `SPACEKNIFE_HOME` 时在 `$SPACEKNIFE_HOME/config/insights/`） | 按文件名顺序加载，后加载的优先 |
+| 扩展包 | 安装了的插件（[plugins.md](plugins.md) 第 3 节），总开关和它自己的开关都开着时 | 上面两种都不认得的地方才问它；带着扩展包的名字（`Insight.pack`），`cleanup` 只能是 `review` 或 `keep` |
 
 - **按 id 覆盖**：用户规则与内置规则 id 相同时，整条替换内置规则（不是逐字段合并）。
 - **禁用**：写一条只有 `id` 和 `enabled = false` 的规则，就去掉了同 id 的内置规则（或前面文件里的规则）。
@@ -46,7 +47,7 @@ i18n.en.title = "Steam game"     # 可选：其他语言的文案
 | `id` | 字符串 | 必填 | 规则标识，用于覆盖与禁用；也是界面「了解如何安全回收」帮助条目的键 |
 | `kind` | 字符串 | 必填 | 分类：`app` 应用数据、`cache` 缓存、`build` 开发依赖与构建输出、`vm` 虚拟机与容器、`chat` 聊天数据、`game` 游戏、`system` 系统文件 |
 | `title` | 字符串 | 必填 | 标题 |
-| `reason` | 字符串 | 必填 | 说明：它是什么，能不能删，怎样安全地清理 |
+| `reason` | 字符串 | 必填 | 说明：它是什么，删掉会丢什么、怎么找回来，怎样清理 |
 | `note` | 字符串 | `title` | 名称后的灰色短注，越短越好（2–6 个字） |
 | `app` | 字符串 | 空 | 所属应用 |
 | `cleanup` | 字符串 | `review` | `safe` 可以直接删除（会自动重建或重新下载）；`tool` 用应用自己的功能或命令清理；`review` 含有个人数据或名字不确定，确认后再删；`keep` 系统或应用必需，不要手动删除 |
@@ -154,7 +155,7 @@ i18n.zh-tw.title = "Steam 遊戲"
 
 ## 6. 写规则的建议
 
-- `reason` 说三件事：它是什么；直接删除会怎样；推荐的清理方式。语气中性、陈述事实，不吓唬人，也不鼓动删除。
+- `reason` 说三件事：它是什么；直接删除会怎样；推荐的清理方式。语气中性、陈述事实，不吓唬人，也不鼓动删除。**不写「删除是安全的」「放心」**：规则只认名字和位置，担保不了；写会丢什么、「一般会重新生成」、要不要重新下载（内置规则有测试查这几个词，中英文都查）。
 - 名字通用的目录（`build`、`target`、`dist`）用负的优先级，并在 `reason` 里提醒确认；用 `exclude` 排除系统与应用安装目录。
 - 归某个应用所有的整个目录（虚拟机、游戏、聊天数据）用 5，免得里面的 `node_modules`、`build` 被误判成可删的开发产物。
 - 优先写较长的字面路径（`AppData/Local/Docker`），少用以通配符结尾的短模式：每个模式都按它最有辨识度的字面部分建索引（最后一段名称、上级名称、扩展名或名称前缀），完全没有字面部分的模式每次查询都要测试，会拖慢速度。
@@ -190,6 +191,8 @@ pub fn match_node(nodes: &Nodes, node: NodeId, lang: Option<&str>) -> Option<Ins
 pub fn compile_rules(sources: &[(String, String)], host: Option<&str>, problems: Vec<RuleProblem>)
     -> Result<RuleSet, InsightsError>                                  // 从内存中的 TOML 文本构建
 pub fn user_rules_dir() -> PathBuf
+pub fn parse_pack(id: &str, text: &str, source: &str) -> (Vec<Rule>, Vec<RuleProblem>) // 扩展包的一个规则文件，比用户的严；几个文件合起来再过 pack_too_many
+pub fn set_packs(packs: Vec<Pack>)                                     // 正在用的扩展包；模块级函数在主规则集之后问它们
 pub struct RuleSet // rules(), get(id), match_path / match_many / match_node（同上）
 ```
 

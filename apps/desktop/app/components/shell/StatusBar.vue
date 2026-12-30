@@ -3,11 +3,15 @@
 import { computed } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
+import PlaceMark from "@/components/ui/PlaceMark.vue";
 import { fmtDuration, fmtInt, fmtSize } from "@/lib/format";
-import { byLang, t } from "@/lib/i18n";
-import { activeTip, levelName, levelText, scanPercent } from "@/lib/scanProgress";
+import { t } from "@/lib/i18n";
+import { rootMark } from "@/lib/places";
+import { activeTip, levelName, levelText, methodText, scanPercent } from "@/lib/scanProgress";
 import { LEVEL_CAP, monitorText } from "@/lib/statusBar";
 import { continueScan, updateSettings } from "@/state/actions";
+import { endOf } from "@/state/pluginLook";
+import { launchPlugin, pluginInSight } from "@/state/plugins";
 import { activeTab, type LoadLevel, set, setting, startFormOf, toast, toggleLog, useApp } from "@/state/store";
 
 const tab = useApp((s) => activeTab(s));
@@ -24,6 +28,8 @@ const vol = computed(() => {
   const formVolume = f ? volumes.value.find((v) => v.mount_point === (f.path.trim() ? f.check?.items.find((i) => i.volume)?.volume : f.picked)) : undefined;
   return scan.value?.roots[0]?.volume ?? formVolume ?? volumes.value.find((v) => v.is_system) ?? volumes.value[0];
 });
+// where the drive is, when it is not this computer's; or who keeps the scanned folder in sync
+const place = computed(() => rootMark(scan.value?.roots[0] ?? { volume: vol.value }));
 const io = computed(() => {
   const s = scan.value;
   return s && (s.state === "scanning" || s.state === "queued") ? s.io : null;
@@ -31,6 +37,14 @@ const io = computed(() => {
 const load = computed<LoadLevel>(() => (form.value ? form.value.load : "balanced"));
 // 「均衡 ≤70%」, 「安静 ≤35%」; 极速, 空闲 and 自定义 without a percentage
 const levelLabel = computed(() => (load.value === "balanced" || load.value === "quiet" ? `${levelName(load.value)} ≤${LEVEL_CAP[load.value]}%` : levelName(load.value)));
+const plugin = useApp((s) => s.plugin);
+const pluginSeen = useApp((s) => pluginInSight(s));
+/** where it is looking, wherever the picture is */
+const look = useApp((s) => (setting(s, "plugins.show_looking", true) ? s.looking : null));
+const looking = computed(() => {
+  const paths = look.value?.places.map((p) => p.path || t("整个扫描"));
+  return paths?.length ? { name: look.value!.name, short: paths.length > 1 ? t("{path} 等 {n} 处", { path: endOf(paths[0]!), n: paths.length }) : endOf(paths[0]!), all: paths.join("\n") } : null;
+});
 const cap = computed(() => {
   const x = io.value;
   return x ? (x.level === "max" || x.level === "idle" ? 0 : x.limit) : LEVEL_CAP[load.value];
@@ -73,8 +87,7 @@ function toggleMonitor(): void {
         <span class="accent">
           <Icon name="bolt" :size="14" />
         </span>
-        <!-- 「快照」 here is the one snapshot the tab shows (elsewhere the same word names the snapshots, plural) -->
-        <span class="strong">{{ scan.source === "snapshot" ? byLang("快照", "Snapshot") : scan.method === "mft" ? t("MFT 快速扫描") : t("硬扫描") }}</span>
+        <span class="strong">{{ methodText(scan) }}</span>
         <span>·</span>
         <span>{{ t("{n} 项", { n: fmtInt(scan.items) }) }}</span>
         <span>·</span>
@@ -114,7 +127,17 @@ function toggleMonitor(): void {
         <span class="meter-mark" :style="{ left: `${cap}%` }" />
       </span>
     </button>
+    <template v-if="plugin">
+      <span class="status-sep" />
+      <button class="status-item" :title="!pluginSeen ? t('显示插件') : plugin.at === 'tab' ? plugin.name : t('显示详情栏，插件继续运行')" @click="launchPlugin(plugin.id)">
+        <Icon name="plugin" :size="14" />
+        <span :class="{ strong: pluginSeen }">{{ plugin.name }}</span>
+        <span v-if="plugin.phase === 'silent'" class="warn-text">{{ t("没有响应") }}</span>
+        <span v-else-if="looking" class="status-look" :title="looking.all">{{ t("插件「{name}」正在看 {what}", { name: looking.name, what: looking.short }) }}</span>
+      </button>
+    </template>
     <span class="flex" />
+    <span v-if="place" class="status-item status-place"><PlaceMark :mark="place" :size="14" /></span>
     <button
       v-if="vol"
       class="status-item"

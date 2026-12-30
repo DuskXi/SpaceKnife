@@ -7,14 +7,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-use sk_core::monitor::pipeline::UsnRead;
+use sk_core::monitor::pipeline::{ASK_FILES, ASK_SHARE, UsnRead};
 use sk_core::monitor::pipeline::{MonitorHooks, MonitorOptions, ScanMonitor, UsnSource};
+#[cfg(windows)]
+use sk_core::monitor::win::RdcwWatcher;
 use sk_core::monitor::{Change, ChangeKind, Sink, WatchState, WatchStatus, Watcher};
 use sk_core::scan::{ScanOptions, Scanner};
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 use sk_protocol::scan::MonitorState;
 use sk_store::testing::{build_disk_tree, check_invariants, facts};
+#[cfg(windows)]
+use sk_store::testing::{dirs_and_files, named_batch};
 use sk_store::{Flags, NodeId, Store};
+#[cfg(windows)]
+use sk_store::{Kind, mutate, mutate::COMPACT_MIN};
 
 fn scanned(roots: &[&Path]) -> Scanner {
     let roots: Vec<String> = roots
@@ -449,6 +455,65 @@ fn storm_rescans_quietly() {
     check_invariants(&s.store().read()).unwrap();
 }
 
+/// Names of a file that come and go while the tree is monitored: always counted once, by the name
+/// a fresh scan would count.
+#[test]
+fn hard_links_stay_counted_once_while_files_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let known = |v: sk_core::volume::VolumeInfo| {
+        !v.is_remote && matches!(v.fs_type.as_str(), "NTFS" | "ReFS")
+    };
+    if cfg!(windows) && !sk_core::volume::volume_for(tmp.path()).is_ok_and(known) {
+        return; // no usable file ids in its listings
+    }
+    let root = tmp.path().join("root");
+    for d in ["cache", "env", "other"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let write = |p: &str, n: usize| std::fs::write(root.join(p), vec![b'x'; n]).unwrap();
+    let link = |a: &str, b: &str| std::fs::hard_link(root.join(a), root.join(b)).unwrap();
+    write("cache/big", 100_000);
+    write("cache/small", 20_000);
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Recorder::default();
+    let mut check = |folders: &[&str], what: &str| {
+        for f in folders {
+            mon.handle().relist(&root.join(f));
+        }
+        mon.step(&mut hooks);
+        check_invariants(&s.store().read()).unwrap();
+        assert!(same_as_disk(s.store(), &[&root]), "{what}");
+    };
+    // an environment made of links to the cache adds nothing
+    link("cache/big", "env/big");
+    link("cache/small", "env/small");
+    check(&["env"], "new names");
+    // a new folder of them neither
+    std::fs::create_dir(root.join("other/new")).unwrap();
+    link("cache/big", "other/new/big");
+    check(&["other"], "new names in a new folder");
+    // the counted name goes: another one counts, the space is still taken
+    std::fs::remove_file(root.join("cache/big")).unwrap();
+    check(&["cache"], "the counted name removed");
+    // a name that did not count is saved as a new file
+    write("env/tmp", 50_000);
+    std::fs::rename(root.join("env/tmp"), root.join("env/small")).unwrap();
+    check(&["env", "cache"], "a name that is a new file now");
+    // moved from folder to folder
+    std::fs::rename(root.join("other/new/big"), root.join("cache/big")).unwrap();
+    check(&["other/new", "cache"], "a name moved");
+    // a whole folder with the counted names
+    link("env/small", "other/small");
+    check(&["other"], "one more name");
+    std::fs::remove_dir_all(root.join("env")).unwrap();
+    check(&["."], "a folder with counted names removed");
+    drop(check);
+    // files whose size did not change anything did not flash by it either
+    let flashes = hooks.flashes.lock().unwrap();
+    assert!(flashes[0].values().all(|&d| d == 0), "{:?}", flashes[0]);
+}
+
 /// A monitor without watchers whose dirty subtrees wait at most `dirty_max_wait`.
 fn monitor_waiting(s: &Scanner, dirty_max_wait: Duration) -> ScanMonitor {
     let mut m = ScanMonitor::new(
@@ -751,6 +816,274 @@ fn sizes_follow_the_hard_scan_rule() {
     });
 }
 
+/// A volume that refuses the extended change information (ReFS, network shares) reports that a
+/// file changed, without its numbers: the file is asked. Forced here, so that it is tested on
+/// NTFS too.
+#[cfg(windows)]
+#[test]
+fn modified_files_reach_the_tree_without_extended_information() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = ScanMonitor::new(
+        s.store().clone(),
+        s.roots(),
+        s.root_options(),
+        MonitorOptions {
+            coalesce: Duration::from_millis(50),
+            ..Default::default()
+        },
+    );
+    mon.start_with(&mut |r| {
+        let w = RdcwWatcher::new(Path::new(&r.path), None);
+        w.use_extended
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        Box::new(w)
+    });
+    let mut hooks = Recorder::default();
+    let end = Instant::now() + Duration::from_secs(10);
+    while mon.status().state != MonitorState::Running {
+        assert!(Instant::now() < end, "{:?}", mon.status());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut follows = |what: &str| {
+        eprintln!("{what}");
+        let store = s.store().clone();
+        let r2 = root.clone();
+        until(&mut mon, &mut hooks, 10, move || {
+            same_as_disk(&store, &[&r2])
+        });
+        check_invariants(&s.store().read()).unwrap();
+    };
+    let items = s.progress().items;
+    let one = root.join("a/one.bin");
+    std::fs::write(&one, vec![b'g'; 101_000]).unwrap();
+    follows("written over, with another size");
+    {
+        let mut f = std::fs::OpenOptions::new().append(true).open(&one).unwrap();
+        f.write_all(&[b'h'; 50_000]).unwrap();
+    }
+    follows("appended to");
+    let f = std::fs::OpenOptions::new().write(true).open(&one).unwrap();
+    f.set_len(10).unwrap();
+    drop(f);
+    follows("cut short");
+    let f = std::fs::OpenOptions::new().write(true).open(&one).unwrap();
+    f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        .unwrap();
+    drop(f);
+    follows("only its time");
+    // sizes the file system keeps in the file's record, whole clusters, and in between
+    for size in [0, 1, 600, 900, 4096, 4097, 70_000] {
+        std::fs::write(&one, vec![b'i'; size]).unwrap();
+        follows(&format!("{size} bytes"));
+    }
+    assert_eq!(s.progress().items, items);
+    assert!(mon.status().changes >= 3, "{:?}", mon.status());
+}
+
+/// Changes without numbers, as [`modified_files_reach_the_tree_without_extended_information`].
+#[cfg(windows)]
+fn modified(files: &[PathBuf]) -> Vec<Change> {
+    files
+        .iter()
+        .map(|f| Change::new(ChangeKind::Modified, f, None))
+        .collect()
+}
+
+/// One file of a folder is asked for its numbers: its row stays where it is, whatever else the
+/// folder holds. A folder that says it changed has other events for what changed in it.
+#[cfg(windows)]
+#[test]
+fn a_file_changed_without_numbers_is_updated_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Told::default();
+    let (a, one) = (root.join("a"), root.join("a/one.bin"));
+    let (row, rows) = (node(&s, &one), s.store().len());
+    std::fs::write(&one, vec![b'g'; 101_000]).unwrap();
+    mon.handle().push(modified(&[one.clone(), a]));
+    mon.step(&mut hooks);
+    assert_eq!(hooks.0, ["applied"]);
+    assert!(same_as_disk(s.store(), &[&root]));
+    // written again without taking more space: nothing to draw
+    std::fs::write(&one, vec![b'h'; 101_000]).unwrap();
+    mon.handle().push(modified(std::slice::from_ref(&one)));
+    mon.step(&mut hooks);
+    assert_eq!(hooks.0, ["applied"]);
+    assert_eq!((node(&s, &one), s.store().len()), (row, rows));
+    // gone meanwhile: its folder is listed
+    std::fs::remove_file(&one).unwrap();
+    mon.handle().push(modified(&[one]));
+    mon.step(&mut hooks);
+    assert!(same_as_disk(s.store(), &[&root]));
+    check_invariants(&s.store().read()).unwrap();
+}
+
+/// A file somebody goes on writing to: its folder's listing has the new size only once the file
+/// is flushed or closed, the file itself has it at once.
+#[cfg(windows)]
+#[test]
+fn a_file_that_stays_open_is_followed() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Recorder::default();
+    let log = root.join("a/one.bin");
+    let row = node(&s, &log);
+    let mut size = s.store().read().size(row);
+    let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    for _ in 0..3 {
+        f.write_all(&[b'l'; 50_000]).unwrap();
+        size += 50_000;
+        mon.handle().push(modified(std::slice::from_ref(&log)));
+        mon.step(&mut hooks);
+        assert_eq!(s.store().read().size(row), size);
+    }
+    drop(f);
+    mon.handle().push(modified(&[log]));
+    mon.step(&mut hooks);
+    assert!(same_as_disk(s.store(), &[&root]));
+}
+
+/// A few changed files are asked, more only in a large folder; otherwise it is listed once.
+#[cfg(windows)]
+#[test]
+fn many_files_changed_without_numbers_are_one_listing() {
+    let many = ASK_FILES + 1;
+    for (entries, cases) in [
+        (many, [(ASK_FILES, false), (many, true)]),
+        (many * ASK_SHARE, [(many, false), (many + 1, true)]),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let files: Vec<PathBuf> = (0..entries)
+            .map(|i| root.join(format!("{i}.bin")))
+            .collect();
+        for f in &files {
+            std::fs::write(f, b"").unwrap();
+        }
+        let s = scanned(&[&root]);
+        let mut mon = monitor(&s, false, None);
+        let mut hooks = Recorder::default();
+        for (count, listed) in cases {
+            let rows = s.store().len();
+            for f in &files[..count] {
+                std::fs::write(f, vec![b'x'; 1000 * count]).unwrap();
+            }
+            mon.handle().push(modified(&files[..count]));
+            mon.step(&mut hooks);
+            assert!(same_as_disk(s.store(), &[&root]), "{count} of {entries}");
+            assert_eq!(s.store().len() > rows, listed, "{count} of {entries}");
+        }
+        check_invariants(&s.store().read()).unwrap();
+    }
+}
+
+/// What a compressed file occupies is its folder's listing to tell.
+#[cfg(windows)]
+#[test]
+fn a_compressed_file_changed_without_numbers_is_right_too() {
+    use std::os::windows::fs::MetadataExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    let file = root.join("a").join("one.bin");
+    let done = std::process::Command::new("compact")
+        .args(["/c", "/q"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    if std::fs::metadata(&file).unwrap().file_attributes() & 0x800 == 0 {
+        eprintln!("skipped: no compression here ({done:?})");
+        return;
+    }
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Recorder::default();
+    std::fs::write(&file, vec![b'c'; 1_000_000]).unwrap();
+    mon.handle().push(modified(&[file]));
+    mon.step(&mut hooks);
+    assert!(same_as_disk(s.store(), &[&root]));
+}
+
+/// Too many folders in one batch are a storm, as for any other change.
+#[cfg(windows)]
+#[test]
+fn many_modified_files_without_numbers_are_a_storm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    // folders the tree does not know: what counts is how many the batch names
+    let files: Vec<PathBuf> = (0..2001).map(|i| root.join(format!("{i}/f"))).collect();
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Recorder::default();
+    mon.handle().push(modified(&files));
+    mon.step(&mut hooks);
+    assert_eq!(hooks.messages.lock().unwrap().len(), 1);
+}
+
+/// What the pipeline told the views, in order.
+#[cfg(windows)]
+#[derive(Default)]
+struct Told(Vec<&'static str>);
+
+#[cfg(windows)]
+impl MonitorHooks for Told {
+    fn remapped(&mut self, _: &sk_store::Nodes, _: &sk_core::monitor::pipeline::IdRemap) {
+        self.0.push("remapped");
+    }
+    fn compacted(&mut self, _: &sk_store::Nodes, _: &[i32]) {
+        self.0.push("compacted");
+    }
+    fn applied(&mut self, _: &HashMap<NodeId, i64>) {
+        self.0.push("applied");
+    }
+}
+
+/// A folder listed again moves its rows: the views get a frame with the new ids, and the old rows
+/// are cleared away, although no size changed.
+#[cfg(windows)]
+#[test]
+fn a_listing_that_changes_no_size_is_seen_and_cleaned_up_after() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    std::fs::create_dir(root.join("busy")).unwrap();
+    std::fs::write(root.join("busy/db"), b"").unwrap();
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Told::default();
+    let written = vec![Change::new(ChangeKind::Dir, root.join("busy"), Some(true))];
+    let old = node(&s, &root.join("busy/db"));
+    mon.handle().push(written.clone());
+    mon.step(&mut hooks);
+    assert_ne!(node(&s, &root.join("busy/db")), old);
+    assert_eq!(hooks.0, ["remapped", "applied"]);
+    {
+        // what many listings leave behind: rows of a large folder that is back to its one file
+        let busy = node(&s, &root.join("busy"));
+        let mut w = s.store().write();
+        let many = dirs_and_files("old", 0, COMPACT_MIN);
+        mutate::relist(&mut w, busy, &many).unwrap();
+        let one = named_batch(&["db"], &[Kind::File], &[0], &[]);
+        mutate::relist(&mut w, busy, &one).unwrap();
+        assert!(mutate::needs_compaction(&w));
+    }
+    hooks.0.clear();
+    mon.handle().push(written);
+    mon.step(&mut hooks);
+    assert_eq!(hooks.0, ["remapped", "applied", "compacted", "applied"]);
+    assert_eq!(mon.status().changes, 0);
+    assert_eq!(mutate::gone_count(&s.store().read()), 0);
+    assert!(same_as_disk(s.store(), &[&root]));
+    check_invariants(&s.store().read()).unwrap();
+}
+
 #[cfg(windows)]
 #[test]
 fn overflow_replays_the_usn_journal() {
@@ -812,4 +1145,58 @@ fn overflow_replays_the_usn_journal() {
         count = 1usize
     );
     assert!(messages.contains(&replay), "{messages:?}");
+}
+
+/// A scan of two roots, one read from elsewhere: what changes there meanwhile is not in the tree
+/// that comes in, so it waits for it; the other root's changes don't wait.
+#[test]
+fn changes_in_a_root_read_elsewhere_wait_for_its_tree() {
+    struct Away(Arc<Scanner>);
+    impl MonitorHooks for Away {
+        fn scan_running(&self) -> bool {
+            !self.0.taken_roots().is_empty()
+        }
+        fn roots_read_elsewhere(&self) -> Vec<usize> {
+            self.0.taken_roots()
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let roots: Vec<PathBuf> = ["one", "two"]
+        .iter()
+        .map(|n| {
+            let r = tmp.path().join(n);
+            std::fs::create_dir_all(r.join("sub")).unwrap();
+            std::fs::write(r.join("sub/first.bin"), vec![1u8; 9000]).unwrap();
+            r
+        })
+        .collect();
+    let read_early = scanned(&[&roots[1]]).store().clone();
+    let names: Vec<String> = roots
+        .iter()
+        .map(|r| r.to_string_lossy().into_owned())
+        .collect();
+    let s = Arc::new(Scanner::new(&names, ScanOptions::default()).unwrap());
+    assert!(s.take_root(1));
+    let mut mon = monitor(&s, true, None);
+    let mut hooks = Away(s.clone());
+    let s2 = s.clone();
+    let running = std::thread::spawn(move || s2.run(None, Duration::from_millis(50)));
+    until(&mut mon, &mut hooks, 20, || s.root_progress()[0].done);
+    for r in &roots {
+        std::fs::write(r.join("sub/second.bin"), vec![2u8; 50_000]).unwrap();
+    }
+    let has = |r: &Path| {
+        s.store()
+            .read()
+            .find_path(&r.join("sub/second.bin"))
+            .is_some()
+    };
+    until(&mut mon, &mut hooks, 20, || has(&roots[0]));
+    assert!(!has(&roots[1]));
+    s.graft_root(1, read_early).unwrap();
+    running.join().unwrap();
+    until(&mut mon, &mut hooks, 20, || has(&roots[1]));
+    let all: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+    assert!(same_as_disk(s.store(), &all));
+    mon.stop();
 }

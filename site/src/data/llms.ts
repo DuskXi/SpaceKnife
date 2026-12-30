@@ -52,6 +52,7 @@ const DOCS = [
   `- [README (English)](${BLOB}/README.md)`,
   `- [README（简体中文）](${BLOB}/README.zh-CN.md)`,
   `- [Filter syntax (Chinese)](${BLOB}/docs/filter-syntax.md)`,
+  `- [Filter syntax compatible with Everything (Chinese)](${BLOB}/docs/filter-syntax-everything.md)`,
   `- [Packaging and installers (Chinese)](${BLOB}/docs/packaging.md)`,
   `- [License (MIT)](${BLOB}/LICENSE)`,
 ];

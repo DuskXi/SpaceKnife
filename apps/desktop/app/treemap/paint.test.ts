@@ -8,7 +8,7 @@ import type { Column } from "@/protocol/rpc";
 import { branchFill } from "@/visual/colors";
 import { frameInfo } from "@/visual/testing/fixtures";
 
-import { decodeDraw, type DrawFrame, Flag, Kind, Label } from "./frame";
+import { decodeDraw, type DrawFrame, DStat, Flag, Kind, Label } from "./frame";
 import { fillOf, labelColors, paint, type PaintOptions, Pattern, type RGBA, rgba, STRIDE } from "./paint";
 
 const T = tokens.treemap;
@@ -49,6 +49,9 @@ interface Row {
   tone?: number;
   branch?: number;
   name?: string;
+  /** a comparison's */
+  delta?: bigint;
+  dstat?: number;
 }
 
 const INFO: FrameInfo = frameInfo({ breadcrumb: [], height: 300, layout_ms: 0, scanned: 0, width: 300 });
@@ -81,6 +84,9 @@ function frameOf(rows: Row[]): DrawFrame {
     tone: Uint8Array.from(rows, (r) => r.tone ?? 0),
     branch: Uint8Array.from(rows, (r) => r.branch ?? 0),
     name_len: Uint32Array.from(enc, (b) => b.length),
+    ...(rows.some((r) => r.dstat != null)
+      ? { delta: BigInt64Array.from(rows, (r) => r.delta ?? 0n), dstat: Uint8Array.from(rows, (r) => r.dstat ?? 0) }
+      : null),
   };
   return decodeDraw(
     { header: { stream: "view:v1", seq: 1, final: true, layout: "drawlist.v1", count: rows.length, columns: {} }, columns, blobs: { names } },
@@ -427,7 +433,7 @@ describe("paint", () => {
 
   it("places tag dots on tagged blocks big enough to carry them", () => {
     const p = paint(frameOf(rows), opts);
-    expect(p.tags).toEqual([{ x: 2 + 150 - 18, y: 24, tag: 1, alpha: 1 }]);
+    expect(p.tags).toEqual([{ x: 2 + 150 - 18, y: 24, tag: 1, alpha: 1, row: 1 }]);
     const tiny = frameOf([{ kind: Kind.FILE, rect: [0, 0, 20, 20], tag: 3 }]);
     expect(paint(tiny, opts).tags).toEqual([]);
   });
@@ -482,5 +488,44 @@ describe("paint", () => {
     const p = paint(many, opts);
     expect(p.count).toBe(100);
     expect(Array.from(slot(p, 99).subarray(0, 4))).toEqual([297, 0, 3, 3]);
+  });
+});
+
+// ------------------------------------------------------------------ what moved in a comparison
+
+describe("what moved (UI-W6-44)", () => {
+  const rect: [number, number, number, number] = [0, 0, 100, 80];
+  const label = Label.NAME | Label.SIZE;
+  const row = (r: Partial<Row>): Row => ({ kind: Kind.FILE, rect, label, name: "x", size: 500n, ...r });
+  const f = frameOf([
+    row({ delta: -500n, dstat: DStat.MOVED_OUT }),
+    row({ delta: 500n, dstat: DStat.MOVED_IN }),
+    row({ delta: 0n, dstat: DStat.MOSTLY_MOVED, kind: Kind.COLLAPSED }),
+    row({ delta: 500n, dstat: DStat.NEW }),
+    row({ delta: 500n, dstat: DStat.MOVED_IN, kind: Kind.SMALL, count: 7 }),
+  ]);
+  const o: PaintOptions = {
+    dpr: 1,
+    colorMode: "class",
+    classIds: [],
+    hovered: -1,
+    scanning: false,
+    formatSize: (n) => `${n}`,
+    formatInt: (n) => `${n}`,
+    diff: { tiers: [100, 1000, 10_000], formatDelta: (n) => `${n > 0 ? "+" : ""}${n}` },
+  };
+  const p = paint(f, o);
+  const at = (i: number) => p.instances.subarray(i * STRIDE, (i + 1) * STRIDE);
+
+  it("fills both ends alike, with stripes, and new items as before", () => {
+    const fills = [0, 1, 2, 3, 4].map((i) => Array.from(at(i).subarray(4, 8)));
+    const moved = rgba(T.diff.move[1]);
+    for (const i of [0, 1, 2, 4]) expectRGBA(fills[i]!, moved);
+    expectRGBA(fills[3]!, rgba(T.diff.grow[1]));
+  });
+
+  it("badges the two ends and says how much moved inside a folder", () => {
+    expect(p.tags.map((t) => t.badge)).toEqual(["away", "here", "new", "here"]);
+    expect(p.texts.filter((t) => t.font.includes("Mono")).map((t) => t.text)).toEqual(["-500", "+500", "500", "+500", "+500"]);
   });
 });

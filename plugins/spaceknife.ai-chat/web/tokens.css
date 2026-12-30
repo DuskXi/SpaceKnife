@@ -1,0 +1,80 @@
+/* The colours, sizes and fonts of the program (its /_sk/v1.css), and what stands in for one it doesn't
+   give. The rest is mixed from these, so it follows them. */
+:root {
+  color-scheme: light;
+  --bg: var(--sk-bg, #F4F6FA);
+  --surface: var(--sk-surface, #FFFFFF);
+  --text: var(--sk-text, #161920);
+  --muted: var(--sk-text-muted, #575C68);
+  --border: var(--sk-border, #CDD0D7);
+  --accent: var(--sk-accent, #424AC6);
+  --on-accent: var(--sk-on-accent, #FFFFFF);
+  /* the classes of files, as in the program's map (design/tokens) */
+  --class-video: #E07A1F;
+  --class-image: #2F8FDB;
+  --class-audio: #9B4586;
+  --class-archive: #D8B837;
+  --class-exec: #1FAE8A;
+  --class-doc: #505DC6;
+  --class-game: #BE1022;
+  --class-code: #95ABD7;
+  --class-data: #4CD39F;
+  --class-other: #AEBAD2; /* (a little darker than in the map, where blocks have edges) */
+  /* how long ago something was changed, as in the map (design/tokens, treemap.time) */
+  --age-0: #7FE0C9;
+  --age-1: #3FB39A;
+  --age-2: #258672;
+  --age-3: #1C5F53;
+  --age-4: #173F39;
+  /* what has no colour of its own in the program: one after the other */
+  --cat-1: #257DE0;
+  --cat-2: #F47230;
+  --cat-3: #00B894;
+  --cat-4: #F2A600;
+  --cat-5: #EE7FAC;
+  --cat-6: #008A17;
+  --danger: var(--sk-danger, #A9212C);
+  --warning: var(--sk-warning, #845D00);
+  --success: var(--sk-success, #006D3D);
+  --radius: var(--sk-radius, 6px);
+  --font: var(--sk-font, system-ui, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif);
+  /* (names before the generic ones: where WebKitGTK takes a variable font for those, lines have no height
+     and what stands in them can't be clicked) */
+  --mono: var(--sk-font-mono, ui-monospace, "Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", monospace);
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--sk-bg, #0E1013);
+  --surface: var(--sk-surface, #14161B);
+  --text: var(--sk-text, #F1F2F5);
+  --muted: var(--sk-text-muted, #8F95A2);
+  --border: var(--sk-border, #2A2E37);
+  --accent: var(--sk-accent, #8B9CFF);
+  --on-accent: var(--sk-on-accent, #0B0C10);
+  --class-archive: #E5C547;
+  --class-code: #B7CBF3;
+  --class-data: #7BE8B9;
+  --class-other: #626B7F;
+  /* (the two oldest a little lighter than in the map, where they are large blocks with an edge) */
+  --age-3: #24786A;
+  --age-4: #1F574E;
+  --cat-1: #338CED;
+  --cat-2: #E76624;
+  --cat-3: #00A888;
+  --cat-4: #D28E05;
+  --cat-5: #E24D8B;
+  --cat-6: #0AAC23;
+  --danger: var(--sk-danger, #FF6B6B);
+  --warning: var(--sk-warning, #F5C542);
+  --success: var(--sk-success, #3FCB80);
+}
+:root, [data-theme="dark"] {
+  --soft: color-mix(in srgb, var(--text) 82%, var(--bg));
+  --off: color-mix(in srgb, var(--text) 40%, var(--bg));
+  --line: color-mix(in srgb, var(--border) 65%, var(--bg));
+  --rest: color-mix(in srgb, var(--text) 32%, var(--surface));
+  --free: var(--surface);
+  --sunken: color-mix(in srgb, var(--text) 6%, var(--bg));
+  --hover: color-mix(in srgb, var(--text) 8%, var(--bg));
+  --active: color-mix(in srgb, var(--text) 13%, var(--bg));
+}

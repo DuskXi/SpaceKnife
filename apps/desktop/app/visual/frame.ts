@@ -4,13 +4,33 @@
 import type { FrameInfo } from "@/protocol/generated";
 import type { BinaryFrame } from "@/protocol/rpc";
 
-import type { PolarFrame, RectFrame, VisualFrame } from "./types";
+import type { PolarFrame, RectFrame, RowKinds, VisualFrame } from "./types";
 
 export const Kind = { FILE: 0, FOLDER: 1, COLLAPSED: 2, PENDING: 3, SMALL: 4, MORE: 5, FREE: 6, UNKNOWN: 7 } as const;
 /** RADIAL only in polar.v1: the label runs along the radius */
 export const Label = { NAME: 1, SIZE: 2, BIG: 4, SHORT: 8, RADIAL: 16 } as const;
-export const DStat = { SAME: 0, NEW: 1, DELETED: 2, CHANGED: 3 } as const;
-export const Flag = { MATCH: 1, DIM: 2, FOLDER_HIT: 4, TAGGED: 8, SELECTED: 16, ON_PATH: 32, SCANNING: 64, TRASH: 128, TRASH_BIN: 256 } as const;
+/** What a comparison says of a row; the last three: it moved away from here, it moved here, and a
+ * folder or an aggregate in which most of what changed only moved. */
+export const DStat = { SAME: 0, NEW: 1, DELETED: 2, CHANGED: 3, MOVED_OUT: 4, MOVED_IN: 5, MOSTLY_MOVED: 6 } as const;
+export const Flag = {
+  MATCH: 1,
+  DIM: 2,
+  FOLDER_HIT: 4,
+  TAGGED: 8,
+  SELECTED: 16,
+  ON_PATH: 32,
+  SCANNING: 64,
+  TRASH: 128,
+  TRASH_BIN: 256,
+  /** a folder a cloud service keeps in sync (the top one) */
+  SYNCED: 512,
+  /** a file whose contents are only online (with SYNCED: part of them is here), or a folder not entered because it is */
+  ONLINE: 1024,
+  /** another drive is mounted here; the scan did not go in */
+  NOT_ENTERED: 2048,
+  /** a drive that is not this computer's is mounted here */
+  AWAY: 4096,
+} as const;
 
 /** Geometry columns of each layout this renderer decodes (all <i4). */
 export const GEOMETRY_COLUMNS: Readonly<Record<string, readonly string[]>> = {
@@ -22,6 +42,13 @@ export const GEOMETRY_COLUMNS: Readonly<Record<string, readonly string[]>> = {
 export const isKnownLayout = (layout: string): boolean => Object.hasOwn(GEOMETRY_COLUMNS, layout);
 
 const decoder = new TextDecoder();
+
+/** What the rows are in the class tree; null from a backend that doesn't send it. */
+function decodeKinds(c: BinaryFrame["columns"]): RowKinds | null {
+  const [top, mid, detail, topShare, midShare, detailShare] = [c.top, c.mid, c.detail, c.top_share, c.mid_share, c.detail_share];
+  const ok = (x: unknown): x is Uint8Array => x instanceof Uint8Array;
+  return ok(top) && ok(mid) && ok(detail) && ok(topShare) && ok(midShare) && ok(detailShare) ? { top, mid, detail, topShare, midShare, detailShare } : null;
+}
 
 /** Typed columns of a wire frame; null when the layout is unknown or a geometry column is missing. */
 export function decodeVisualFrame(frame: BinaryFrame, info: FrameInfo): VisualFrame | null {
@@ -67,6 +94,8 @@ export function decodeVisualFrame(frame: BinaryFrame, info: FrameInfo): VisualFr
     delta: (c.delta as BigInt64Array | undefined) ?? null,
     dstat: (c.dstat as Uint8Array | undefined) ?? null,
     names,
+    kinds: decodeKinds(c),
+    places: c.place instanceof Uint16Array && c.place_part instanceof Uint8Array ? { of: c.place, part: c.place_part } : null,
     geometry,
     rowOf(k: number): number {
       if (!index) {

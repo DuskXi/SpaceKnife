@@ -1,18 +1,19 @@
-<!-- 「快照对比」 side panel (W6): net change, legend, growth / shrink lists, timeline (CompareSidebar,
+<!-- 「快照对比」 side panel (W6): net change, legend, growth / shrink / moved lists, timeline (CompareSidebar,
      MoreMenu, Summary, Legend, ChangeList, ChangeRow and Timeline in shell/Compare.tsx). -->
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 
 import Icon from "@/components/ui/Icon.vue";
-import { day, fmtSpan, KIND_ICON, LIST_LIMIT, sideName, stamp, timeline } from "@/lib/compare";
-import { diffColor, diffTiers, growColors, maxChange, shrinkColors } from "@/lib/diff";
-import { fmtDelta, fmtInt, fmtSize, plural, sizeParts } from "@/lib/format";
+import { day, fmtSpan, KIND_ICON, LIST_LIMIT, MOVE_ICON, movedInOut, moveEvidence, moveOrigin, moveSince, moveTitle, sideName, stamp, timeline } from "@/lib/compare";
+import { diffColor, diffTiers, growColors, maxChange, moveColor, moveColors, shrinkColors } from "@/lib/diff";
+import { fmtDelta, fmtInt, fmtSize, sizeParts } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
-import type { ChangeItem, CompareSummary } from "@/protocol/generated";
-import { call, viewCall } from "@/state/actions";
+import { type Point, vPoint } from "@/lib/vPoint";
+import type { ChangeItem, CompareSummary, MoveItem } from "@/protocol/generated";
+import { call, setViewSettings, viewCall } from "@/state/actions";
 import { runCommand } from "@/state/commands";
 import { NOW, setCompareEnds, swapCompare } from "@/state/compare";
-import { patchView, type Tab, toast, useApp } from "@/state/store";
+import { type Tab, toast, useApp } from "@/state/store";
 import { componentFor } from "@/visual/registry";
 
 const props = defineProps<{ tab: Tab }>();
@@ -47,16 +48,47 @@ const legend = computed(() => {
   const g = f ? componentFor(f.layout)?.geometry : undefined;
   return diffTiers(f?.delta ? maxChange(f.delta, f.kind, g ? (row) => g.filled(f, row) : undefined) : 0);
 });
-const maxAbs = computed(() => Math.max(1, ...(sum.value?.grow_items ?? []).map((i) => Math.abs(i.delta)), ...(sum.value?.shrink_items ?? []).map((i) => Math.abs(i.delta))));
+const maxAbs = computed(() => Math.max(1, ...(sum.value?.grow_items ?? []).map((i) => Math.abs(i.delta)), ...(sum.value?.shrink_items ?? []).map((i) => Math.abs(i.delta)), ...(sum.value?.moves ?? []).map(sizeOf)));
+/** How large a move is: what it is now, or was where nothing of it counts there (hard links). */
+const sizeOf = (m: MoveItem): number => m.target || m.base;
 
 const lists = computed(() => {
   const s = sum.value;
   if (!s) return [];
   const out: { key: string; title: string; right: string; items: ChangeItem[]; empty: string }[] = [];
+  if (dir.value === "moved") return out;
   if (dir.value !== "shrink") out.push({ key: "grow", title: t("增长最多"), right: t("前 {n} 项", { n: Math.min(LIST_LIMIT, s.grow_items.length) }), items: s.grow_items, empty: t("没有增长的项") });
   if (dir.value !== "grow") out.push({ key: "shrink", title: t("减少"), right: s.shrink ? fmtDelta(-s.shrink) : "0", items: s.shrink_items, empty: t("没有减少的项") });
   return out;
 });
+
+/** The moves (UI-W6-46): shown with everything when there are some, and always when asked for. */
+const moved = computed(() => {
+  const s = sum.value;
+  if (!s || dir.value === "grow" || dir.value === "shrink" || (dir.value === "all" && !s.moves.length)) return null;
+  return {
+    right: fmtSize(Math.max(s.moved_in, s.moved_out)),
+    rest: s.move_count - s.moves.length,
+    items: s.moves.map((m) => ({
+      m,
+      size: sizeOf(m),
+      title: moveTitle(m),
+      origin: moveOrigin(m),
+      tip: [t("从：{path}", { path: m.from.path }), t("到：{path}", { path: m.to.path }), moveEvidence(m), moveSince(m)].filter(Boolean).join("\n"),
+    })),
+  };
+});
+const movesBox = ref<HTMLElement | null>(null);
+/** To the list of moves: in this panel, or by showing them when only growth or decrease is shown. */
+function showMoves(): void {
+  if (moved.value) movesBox.value?.scrollIntoView({ block: "start", behavior: "smooth" });
+  else void setViewSettings(viewId.value!, { direction: "moved" });
+}
+const go = (node: number) => void viewCall(viewId.value!, "view.reveal", { key: node });
+/** What a row, a line of the legend and a sum stand for in the picture (UI-VZ-38). A move is lit where
+ * it is now, and outlined where it was. */
+const inPicture = (x: Omit<NonNullable<Point>, "view">): Point => ({ view: viewId.value, ...x });
+const ends = (x: { m: MoveItem; size: number; title?: string }) => inPicture({ name: x.title, nodes: [x.m.to.node, x.m.from.node], was: [x.m.from.node], color: moveColor(x.size, legend.value.tiers) });
 
 // ------------------------------------------------------------------ more menu
 
@@ -82,6 +114,7 @@ function copy(): void {
     ...s.grow_items.map((i) => `  ${fmtDelta(i.delta)}  ${i.path}`),
     t("减少："),
     ...s.shrink_items.map((i) => `  ${fmtDelta(i.delta)}  ${i.path}`),
+    ...(s.moves.length ? [t("移动："), ...s.moves.map((m) => `  ${fmtSize(sizeOf(m))}  ${m.from.path} → ${m.to.path}`)] : []),
   ];
   window.sk.shell.copyText(lines.join("\n"));
   toast(t("已复制对比汇总"));
@@ -100,12 +133,13 @@ const summary = computed(() => {
   const fill = showFill
     ? {
         warn: days! <= 30,
-        text: plural(Math.floor(days!), t("日均 {daily} · 约 {days} 天后可用空间耗尽", { daily: fmtDelta(s.daily!), days: fmtInt(Math.floor(days!)) }), "Daily average {daily} · free space runs out in about 1 day", {
-          daily: fmtDelta(s.daily!),
-        }),
+        text: t("日均 {daily} · 约 {days} 天后可用空间耗尽", { daily: fmtDelta(s.daily!), days: fmtInt(Math.floor(days!)) }),
       }
     : null;
-  return { label, num, unit, total: s.grow + s.shrink, fill };
+  // what moved into the scope and out of it is part of the net change, not of growth and decrease
+  const bytes = Math.max(s.moved_in, s.moved_out);
+  const moves = bytes > 0 && { size: fmtSize(bytes), note: s.moved_in === s.moved_out ? t("只换了位置，不算增长和减少") : movedInOut(s.moved_in, s.moved_out) };
+  return { label, num, unit, total: s.grow + s.shrink, fill, moves };
 });
 
 // ------------------------------------------------------------------ timeline
@@ -168,9 +202,14 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
           <span v-if="summary.total > 0 && sum.shrink > 0" :style="{ flexGrow: sum.shrink, background: shrinkColors()[2] }" />
         </div>
         <div class="row-between small">
-          <span><span class="cmp-swatch" :style="{ background: growColors()[3] }" /> {{ t("增长") }} <span class="mono">{{ fmtSize(sum.grow) }}</span></span>
-          <span><span class="cmp-swatch" :style="{ background: shrinkColors()[2] }" /> {{ t("减少") }} <span class="mono">{{ fmtSize(sum.shrink) }}</span></span>
+          <span v-point="inPicture({ change: 'grow', color: growColors()[3] })"><span class="cmp-swatch" :style="{ background: growColors()[3] }" /> {{ t("增长") }} <span class="mono">{{ fmtSize(sum.grow) }}</span></span>
+          <span v-point="inPicture({ change: 'shrink', color: shrinkColors()[2] })"><span class="cmp-swatch" :style="{ background: shrinkColors()[2] }" /> {{ t("减少") }} <span class="mono">{{ fmtSize(sum.shrink) }}</span></span>
         </div>
+        <!-- the list is the last one, below the two others: this leads to it -->
+        <button v-if="summary.moves" v-point="inPicture({ change: 'moved', color: moveColors()[1] })" class="small cmp-moved-sum" :title="t('看移动的项')" @click="showMoves">
+          <span><span class="cmp-swatch cmp-striped" :style="{ '--cmp-fill': moveColors()[1] }" /> {{ t("移动") }} <span class="mono">{{ summary.moves.size }}</span></span>
+          <span class="muted">{{ summary.moves.note }}</span>
+        </button>
         <div v-if="summary.fill" :class="['cmp-fill', { warn: summary.fill.warn }]" :title="t('按两端之间的日均变化推算')">
           <Icon :name="summary.fill.warn ? 'warning' : 'info'" :size="14" />
           {{ summary.fill.text }}
@@ -184,9 +223,12 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
           <span v-for="col in growColors()" :key="col" class="cmp-chip" :style="{ background: col }" />
           <span class="small">{{ t("减少") }}</span>
           <span v-for="(col, i) in shrinkColors()" :key="col" class="cmp-chip" :style="{ background: col, gridColumn: i === 2 ? 'span 2' : undefined }" />
+          <span class="small">{{ t("移动") }}</span>
+          <span v-for="(col, i) in moveColors()" :key="col" class="cmp-chip cmp-striped" :style="{ '--cmp-fill': col, gridColumn: i === 2 ? 'span 2' : undefined }" />
         </div>
         <div class="cmp-legend-notes small">
-          <span><span class="cmp-badge new">{{ t("新增") }}</span> {{ t("新出现的项") }}</span>
+          <span v-point="inPicture({ change: 'new', color: growColors()[3] })"><span class="cmp-badge new">{{ t("新增") }}</span> {{ t("新出现的项") }}</span>
+          <span :title="t('移动或改名的两头')"><span class="cmp-badge deleted">{{ t("搬走") }}</span> <span class="cmp-badge here">{{ t("搬来") }}</span></span>
           <span class="muted">{{ t("面积 = 变化量") }}</span>
         </div>
       </section>
@@ -200,12 +242,11 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
           <button
             v-for="it in l.items"
             :key="`${it.node}-${it.status}`"
+            v-point="inPicture({ name: it.label, nodes: [it.node], color: diffColor(it.delta, legend.tiers) })"
             role="listitem"
             :class="['cmp-row', { on: selected === it.node }]"
             :title="it.path"
             @click="viewCall(viewId!, 'view.reveal', { key: it.node })"
-            @mouseenter="patchView(viewId!, { hoverKey: it.node })"
-            @mouseleave="patchView(viewId!, { hoverKey: null })"
           >
             <Icon :name="KIND_ICON[it.kind]" :size="14" />
             <span class="cmp-row-main">
@@ -220,6 +261,39 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
             <span class="mono cmp-row-delta">{{ fmtDelta(it.delta) }}</span>
           </button>
         </div>
+      </section>
+      <section v-if="moved" ref="movesBox" class="cmp-list" :aria-label="t('移动')">
+        <div class="row-between cmp-list-head">
+          <strong class="small">{{ t("移动") }}</strong>
+          <span class="muted small mono">{{ moved.right }}</span>
+        </div>
+        <div v-if="moved.items.length === 0" class="muted small cmp-empty">{{ t("没有移动的项") }}</div>
+        <div role="list">
+          <div
+            v-for="x in moved.items"
+            :key="`${x.m.from.node}-${x.m.to.node}`"
+            role="listitem"
+            :class="['cmp-move', { on: selected === x.m.to.node || selected === x.m.from.node }]"
+            :title="x.tip"
+          >
+            <button v-point="ends(x)" class="cmp-row" @click="go(x.m.to.node)">
+              <Icon :name="MOVE_ICON[x.m.kind]" :size="14" />
+              <span class="cmp-row-main">
+                <span class="cmp-row-name">
+                  <span class="cmp-row-label">{{ x.title }}</span>
+                  <span v-if="x.m.renamed" class="cmp-badge deleted">{{ t("改名") }}</span>
+                </span>
+                <span class="cmp-move-from">{{ x.origin }}</span>
+                <span class="cmp-bar cmp-striped" :style="{ width: `${(x.size / maxAbs) * 100}%`, '--cmp-fill': moveColor(x.size, legend.tiers) }" />
+              </span>
+              <span class="mono cmp-row-delta">{{ fmtSize(x.size) }}</span>
+            </button>
+            <button v-point="ends({ m: x.m, size: x.size })" class="icon-btn cmp-move-back" :aria-label="t('看原来的位置')" :title="t('看原来的位置')" @click="go(x.m.from.node)">
+              <Icon name="back" :size="13" />
+            </button>
+          </div>
+        </div>
+        <div v-if="moved.rest > 0" class="muted small cmp-empty">{{ t("另有 {n} 处较小的移动", { n: fmtInt(moved.rest) }) }}</div>
       </section>
     </div>
     <div v-else class="cmp-body muted cmp-wait">{{ c.phase === "failed" ? c.message : t("正在准备对比数据…") }}</div>
@@ -238,7 +312,7 @@ const pointName = (spec: string, at: string) => (spec === NOW ? t("现在") : sp
           v-for="p in line.points"
           :key="p.spec"
           :class="['cmp-dot', { base: p.spec === c.base, target: p.spec === c.target }]"
-          :style="{ left: `${line.pos(p.at)}%` }"
+          :style="{ left: `${line.pos(p.at)}%`, '--at': line.pos(p.at) }"
           :aria-label="pointName(p.spec, p.at)"
           :aria-pressed="p.spec === c.base || p.spec === c.target"
           :title="t('{name}（单击设为基准，Shift+单击设为对比目标）', { name: p.spec === NOW ? t('现在') : stamp(p.at) })"

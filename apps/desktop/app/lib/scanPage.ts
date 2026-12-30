@@ -1,8 +1,8 @@
 // The non-visual parts of a scan tab (pages/ScanPage in the Electron renderer): the pane header's
 // crumb labels, going up several levels, and opening the context menu of a picture's row.
 
-import { fmtInt } from "@/lib/format";
-import { t } from "@/lib/i18n";
+import { fmtInt, fmtSize } from "@/lib/format";
+import { fillParts, t } from "@/lib/i18n";
 import { viewCall } from "@/state/actions";
 import { get, set } from "@/state/store";
 import { pointerBox } from "@/visual/hit";
@@ -20,6 +20,12 @@ export function crumbLabel(c: { label: string }, i: number): string {
   if (c.label.startsWith("more:")) return t("+{n} 项", { n: fmtInt(Number(c.label.slice(5))) });
   if (i === 0) return c.label.replace(/[\\/]+$/, "") || c.label;
   return c.label.split(/[\\/]/).filter(Boolean).pop() ?? c.label;
+}
+
+/** What a filter matched, in pieces: the numbers and the size stand out. */
+export function matchedParts(f: { folders?: number | null; files: number; alloc: number }) {
+  const text = f.folders ? t("匹配 {d} 个文件夹、{n} 项 · {size}") : t("匹配 {n} 项 · {size}");
+  return fillParts(text, { d: fmtInt(f.folders ?? 0), n: fmtInt(f.files), size: fmtSize(f.alloc) });
 }
 
 /** Up `steps` levels, one view.up after the other. */

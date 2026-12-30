@@ -42,6 +42,12 @@
       "danger": { "$value": "#FF6B6B" },
       "growth": { "$value": "#E8963A", "$description": "「较快照增长」胶囊文字" }
     },
+    "place": {
+      "$description": "不在（或不只在）这台电脑上的盘和文件夹，总是和图标、文字一起用（docs/places.md）。避开类别色、可用空间的绿、回收站和删除的红、警告的黄",
+      "net": { "$value": "#C9A9F7", "$description": "局域网和网络盘、宿主机共享：淡紫" },
+      "cloud": { "$value": "#7CCBF2", "$description": "云盘、云服务同步的文件夹、只在云端的文件：天蓝" },
+      "other": { "$value": "#B4B9C4", "$description": "别的程序提供、不知道数据在哪里的盘：中性灰" }
+    },
     "tag": {
       "red": { "$value": "#FF5D61", "$description": "红色标签，形状 ▲" },
       "yellow": { "$value": "#FFD23F", "$description": "黄色标签，形状 ■" },

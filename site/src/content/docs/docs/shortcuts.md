@@ -16,7 +16,7 @@ The keys below are for Windows and Linux. For macOS, see [Differences on macOS](
 - **Single keys never fire in a text field.** <kbd>/</kbd>, <kbd>F</kbd>, <kbd>U</kbd>, <kbd>R</kbd>, <kbd>H</kbd>, <kbd>C</kbd>, <kbd>V</kbd>, the digits, <kbd>Enter</kbd>, <kbd>Delete</kbd>, <kbd>Backspace</kbd> and <kbd>Esc</kbd> act on the view only when the focus is not in a text field. Typing `f` in the filter box doesn't hide free space, and <kbd>Ctrl</kbd>+<kbd>C</kbd> in a text field is the normal copy.
 - **Global keys also work in the filter box.** You don't have to leave it for <kbd>Ctrl</kbd>+<kbd>K</kbd>, <kbd>Ctrl</kbd>+<kbd>J</kbd>, <kbd>Ctrl</kbd>+<kbd>T</kbd>, <kbd>Ctrl</kbd>+<kbd>W</kbd>, <kbd>Ctrl</kbd>+<kbd>,</kbd>, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> or, from 0.3.2, <kbd>F5</kbd>, <kbd>Shift</kbd>+<kbd>F5</kbd> and <kbd>Ctrl</kbd>+<kbd>S</kbd>. Some text fields keep every key for typing, so global keys don't work in them: the start page's path field, the path editor (<kbd>Ctrl</kbd>+<kbd>L</kbd>), and the search, number and tag-name fields of Settings.
 - **View keys act on the focused pane.** In a split view, the pane with the accent border has the focus. Click the other pane to move the focus there.
-- **A focused control keeps its own keys.** On a button, radio button or menu item, <kbd>Enter</kbd>, <kbd>Delete</kbd>, <kbd>Esc</kbd> and <kbd>Shift</kbd>+<kbd>F10</kbd> belong to that control (<kbd>Enter</kbd> on a button presses it). On a drop-down list, <kbd>C</kbd> and <kbd>V</kbd> pick options by their first letter.
+- **A focused control keeps its own keys.** On a button, radio button or menu item, <kbd>Enter</kbd>, <kbd>Esc</kbd> and <kbd>Shift</kbd>+<kbd>F10</kbd> belong to that control (<kbd>Enter</kbd> on a button presses it). On a drop-down list, <kbd>C</kbd> and <kbd>V</kbd> pick options by their first letter. <kbd>Delete</kbd> also works on buttons and list rows, just not on menu items, in dialogs that ask something and in the delete basket.
 - **Dialogs block the window behind them.** While the command palette is open, only <kbd>Ctrl</kbd>+<kbd>K</kbd> (close the palette) and, from 0.3.2, <kbd>F1</kbd> (open the palette's help page) still work at window level. While the dialog of a major update is open, no shortcut works.
 
 ## Global
@@ -54,6 +54,7 @@ Back and forward remember where you zoomed and what was selected, like browser h
 | Keys | Action |
 | --- | --- |
 | <kbd>C</kbd> | Cycle the coloring: File classes → Flat → Date modified → Top-level branch → File classes. In a snapshot comparison, cycle what is shown instead: All → Growth → Decrease |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | Class detail: coarse → medium → fine → coarse. With another coloring it switches to Classes first |
 | <kbd>V</kbd> | Next visualization: treemap, flame graph, polar flame graph. In a snapshot comparison, only the ones that can show a comparison |
 | <kbd>Shift</kbd>+<kbd>V</kbd> | Previous visualization |
 | <kbd>F</kbd> | Show or hide the free space block (no effect in a snapshot comparison) |
@@ -97,7 +98,7 @@ Right-click a block, or press <kbd>Shift</kbd>+<kbd>F10</kbd>. The focus moves i
 | <kbd>←</kbd> | Back from the submenu |
 | <kbd>Esc</kbd> | Close the submenu, or the menu when no submenu is open |
 
-The items are: Open, Show in Explorer, Open terminal here, Copy path ▸, Add tag ▸, Show only this (zoom in), Classify ▸ (folders only), Rescan this folder, Add to delete basket, and System menu… (not wired up yet). The Copy path submenu has four forms, each previewed: As is (what <kbd>Ctrl</kbd>+<kbd>C</kbd> copies), Quoted, POSIX path and `file://` URI. A click outside the menu, resizing the window or switching to another window closes it.
+The items are: Open, Show in Explorer, Open terminal here, Copy path ▸, Add tag ▸, Show only this (zoom in), Classify ▸ (folders only), Hide this folder from the picture (folders only; Stop hiding this folder for one on the list), Rescan this folder, Add to delete basket, and System menu… (not wired up yet). The Copy path submenu has four forms, each previewed: As is (what <kbd>Ctrl</kbd>+<kbd>C</kbd> copies), Quoted, POSIX path and `file://` URI. A click outside the menu, resizing the window or switching to another window closes it.
 
 ## Matches list
 
@@ -124,7 +125,7 @@ With the mouse: click to locate, double-click to zoom in, right-click for the sa
 | <kbd>Tab</kbd> | Complete with the highlighted suggestion |
 | <kbd>Esc</kbd> | In turn: close the completion list → clear the filter → leave the filter box |
 
-The filter syntax is described in [Filtering](../filtering/).
+The two filter syntaxes are described in [Filters](../filtering/) and [Filters (Everything style)](../filtering-everything/).
 
 ## Log panel
 
@@ -258,8 +259,10 @@ Every other command shows up when you type its name or one of the words below:
 | Root | <kbd>Ctrl</kbd>+<kbd>Home</kbd> | `home` · `root` | — |
 | Raise detail level | <kbd>Ctrl</kbd>+<kbd>=</kbd> | `more detail` · `deeper` | — |
 | Lower detail level | <kbd>Ctrl</kbd>+<kbd>-</kbd> | `less detail` | — |
+| Cycle class detail | <kbd>Shift</kbd>+<kbd>C</kbd> | `class level` · `class detail` · `language` · `format` | — |
 | Cycle visualization | <kbd>V</kbd> | `visualization` · `chart` · `treemap` · `flame` · `icicle` · `flame_polar` · `radial` · `rings` | — |
 | Focus filter | <kbd>/</kbd> · <kbd>Ctrl</kbd>+<kbd>F</kbd> | `filter` · `find` | — |
+| Switch filter syntax | — | `filter syntax` · `search syntax` · `everything` · `spacesniffer` | — |
 | Edit path | <kbd>Ctrl</kbd>+<kbd>L</kbd> | `path` · `go to` · `address` | — |
 | Zoom in | <kbd>Enter</kbd> | `zoom` · `enter` | — |
 | Add to delete basket | <kbd>Delete</kbd> | `delete` · `remove` · `trash` | — |
@@ -279,6 +282,8 @@ Every other command shows up when you type its name or one of the words below:
 | Show/hide unknown space | <kbd>U</kbd> | `unknown space` | — |
 | Show/hide the Recycle Bin | <kbd>R</kbd> | `trash` · `recycle bin` | — |
 | Show/hide the folders listed in settings | <kbd>H</kbd> | `hidden folders` · `hide folders` · `exclude` · `ignore` · `隐藏文件夹` · `忽略` | — |
+| Hide this folder from the picture | — | `hide folder` · `hide this folder` · `exclude folder` · `ignore folder` · `隐藏文件夹` | — |
+| Stop hiding this folder | — | `unhide folder` · `show folder again` · `取消隐藏` | — |
 | Split view | — | `split` · `side by side` | — |
 | Pause scan | — | `pause` | — |
 | Resume scan | — | `resume` · `continue` | — |

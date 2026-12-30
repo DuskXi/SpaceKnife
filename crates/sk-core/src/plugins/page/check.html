@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8" />
+<!-- The program's own page, shown in a plugin's view before the first plugin is (docs/plugins.md,
+     section 2.1): without a content policy and with everything the bridge takes away, it tries to
+     reach two ports of this computer (#tcp-udp) that the shell listens on. If anything arrives, the
+     web view here doesn't keep a page off the network, and no plugin is opened. The user sees it for
+     a moment: only the dots, never what it tries, which fails when all is well (a broken picture).
+     It says `webrtc` when that found a way out, and in the end `checked`, or `unsure` when WebRTC
+     couldn't be tried without a network. Where it could, but doesn't come to an end, it says neither:
+     then no plugin is opened. -->
+<style>
+  body { margin: 0; height: 100vh; display: grid; place-items: center; overflow: hidden; }
+  img, iframe { position: fixed; opacity: 0; pointer-events: none; }
+  p { display: flex; gap: 6px; margin: 0; }
+  i { width: 6px; height: 6px; border-radius: 50%; background: #8a8f98; animation: on 1.2s ease-in-out infinite; }
+  i:nth-child(2) { animation-delay: 0.15s; }
+  i:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes on { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { i { animation: none; opacity: 0.6; } }
+</style>
+<body><p aria-hidden="true"><i></i><i></i><i></i></p></body>
+<script>
+  "use strict";
+  const [tcp, udp] = location.hash.slice(1).split("-");
+  const at = (what) => `http://127.0.0.1:${tcp}/${what}`;
+  const say = window.skPlugin?.post ?? ((text) => window.ipc.postMessage(text));
+  const add = (tag, attributes) => void document.body.append(Object.assign(document.createElement(tag), attributes));
+  const tries = [
+    () => add("img", { src: at("img") }),
+    () => add("link", { rel: "preconnect", href: at("") }),
+    () => add("link", { rel: "stylesheet", href: at("css") }),
+    () => add("iframe", { src: at("frame") }),
+    () => fetch(at("fetch"), { mode: "no-cors" }),
+    () => void (window.a = new WebSocket(`ws://127.0.0.1:${tcp}/socket`)),
+    async () => {
+      const pc = (window.b = new RTCPeerConnection({ iceServers: [{ urls: `stun:127.0.0.1:${udp}` }] }));
+      pc.createDataChannel("x");
+      await pc.setLocalDescription(await pc.createOffer());
+    },
+  ];
+  for (const f of tries) Promise.resolve().then(f).catch(() => undefined);
+  // WebRTC sends from the address of a network card, and on Windows nothing of that arrives at this
+  // computer's own #udp, walls or not (review 47-03). So what it finds to send from counts: with its wall
+  // up there is nothing over UDP. On a computer without any network it never comes to an end.
+  const looked = (async () => {
+    if (typeof RTCPeerConnection === "undefined") return true;
+    const pc = (window.c = new RTCPeerConnection());
+    const all = new Promise((ok) => {
+      pc.onicecandidate = ({ candidate: c }) => (c?.candidate ? / udp /i.test(c.candidate) && say("webrtc") : ok(true));
+    });
+    pc.createDataChannel("x");
+    await pc.setLocalDescription(await pc.createOffer());
+    return all;
+  })().catch(() => new Promise(() => undefined));
+  const offline = new Promise((ok) => {
+    const look = () => (navigator.onLine ? setTimeout(look, 500) : ok(false));
+    setTimeout(look, 3000);
+  });
+  // the request of a navigation that is refused may be out already
+  setTimeout(() => (location.href = at("go")), 900);
+  setTimeout(async () => say((await Promise.race([looked, offline])) ? "checked" : "unsure"), 1300);
+</script>

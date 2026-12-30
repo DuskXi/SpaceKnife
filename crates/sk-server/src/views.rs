@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use sk_core::filter::classes::ClassMap;
 use sk_core::layout::registry;
-use sk_core::settings::{SettingsStore, folder_list};
+use sk_core::settings::SettingsStore;
 use sk_core::tr;
 use sk_core::view::state::BASELINE;
 use sk_core::view::{
@@ -71,6 +71,13 @@ pub struct ViewHost {
     pub scan_id: String,
     pub session_id: String,
     session: Weak<Session>,
+    /// what was looked up in its picture
+    pub lights: crate::lit::Lights,
+    /// the number of the last picture that was drawn for a change of the files, once it is on its
+    /// way to the window
+    pub redrawn: tokio::sync::watch::Sender<u64>,
+    /// nobody looks at it (a tool opened it for its answer): it isn't drawn again by itself
+    unseen: bool,
     /// the view itself; locked on blocking threads only
     pub view: Arc<Mutex<View>>,
     /// serialises requests and pushes on this view
@@ -129,7 +136,7 @@ impl LiveSettings {
             font_scale: st.get_int("treemap.font_scale") as f64 / 100.0,
             aspect: aspect_of(st.get_int("treemap.aspect")),
             origin: st.get_str("treemap.flame_origin"),
-            hidden: folder_list(&st.get_str("treemap.hidden_folders")),
+            hidden: crate::handlers::view::hidden_list(st),
         }
     }
 
@@ -180,9 +187,10 @@ pub struct ViewManager {
 pub fn current_vocab() -> Arc<CompiledVocab> {
     let map = ClassMap::active();
     sk_core::filter::vocab::compiled_vocab(
-        map.classes(),
+        &sk_core::classes::painted(map.classes()),
         sk_core::classes::version(),
         sk_core::i18n::language().as_str(),
+        &sk_core::classtree::of(&map.full_table()),
     )
 }
 
@@ -322,6 +330,9 @@ impl ViewManager {
             scan_id: t.id.clone(),
             session_id: session.id.clone(),
             session: Arc::downgrade(session),
+            lights: Default::default(),
+            redrawn: Default::default(),
+            unseen: session.is_internal(),
             view: Arc::new(Mutex::new(view)),
             lock: tokio::sync::Mutex::new(()),
             seq: AtomicU64::new(0),
@@ -440,6 +451,9 @@ impl ViewManager {
 
     /// Render and push a frame without a request (settings, tags, classes, changes).
     pub async fn repaint(&self, host: &Arc<ViewHost>, reason: &'static str, refilter: bool) {
+        if host.unseen {
+            return;
+        }
         let _guard = host.lock.lock().await;
         match self.render_push(host, reason, refilter).await {
             Ok(Some(info)) => {
@@ -573,6 +587,9 @@ impl ViewManager {
     }
 
     fn push_change(&self, server: &Arc<Server>, host: &Arc<ViewHost>) {
+        if host.unseen {
+            return;
+        }
         {
             let mut p = host.push.lock();
             if p.running {
@@ -623,6 +640,9 @@ impl ViewManager {
         let is_final = matches!(state, S::Done | S::Cancelled | S::Failed);
         let marks = state == S::Scanning && marks_scanning(&server.settings);
         for host in self.hosts(scan_id) {
+            if host.unseen {
+                continue;
+            }
             if let Some(mut v) = host.view.try_lock() {
                 v.scanning = marks;
             }
@@ -683,9 +703,11 @@ impl ViewManager {
                 match self.render_push(host, why, refilter).await {
                     Ok(Some(info)) => {
                         host.push.lock().last_push = Some(Instant::now());
+                        let seq = info.seq;
                         if let Some(s) = host.session() {
                             s.emit::<ViewFrame>(&ViewFrameEvent { frame: info });
                         }
+                        host.redrawn.send_replace(seq);
                     }
                     Ok(None) => {
                         // closed: what was still pending for it goes too
@@ -784,7 +806,7 @@ pub fn new_view_settings(st: &SettingsStore, caps: &[String], compare: bool) -> 
         show_free: st.get_bool("treemap.show_free"),
         show_unknown: st.get_bool("treemap.show_unknown"),
         show_trash: st.get_bool("treemap.show_trash"),
-        hidden_folders: folder_list(&st.get_str("treemap.hidden_folders")),
+        hidden_folders: crate::handlers::view::hidden_list(st),
         visual,
         color_mode,
         colors,

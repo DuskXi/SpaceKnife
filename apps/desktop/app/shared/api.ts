@@ -32,6 +32,14 @@ export interface RemoteInfo {
   secure: boolean;
 }
 
+/** Where a plugin's view lies in the window, CSS pixels. */
+export interface ViewPlace {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface SkApi {
   /** the platform of the computer the files are on (the server's in browser mode, not the browser's) */
   platform: "win32" | "darwin" | "linux";
@@ -90,6 +98,30 @@ export interface SkApi {
     /** Choose where to write a file (export, settings export); null when cancelled. */
     saveFile(options: FileDialogOptions & { defaultName: string }): Promise<string | null>;
   };
+  /** Plugins' own web views (docs/plugins.md, section 2.1): one at a time, laid over the page. null
+   *  where there is no shell to make them (a browser tab). */
+  plugins: {
+    /** The plugins page is open: the shell tells the backend whether the system has a sandbox for the
+     *  pages (PluginList.no_sandbox). */
+    prepare(): void;
+    /** nobody is waiting: tries now whether a plugin's page is kept in, out of sight in `place`, so that
+     * the first one opened doesn't have to wait for that. `ended`: not tried here, and the last time a
+     * plugin was opened the program ended */
+    warm(place: { x: number; y: number; width: number; height: number }): Promise<string>;
+    /** Makes the view of an installed plugin and loads its page; its id. Rejects with why not. */
+    open(id: string, place: ViewPlace, background: string): Promise<string>;
+    /** Closes a view; `hung`: the user stopped it because it did not answer. */
+    close(view: string, hung: boolean): void;
+    place(place: ViewPlace, visible: boolean): void;
+    /** Gives the keyboard to the plugin's view (true) or back to the page; when the user is in another
+     *  window, for when they come back. Never brings the window to the front. */
+    focus(plugin: boolean): void;
+    /** What the view shows now, as a still picture (a data: address): it lies in the view's place
+     *  while something of the window's is over it. "" when there is none in time. */
+    picture(): Promise<string>;
+    /** whether the window is the one the user works in now */
+    inFront(): Promise<boolean>;
+  } | null;
   files: {
     /** Absolute path of a file or folder dropped on the window ('' when unknown: a Tauri webview's
      *  File objects carry no path, use onDropPaths there; browser mode). */

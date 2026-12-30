@@ -51,6 +51,8 @@ function onBoxKey(e: KeyboardEvent, commit: () => void): void {
   if (e.key === "Enter") commit();
 }
 
+const proxy = props.meta.key === "plugins.github_proxy";
+
 // an accent preset as it is in the theme on screen (the setting keeps the dark one's hex)
 const swatch = (v: SettingValue) => (props.meta.key === "appearance.accent" ? accentOf(String(v)) : String(v));
 </script>
@@ -134,8 +136,8 @@ const swatch = (v: SettingValue) => (props.meta.key === "appearance.accent" ? ac
     v-else
     class="set-text-input"
     :aria-label="meta.name"
-    :placeholder="t('未命名')"
-    maxlength="64"
+    :placeholder="proxy ? 'https://…/' : t('未命名')"
+    :maxlength="proxy ? 200 : 64"
     :value="text"
     :disabled="disabled"
     @input="text = ($event.target as HTMLInputElement).value"

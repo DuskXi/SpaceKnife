@@ -401,7 +401,53 @@ fn reference(t: &MftTable, root: &str, opts: &MftBuild) -> Vec<Expect> {
             child_count,
         });
     }
+    if !opts.count_links_each {
+        one_name_counts(&mut out);
+    }
     out
+}
+
+/// Of the names of a file one of which is marked, the one whose path sorts first counts (folder
+/// by folder; the pseudo folders last).
+fn one_name_counts(nodes: &mut [Expect]) {
+    let file = |e: &Expect| e.kind == Kind::File as u8 && e.ino != 0;
+    let mut names: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut marked = std::collections::HashSet::new();
+    for (i, e) in nodes.iter().enumerate() {
+        if e.flags & Flags::HARDLINK_DUP.0 != 0 {
+            marked.insert(e.ino);
+        }
+        if file(e) {
+            names.entry(e.ino).or_default().push(i);
+        }
+    }
+    let path = |mut i: usize| {
+        let mut parts = Vec::new();
+        while i > 0 {
+            let e = &nodes[i];
+            parts.push((e.flags & Flags::VIRTUAL.0 != 0, e.name.clone(), i));
+            i = e.parent as usize;
+        }
+        parts.reverse();
+        parts
+    };
+    let mut owners = Vec::new();
+    for (ino, group) in names {
+        if marked.contains(&ino) {
+            let owner = group.iter().copied().min_by_key(|&i| path(i)).unwrap();
+            owners.push((owner, group));
+        }
+    }
+    for (owner, group) in owners {
+        let most = group.iter().map(|&i| nodes[i].nlink).max().unwrap();
+        for &i in &group {
+            nodes[i].nlink = most.max(group.len() as u16);
+        }
+        for i in group {
+            nodes[i].flags |= Flags::HARDLINK_DUP.0;
+        }
+        nodes[owner].flags &= !Flags::HARDLINK_DUP.0;
+    }
 }
 
 /// What the store holds, as [`Expect`]s.

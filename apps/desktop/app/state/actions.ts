@@ -3,7 +3,9 @@
 import type { BackendInfo, BackendState } from "@/shared/api";
 import type { BasketConfirm, FrameInfo, MethodName, Methods, OpProgressEvent, ScanStartParams, ScanStatus, SettingsState, UpdateStatus, ViewSettingsParams, ViewState, ViewUpdate } from "@/protocol/generated";
 import { changedBasket } from "@/lib/basketDrawer";
-import { fmtInt, plural, setUnitBase } from "@/lib/format";
+import { ClassTree } from "@/lib/classTree";
+import { classCondition, type FilterSyntax, isSyntax, SYNTAX_SETTING } from "@/lib/filterSyntax";
+import { fmtInt, setUnitBase } from "@/lib/format";
 import { Rpc, RpcError } from "@/protocol/rpc";
 // the built-in visualizations register before the first hello announces their layouts
 import "@/visual/builtins";
@@ -11,7 +13,9 @@ import { decodeVisualFrame, isKnownLayout } from "@/visual/frame";
 import { componentFor } from "@/visual/registry";
 
 import {
+  focusedViewId,
   activeTab,
+  type AppState,
   addLocalLog,
   addLog,
 
@@ -34,7 +38,8 @@ import { announced, downloading, downloadOf, hasUpdate, rolledBack, seriesName, 
 import type { InstallHow } from "@/shared/install";
 import { isThemeSetting, type ThemeSetting } from "@/shared/theme";
 import { getLang, setLang, t } from "@/lib/i18n";
-import { applyAccent, applyTheme } from "@/lib/theme";
+import { applyAccent, applyClassScheme, applyTheme, SCHEME_KEY } from "@/lib/theme";
+import { closePlugin, loadPluginCommands, onPluginAsk, onPluginView } from "@/state/plugins";
 
 let rpc: Rpc | null = null;
 let backendInfo: BackendInfo | null = null;
@@ -91,6 +96,14 @@ async function onBackend(st: BackendState): Promise<void> {
 
 let connectedOnce = false;
 
+const pluginListeners = new Set<() => void>();
+
+/** Told when the installed plugins or their switches changed; returns the unsubscribe. */
+export function onPluginsChanged(f: () => void): () => void {
+  pluginListeners.add(f);
+  return () => void pluginListeners.delete(f);
+}
+
 async function connect(): Promise<void> {
   if (!backendInfo) return;
   const r = new Rpc();
@@ -116,7 +129,16 @@ async function connect(): Promise<void> {
   r.on("compare.progress", (ev) => onCompareProgress(ev));
   r.on("update.changed", (ev) => applyUpdateStatus(ev.status));
   // the file class table changed (W7): the parser vocabulary and the colours follow
-  r.on("classes.changed", () => void r.call("filter.vocab", {}).then((vocab) => set({ vocab })).catch(() => undefined));
+  r.on("classes.changed", () => {
+    void r.call("filter.vocab", {}).then((vocab) => set({ vocab })).catch(() => undefined);
+    void loadClassTree();
+  });
+  r.on("plugins.changed", () => {
+    void loadPluginCommands();
+    pluginListeners.forEach((f) => f());
+  });
+  r.on("plugin.view", (ev) => onPluginView(ev));
+  r.on("plugin.ask", (ev) => void onPluginAsk(ev));
   r.on("log.record", (ev) => addLog(ev));
   r.onClose(() => {
     if (rpc !== r) return;
@@ -138,6 +160,8 @@ async function connect(): Promise<void> {
     r.call("update.status", {}).catch(() => null), // a server before updates.v1 checks for none
   ]);
   applySettings(settings);
+  void loadPluginCommands();
+  void loadClassTree();
   set({
     basket,
     vocab,
@@ -196,7 +220,21 @@ async function applyFrame(info: FrameInfo): Promise<void> {
   if (!bin || !now || (now.info && info.seq <= now.info.seq)) return;
   const frame = decodeVisualFrame(bin, info);
   if (!frame) return fallBack(info);
+  if (frame.kinds && !frame.delta && info.class_tree !== get().classTree?.version) void loadClassTree();
   patchView(info.view_id, { info, frame, filter: info.filter ?? now.filter, state: stateOfFrame(now.state, info) });
+}
+
+let treeAsked: Promise<void> | null = null;
+/** The classes with the groups and kinds in them (classes.tree): what a frame's and a summary's
+ * numbers stand for. Asked for once more when one comes that belongs to another version. */
+export function loadClassTree(): Promise<void> {
+  treeAsked ??= call("classes.tree", {})
+    .then((w) => {
+      if (w.version !== get().classTree?.version) set({ classTree: new ClassTree(w) });
+    })
+    .catch(() => undefined) // a backend without it: the ten classes
+    .finally(() => (treeAsked = null));
+  return treeAsked;
 }
 
 function fallBack(info: FrameInfo): void {
@@ -216,10 +254,14 @@ async function applyUpdate(viewId: string, upd: ViewUpdate): Promise<void> {
 // ------------------------------------------------------------------ views
 
 export function defaultViewport(): { width: number; height: number; dpr: number } {
-  const inspector = get().inspectorHidden ? 0 : get().inspectorWidth;
+  const { plugin } = get();
+  const beside = plugin && !plugin.hidden ? plugin : null;
+  const inspector = beside?.at === "right" ? beside.width : get().inspectorHidden ? 0 : get().inspectorWidth;
+  const left = beside?.at === "left" ? beside.width : 0;
+  const below = beside?.at === "bottom" ? beside.height : 0;
   return {
-    width: Math.max(200, window.innerWidth - inspector),
-    height: Math.max(200, window.innerHeight - 40 - 48 - 28),
+    width: Math.max(200, window.innerWidth - inspector - left),
+    height: Math.max(200, window.innerHeight - 40 - 48 - 28 - below),
     dpr: window.devicePixelRatio || 1,
   };
 }
@@ -231,7 +273,7 @@ export async function openView(scanId: string, settings?: ViewSettingsParams): P
   set((s) => ({
     views: {
       ...s.views,
-      [viewId]: { state: upd.state, info: null, frame: null, filter: null, parse: null, filterText: "", hoverKey: null },
+      [viewId]: { state: upd.state, info: null, frame: null, filter: null, parse: null, filterText: "", filterSyntax: defaultFilterSyntax(s) },
     },
   }));
   if (upd.frame) await applyFrame(upd.frame);
@@ -256,6 +298,10 @@ export async function viewCall<M extends ViewMethod>(
   params: Omit<Methods[M]["params"], "view_id"> = {} as Omit<Methods[M]["params"], "view_id">,
 ): Promise<ViewUpdate | null> {
   if (!viewId || !get().views[viewId]) return null;
+  // whoever goes on in it: it is not the picture a plugin showed any more (its own calls say so after)
+  // (a window of another size is still the same picture)
+  const sized = method === "view.set" && Object.keys((params as { settings?: object }).settings ?? {}).every((k) => k === "viewport");
+  if (!sized && method !== "view.select" && method !== "view.render" && get().views[viewId]!.by) patchView(viewId, { by: undefined });
   try {
     const upd = (await call(method, { view_id: viewId, ...params } as Methods[M]["params"])) as ViewUpdate;
     await applyUpdate(viewId, upd);
@@ -320,13 +366,18 @@ export function basketAddBlock(scanId: string, viewId: string, key: number, gene
 
 async function basketPut(params: Methods["basket.add"]["params"], generation: number | null | undefined): Promise<void> {
   if (generation != null && negotiated(NODE_GENERATION)) params = { ...params, generation };
+  // chosen in a picture that a plugin changed: the basket says so
+  const s = get();
+  const v = s.views[focusedViewId(s) ?? ""];
+  const during = v?.by?.id ?? v?.filterBy?.id;
+  if (during) params = { ...params, during };
   try {
     const r = await call("basket.add", params);
     set({ basket: r.state });
     if (r.refused.length) toast(t("不能删除：{reason}", { reason: r.refused[0]!.reason }));
     else if (r.added === 0) toast(t("已经在删除篮里"));
     else if (r.absorbed > 0)
-      toast(plural(r.absorbed, t("已加入删除篮（并入了篮里的 {n} 项）", { n: fmtInt(r.absorbed) }), "Added to the delete basket (1 item already in it was merged)"));
+      toast(t("已加入删除篮（并入了篮里的 {n} 项）", { n: fmtInt(r.absorbed) }));
     else toast(t("已加入删除篮"));
   } catch (err) {
     toast(err instanceof RpcError ? err.message : String(err));
@@ -393,7 +444,7 @@ function onOpProgress(ev: OpProgressEvent): void {
     const failed = ev.results.filter((r) => !r.ok);
     if (failed.length) {
       const fields = { n: fmtInt(failed.length), reason: failed[0]!.message };
-      addLocalLog("WARNING", plural(failed.length, t("{n} 项没有删除：{reason}", fields), "1 item was not deleted: {reason}", fields));
+      addLocalLog("WARNING", t("{n} 项没有删除：{reason}", fields));
     }
   }
 }
@@ -408,23 +459,53 @@ export function clearFilter(viewId: string): void {
   void editFilter(viewId, "", null, true);
 }
 
-export async function editFilter(viewId: string, text: string, cursor: number | null, immediate = false): Promise<void> {
-  patchView(viewId, { filterText: text });
+/** The language filters are typed in, as the settings have it. */
+export function defaultFilterSyntax(s: AppState): FilterSyntax {
+  const v = setting<string>(s, SYNTAX_SETTING, "skf");
+  return isSyntax(v) ? v : "skf";
+}
+
+/** `syntax`: the language of `text` (the view's when not given); the view takes it over. */
+export async function editFilter(viewId: string, text: string, cursor: number | null, immediate = false, syntax?: FilterSyntax): Promise<void> {
+  const before = get().views[viewId];
+  const lang = syntax ?? before?.filterSyntax ?? "skf";
+  // an empty box is no filter in either language: nothing to come back to
+  const other = !text ? undefined : before && before.filterSyntax !== lang ? before.filterText : before?.otherFilterText;
+  patchView(viewId, { filterText: text, filterSyntax: lang, otherFilterText: other || undefined, filterBy: before?.filterText === text ? before.filterBy : undefined });
   try {
-    const parse = await call("filter.parse", { text, cursor });
-    if (get().views[viewId]?.filterText === text) patchView(viewId, { parse });
+    const parse = await call("filter.parse", { text, syntax: lang, cursor });
+    const now = get().views[viewId];
+    if (now?.filterText === text && now.filterSyntax === lang) patchView(viewId, { parse });
   } catch {
     /* not connected */
   }
   clearTimeout(filterTimers.get(viewId));
   const run = () => {
     filterCalls.get(viewId)?.();
-    const job = cancellable("view.filter", { view_id: viewId, text, cursor });
+    const job = cancellable("view.filter", { view_id: viewId, text, syntax: lang, cursor });
     filterCalls.set(viewId, job.cancel);
     void job.promise.then((upd) => upd && applyUpdate(viewId, upd)).catch(() => {});
   };
   if (immediate) run();
   else filterTimers.set(viewId, setTimeout(run, 140));
+}
+
+/** Read this view's filter box in the other language, from now on for new filters too. What was
+ * typed in that language comes back; with nothing to come back to, the text in the box goes along
+ * (`report` finds the names that hold it as soon as it is read the Everything way). */
+export async function switchFilterSyntax(viewId: string, to: FilterSyntax): Promise<void> {
+  const v = get().views[viewId];
+  if (!v) return;
+  if (defaultFilterSyntax(get()) !== to) void updateSettings({ [SYNTAX_SETTING]: to });
+  if (v.filterSyntax === to) return;
+  const text = v.otherFilterText || v.filterText;
+  if (!text) return patchView(viewId, { filterSyntax: to, parse: null });
+  await editFilter(viewId, text, text.length, true, to);
+}
+
+/** Filter by one file class (「类别统计」), in the view's language. */
+export function filterByClass(viewId: string, name: string): void {
+  void editFilter(viewId, classCondition(get().views[viewId]?.filterSyntax ?? "skf", name), null, true);
 }
 
 // ------------------------------------------------------------------ scans and tabs
@@ -557,18 +638,44 @@ export async function openSnapshot(path: string, replaceTab?: string): Promise<v
  * that start tab was closed meanwhile (the snapshot was still loading, the scan still starting):
  * then the view and, unless another tab shows it, the scan are freed at once instead of staying in
  * the backend with no tab. */
-async function showScan(scanId: string, title: string, replaceTab?: string): Promise<boolean> {
+async function showScan(scanId: string, title: string, replaceTab?: string, of?: { plugin: string; front: boolean }): Promise<boolean> {
   const viewId = await openView(scanId);
-  const tab: Tab = { id: newTabId(), kind: "scan", scanId, viewIds: [viewId], focusedPane: 0, title };
+  const tab: Tab = { id: newTabId(), kind: "scan", scanId, viewIds: [viewId], focusedPane: 0, title, ...(of && { plugin: of.plugin }) };
   const old = replaceTab ? get().tabs.find((t) => t.id === replaceTab) : undefined;
+  const over = early.get(scanId);
+  early.delete(scanId);
   const tabs = placeTab(get().tabs, tab, replaceTab);
   if (!tabs) {
     releaseTab(tab);
     return false;
   }
-  set({ tabs, active: tab.id });
+  set({ tabs, ...(of?.front !== false && { active: tab.id }) });
   if (old) releaseTab(old);
+  if (over && Date.now() - over < EARLY_MS) tellDone(scanId);
   return true;
+}
+
+/** A scan that a plugin started gets its tab: `front` when the user just said yes to it, else
+ * behind what they look at, unless that is an empty start page. */
+/** `front`: at once; false: when the user does nothing else; null: not at all, the caller sees to it. */
+export async function openPluginScan(scanId: string, plugin: string, front: boolean | null): Promise<void> {
+  const there = get().tabs.find((x) => x.scanId === scanId);
+  if (there) return void (front && activate(there.id));
+  try {
+    const status = await call("scan.status", { scan_id: scanId });
+    set((s) => ({ scans: { ...s.scans, [scanId]: status } }));
+    void watchScan(scanId);
+    const typing = document.hasFocus() && !!document.activeElement?.matches("input, textarea, select");
+    const idle = activeTab().kind === "start" && !typing;
+    await showScan(scanId, scanTitle(status.roots.map((r) => r.path)), undefined, { plugin, front: front || (front === false && idle) });
+  } catch {
+    /* it is closed again already */
+  }
+}
+
+/** The plugin closed a scan it had opened: its tab goes, unless the user did something in it. */
+export function dropPluginScan(scanId: string): void {
+  for (const tab of get().tabs) if (tab.scanId === scanId && tab.plugin && !tab.mine) void closeTab(tab.id);
 }
 
 /** Close a tab's views and, when no other tab shows it any more, stop and free its scan (UI-W2-51, W8). */
@@ -654,6 +761,7 @@ function fixedTitle(tab: Tab): string | null {
   if (tab.kind === "settings") return t("设置");
   if (tab.kind === "help") return t("帮助");
   if (tab.kind === "machine") return t("本机磁盘");
+  if (tab.kind === "plugin") return get().plugin?.name ?? null;
   return null;
 }
 
@@ -673,6 +781,8 @@ export function applySettings(state: SettingsState): void {
   }
   // a preset follows the theme through its slot, a colour of the user's stays as it is (lib/theme.ts)
   applyAccent(String(state.values["appearance.accent"] ?? ""));
+  // 「类别配色」: before the settings are in the store, what reads those paints with it
+  applyClassScheme(state.values[SCHEME_KEY]);
   const motion = state.values["appearance.reduce_motion"];
   document.documentElement.dataset.motion = motion === "on" ? "reduce" : motion === "off" ? "full" : "";
   // 「界面语言」 (M7.5): every t() follows at the next render; texts the backend made (volume notes,
@@ -735,10 +845,26 @@ export async function resetSettings(category: SettingsPageId | null): Promise<vo
 }
 
 /** Scan status updates; a scan that just finished in a background window asks for attention. */
+/** Scans that were over before their tab was there, and when: one of a few files takes less than its
+ *  first picture. */
+const early = new Map<string, number>();
+const EARLY_MS = 10_000;
+
+/** A scan is done: in its tab, what the plugins offer to do with it now; one that a plugin started has
+ *  an owner already, and is told of when it is behind another tab. */
+function tellDone(scanId: string): void {
+  const its = get().tabs.filter((x) => x.scanId === scanId);
+  if (!its.length) return void early.set(scanId, Date.now());
+  if (its.some((x) => !x.plugin || x.mine)) set({ scanDone: scanId });
+  const tab = its.find((x) => x.plugin && x.id !== get().active);
+  if (tab) toast(t("插件「{name}」扫完了「{title}」，在后面的标签里", { name: tab.plugin!, title: tab.title }), 4000);
+}
+
 function onScanStatus(status: ScanStatus): void {
   const before = get().scans[status.scan_id]?.state;
   set((s) => ({ scans: { ...s.scans, [status.scan_id]: status } }));
   const finished = status.state === "done" && (before === "scanning" || before === "queued");
+  if (finished) tellDone(status.scan_id);
   if (finished) compareWhenDone(status.scan_id); // 「与现在对比」 from the start page (UI-W6-01)
   if (finished && !document.hasFocus() && setting(get(), "general.flash_on_done", true)) window.sk.window.flash();
 }
@@ -748,13 +874,23 @@ export async function closeTab(id: string): Promise<void> {
   const idx = s.tabs.findIndex((t) => t.id === id);
   const tab = s.tabs[idx];
   if (!tab) return;
+  if (tab.kind === "plugin") return closePlugin();
+  dropTab(id);
+  releaseTab(tab); // closing a scanning tab stops that scan (UI-W2-51)
+}
+
+/** A tab goes; if it was on the screen, `then` comes up, or the next one. */
+export function dropTab(id: string, then = ""): void {
+  const s = get();
+  const idx = s.tabs.findIndex((t) => t.id === id);
+  if (idx < 0) return;
   let tabs = s.tabs.filter((t) => t.id !== id);
   if (!tabs.length) tabs = [{ id: newTabId(), kind: "start", viewIds: [], focusedPane: 0, title: t("新扫描") }];
-  const active = s.active === id ? tabs[Math.min(idx, tabs.length - 1)]!.id : s.active;
+  const next = tabs.find((t) => t.id === then) ?? tabs[Math.min(idx, tabs.length - 1)]!;
+  const active = s.active === id ? next.id : s.active;
   const startForms = { ...s.startForms };
   delete startForms[id];
   set({ tabs, active, startForms });
-  releaseTab(tab); // closing a scanning tab stops that scan (UI-W2-51)
 }
 
 export function activate(id: string): void {

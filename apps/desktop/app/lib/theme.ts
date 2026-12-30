@@ -32,8 +32,34 @@ const listeners = new Set<() => void>();
 /** The theme on screen. */
 export const themeName = (): ThemeName => current.value;
 
+export const SCHEME_KEY = "appearance.class_colors";
+/** How the file classes are coloured (UI-VZ-39): several hues to a class; one, told apart by
+ * lightness; one, with the programs' green moved to teal, away from the data's. */
+export const CLASS_SCHEMES = ["several", "single", "single_teal"] as const;
+export type ClassScheme = (typeof CLASS_SCHEMES)[number];
+
+const single = (t: Theme): Theme => ({ ...t, treemap: { ...t.treemap, class: { ...t.treemap.class, ...t.treemap.classOne.file } } });
+const teal = (t: Theme): Theme => ({ ...t, treemap: { ...t.treemap, class: { ...t.treemap.class, ...t.treemap.classTeal.file }, classFold: { ...t.treemap.classFold, ...t.treemap.classTeal.fold } } });
+const both = (of: (t: Theme) => Theme): Readonly<Record<ThemeName, Theme>> => ({ dark: of(themes.dark), light: of(themes.light) });
+const schemes: Readonly<Record<ClassScheme, Readonly<Record<ThemeName, Theme>>>> = { several: themes, single: both(single), single_teal: both((t) => teal(single(t))) };
+const scheme = shallowRef<ClassScheme>("several");
+
+/** The scheme in use. */
+export const classScheme = (): ClassScheme => scheme.value;
+
+/** The tokens of the theme on screen in a scheme. */
+export const paletteOf = (s: ClassScheme): Theme => schemes[s][current.value];
+
 /** The tokens of the theme on screen: what the canvases paint with (the CSS has its own). */
-export const palette = (): Theme => themes[current.value];
+export const palette = (): Theme => paletteOf(scheme.value);
+
+/** Use a stored appearance.class_colors, the first scheme for anything else; true when it changed. */
+export function applyClassScheme(stored: unknown): boolean {
+  const next = CLASS_SCHEMES.find((s) => s === stored) ?? CLASS_SCHEMES[0];
+  if (next === scheme.value) return false;
+  scheme.value = next;
+  return true;
+}
 
 /** Called after the theme on screen changed (a setting, or the system's while 「跟随系统」). */
 export function onThemeChange(cb: () => void): () => void {

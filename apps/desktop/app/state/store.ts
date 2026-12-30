@@ -37,11 +37,17 @@ import type {
   VolumeInfo,
 } from "@/protocol/generated";
 import type { VisualFrame } from "@/visual/types";
+import type { ClassLevel, ClassTree } from "@/lib/classTree";
+import type { FilterSyntax } from "@/lib/filterSyntax";
 import { getLang, type Lang, t } from "@/lib/i18n";
+import type { OpenPlugin, PluginOffer, PluginSwitch } from "@/state/plugins";
+import type { Quote } from "@/state/quote";
+import type { Looked, Looking } from "@/state/pluginLook";
 import { storedInspectorWidth } from "@/lib/inspectorWidth";
 import { onThemeChange, themeName } from "@/lib/theme";
 
-export type TabKind = "start" | "scan" | "settings" | "help" | "machine";
+/** plugin: the page of the open one (state/plugins.ts), at most one */
+export type TabKind = "start" | "scan" | "settings" | "help" | "machine" | "plugin";
 
 export interface Tab {
   id: string;
@@ -51,6 +57,10 @@ export interface Tab {
   viewIds: string[];
   focusedPane: number;
   title: string;
+  /** the plugin that opened it, by its name (docs/plugins.md, section 5.1) */
+  plugin?: string;
+  /** the user did something in it: it is theirs, the plugin can't close it any more */
+  mine?: boolean;
   /** compare mode (W6): the tab shows a change tree instead of its scan */
   compare?: TabCompare;
 }
@@ -80,16 +90,69 @@ export interface ViewData {
   filter: FilterInfo | null;
   parse: FilterParse | null;
   filterText: string;
-  /** block highlighted from outside the treemap (W3 result list hover, UI-W3-33) */
-  hoverKey: number | null;
-  /** class lit in the picture from 「类别统计」 (UI-MAIN-65), within the node whose make-up the
-   * panel shows; the filter stays as it is */
-  hoverClass?: { id: string; node: number } | null;
+  /** the language `filterText` is typed in */
+  filterSyntax: FilterSyntax;
+  /** what was in the box in the other language when it was switched (none: nothing, or cleared) */
+  otherFilterText?: string;
+  /** 「只看这一类」: the class (its id) told apart in eight hues, the others grey (UI-VZ-35) */
+  onlyClass?: string | null;
+  /** a plugin changed this picture, and the user has not gone on in it themselves since; it filled
+   * in the filter; it marked these nodes (of this numbering) (docs/plugins.md, section 5.2) */
+  by?: { id: string; name: string };
+  filterBy?: { id: string; name: string };
+  marks?: Pointed;
+  /** its words stand beside the marks; false: there was no room, the line above the picture has them */
+  noted?: boolean;
+  /** lit for as long as the pointer is on something elsewhere (a row of a plugin's chart):
+   * `lightUp` of state/marks.ts */
+  hint?: Hint;
+  /** where a plugin is looking, as far as it is in this picture (state/pluginLook.ts) */
+  looked?: Looked;
+}
+
+/** What a plugin points out in a picture, in its order, and its words. They are places: which nodes
+ * they are in which numbering changes with the disk, and state/pointed.ts keeps up with it. */
+export interface Pointed {
+  /** their paths; the same list as long as they are the same marks */
+  places: readonly string[];
+  generation: number;
+  /** below 0: not there any more, or not known just now */
+  nodes: readonly number[];
+  /** there, but without a block of its own in the picture */
+  away?: readonly boolean[];
+  /** the program's own names of them, not what the plugin wrote, with their allocated bytes */
+  about?: readonly ({ name: string; size: number } | null)[];
+  by: { id: string; name: string };
+  note: string;
+}
+
+/** A block that something is in: how much of it that is (0–1), and what, as the program has it
+ * (「events.jsonl · 9.7 GB」). */
+export interface HintPart {
+  /** the block's key */
+  node: number;
+  /** null: not known */
+  part: number | null;
+  label?: string | null;
+}
+
+/** What is lit lightly: nodes of this numbering. `inside`: blocks that what is meant is somewhere in,
+ * without a block of its own (visual/inside.ts); a number alone is only the block. */
+export interface Hint {
+  generation: number;
+  nodes: readonly number[];
+  inside?: readonly (number | HintPart)[];
+  special?: "free" | "unknown";
+  /** of its bands, `#rrggbb`; the accent without one */
+  color?: string;
+  /** whose pointer it is, and what is said of it in a corner */
+  by?: string;
+  says?: string;
 }
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
 
-export const SETTINGS_PAGES = ["general", "appearance", "treemap", "scan", "classes", "tags", "keys", "advanced", "about"] as const;
+export const SETTINGS_PAGES = ["general", "appearance", "treemap", "scan", "classes", "tags", "keys", "plugins", "advanced", "about"] as const;
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number];
 
 /** The page shown when settings open: the last one visited, else 「常规」 (UI-W7-01). */
@@ -138,6 +201,10 @@ export interface AppState {
   connMessage: string;
   serverVersion: string;
   vocab: FilterVocab | null;
+  /** the classes with the groups and kinds in them; null until known (or from a backend without) */
+  classTree: ClassTree | null;
+  /** 「类别粗细」 as just chosen, until the settings have it (state/classLevel.ts) */
+  levelAsked: ClassLevel | null;
   volumes: VolumeInfo[];
   /** an MFT scan needs no administrator prompt now (rights already, or the helper is running) */
   volumesElevated: boolean;
@@ -148,6 +215,32 @@ export interface AppState {
   views: Record<string, ViewData>;
   paletteOpen: boolean;
   inspectorHidden: boolean;
+  /** the open plugin (state/plugins.ts); its panel takes the details column's place */
+  plugin: OpenPlugin | null;
+  /** which folders it is looking at now */
+  looking: Looking | null;
+  /** what a plugin changed of the picture, and the way back (state/pluginShow.ts): the tabs it
+   * changed, those it opened */
+  moved: { by: { id: string; name: string }; shown: boolean; note: string; tabs: string[]; opened: string[] } | null;
+  /** a part of the window a plugin points at (`data-point`) */
+  pointing: { at: string; by: { id: string; name: string }; note: string } | null;
+  /** the installed plugins that are on, and where the window offers them (state/plugins.ts) */
+  pluginOffers: PluginOffer[];
+  /** the plugin's own page is on the screen, over whatever the window draws there */
+  pluginOnTop: boolean;
+  /** the user wants another plugin while the open one is at work: they are asked first */
+  pluginSwitch: PluginSwitch | null;
+  /** what the user points to, and is asked for which plugin; what they drag towards one */
+  quoteMenu: { quote: Quote; x: number; y: number } | null;
+  quoteDrag: { what: string; x: number; y: number; over: boolean } | null;
+  /** the plugin that was just installed: its icon is pointed out until it is opened */
+  pluginNew: string;
+  /** the scan that just finished, until the user goes on (shell/ScanDone.vue) */
+  scanDone: string | null;
+  /** something is known of an installed plugin that the user has not read */
+  pluginsToRead: boolean;
+  /** a plugin asked the user to fill in one of its fields (pages/PluginsPage.vue) */
+  pluginFill: { plugin: string; field: string } | null;
   /** preferred width of the details column, px (UI-MAIN-64) */
   inspectorWidth: number;
   logOpen: boolean;
@@ -241,6 +334,8 @@ function initialState(): AppState {
     connMessage: "",
     serverVersion: "",
     vocab: null,
+    classTree: null,
+    levelAsked: null,
     volumes: [],
     volumesElevated: false,
     snapshots: [],
@@ -250,6 +345,19 @@ function initialState(): AppState {
     views: {},
     paletteOpen: false,
     inspectorHidden: false,
+    plugin: null,
+    looking: null,
+    moved: null,
+    pointing: null,
+    pluginOffers: [],
+    pluginSwitch: null,
+    quoteMenu: null,
+    quoteDrag: null,
+    pluginOnTop: false,
+    pluginNew: "",
+    scanDone: null,
+    pluginsToRead: false,
+    pluginFill: null,
     inspectorWidth: storedInspectorWidth(),
     logOpen: false,
     logTab: "log",

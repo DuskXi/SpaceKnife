@@ -65,6 +65,8 @@ pub fn volume_to_json(v: &sk_core::volume::VolumeInfo) -> serde_json::Value {
         "reason": v.reason,
         "note": v.note,
         "reserved": v.reserved,
+        "place": v.place,
+        "service": v.service,
     })
 }
 
@@ -78,6 +80,7 @@ pub fn volume_from_json(v: &serde_json::Value) -> sk_core::volume::VolumeInfo {
     };
     let i = |k: &str| v.get(k).and_then(|x| x.as_i64()).unwrap_or(0);
     let b = |k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+    let place = place_from_json(v);
     sk_core::volume::VolumeInfo {
         mount_point: s("mount_point"),
         device: s("device"),
@@ -94,12 +97,93 @@ pub fn volume_from_json(v: &serde_json::Value) -> sk_core::volume::VolumeInfo {
         reason: s("reason"),
         note: s("note"),
         reserved: i("reserved"),
+        place: place.kind,
+        service: place.service,
     }
+}
+
+/// Where a saved volume was. Before 0.3.8 a snapshot said no more than "remote" and the server's
+/// path: worked out from those.
+fn place_from_json(v: &serde_json::Value) -> sk_core::place::Place {
+    use sk_core::place::{Place, WinDrive, linux_place, windows_place};
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default();
+    if let Some(kind) = sk_protocol::place::PlaceKind::from_str(s("place")) {
+        return Place::new(kind, s("service"));
+    }
+    if !v
+        .get("is_remote")
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false)
+    {
+        return Place::local();
+    }
+    let source = Some(s("remote_path"))
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| s("device"));
+    if s("mount_point").starts_with('/') {
+        // a Windows drive seen from WSL has a note, and no server
+        return linux_place(s("fs_type"), source, !s("note").is_empty());
+    }
+    let unc = if source.starts_with("\\\\") {
+        source
+    } else {
+        s("mount_point").trim_end_matches('\\')
+    };
+    windows_place(&WinDrive {
+        remote: true,
+        fs: s("fs_type"),
+        unc: if unc.starts_with("\\\\") { unc } else { "" },
+        ..WinDrive::default()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_from_before_places() {
+        use sk_protocol::place::PlaceKind::*;
+        let of = |v: serde_json::Value| {
+            let v = volume_from_json(&v);
+            (v.place, v.service)
+        };
+        let nas = r"\\nas\media";
+        for (v, kind) in [
+            (
+                serde_json::json!({"mount_point": "C:\\", "fs_type": "NTFS"}),
+                Local,
+            ),
+            (serde_json::json!({}), Local),
+            (
+                serde_json::json!({"mount_point": "Z:\\", "is_remote": true, "remote_path": nas}),
+                Lan,
+            ),
+            (
+                serde_json::json!({"mount_point": r"\\nas\media\", "is_remote": true, "device": nas}),
+                Lan,
+            ),
+            (
+                serde_json::json!({"mount_point": "Z:\\", "is_remote": true, "device": "Z:"}),
+                Network,
+            ),
+            (
+                serde_json::json!({"mount_point": "/srv", "is_remote": true, "fs_type": "nfs4", "remote_path": "nas:/x"}),
+                Lan,
+            ),
+            (
+                serde_json::json!({"mount_point": "/mnt/c", "is_remote": true, "fs_type": "9p", "note": "slow"}),
+                Local,
+            ),
+        ] {
+            assert_eq!(of(v.clone()).0, kind, "{v}");
+        }
+        // as it is saved now
+        let v = sk_core::volume::VolumeInfo::default()
+            .at(sk_core::place::Place::new(Cloud, "Google Drive"));
+        assert_eq!(of(volume_to_json(&v)), (Cloud, "Google Drive".to_owned()));
+        assert_eq!(volume_from_json(&volume_to_json(&v)), v);
+    }
 
     #[test]
     fn tokens_and_ids() {

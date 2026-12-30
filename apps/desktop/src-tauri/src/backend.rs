@@ -76,6 +76,15 @@ impl Backend {
         }
     }
 
+    /// The running server (the plugins' views talk to it in this process).
+    pub fn server(&self) -> Option<Arc<sk_server::app::Server>> {
+        self.running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|r| r.server.clone())
+    }
+
     /// Where the running server downloads update files (the only files install_update starts).
     pub fn updates_dir(&self) -> Option<PathBuf> {
         self.running
@@ -145,6 +154,11 @@ pub fn start(app: &AppHandle) {
             app_version: Some(facts.app_version),
             install_kind: Some(facts.install_kind),
             system_locale: facts.system_locale,
+            no_plugin_code: crate::plugin_view::unsupported(),
+            no_plugins: std::env::args_os().any(|a| a == "--no-plugins"),
+            local_repositories: false,
+            local_proxy: None,
+            local_catalog: sk_server::plugins::tryout::from_env(),
             ..Default::default()
         };
         let backend = app.state::<Backend>();

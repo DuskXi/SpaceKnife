@@ -37,18 +37,21 @@ The program is next to the app: see [Where the program is](../command-line/#wher
 | Tool | What it does |
 |---|---|
 | List drives | The drives of this computer with their size, used and free space |
-| Scan | Scans folders or drives (reading only) and waits for the result, up to 45 seconds unless the assistant asks for longer. On Windows it reads a whole drive from the MFT, much faster, when SpaceKnife already has administrator rights, and never asks for them: otherwise it lists every folder, and then a file with several hard links counts once per link (SpaceKnife says so in the result). An assistant's scans are not saved as snapshots, and network paths (`\\server\share`) are not scanned |
+| Scan | Scans folders or drives (reading only) and waits for the result, up to 45 seconds unless the assistant asks for longer. On Windows it reads a whole drive from the MFT, much faster, when SpaceKnife already has administrator rights, and never asks for them: otherwise it lists every folder. A file with several hard links counts once. An assistant's scans are not saved as snapshots, and network paths (`\\server\share`) are not scanned |
 | Scan status, List scans | A scan's progress or totals; the scans open now |
 | Describe | A path: its size, files and folders, the largest files, the space by file class, the largest items, and what SpaceKnife knows about the folder |
 | List children | A folder's items, largest first or by name |
-| Find | Files matching a [filter](../filtering/), such as `*.iso;>1gb` or `m>1y;>100mb`, optionally only under a path, largest first or by name, with how many match and their size |
+| Find | Files matching a [filter](../filtering/), such as `*.iso;>1gb` or `m>1y;>100mb`, optionally only under a path, largest first or by name, with how many match and their size. The [Everything style](../filtering-everything/) works too, such as `folder:node_modules size:>1gb` |
 | Cleanup candidates | Folders the [cleanup rules](../cleanup/) recognise, largest first, with whether and how they can be cleaned, how many there are and how large in all; only one way of cleaning if asked. Commands are shown, never run |
+| Compare two folders | Two folders matched item by item by their path inside each: what is only in one of them (a whole folder there counts once, with its files), the files whose size differs (or also their modified time, if asked), and how many are the same. Files and folders that are on the other side under another path, moved or renamed, are listed too. For checking a copy or a backup. Names, sizes and times only: the files' contents are not read |
 | List snapshots, Open a snapshot | The saved [snapshots](../snapshots-compare/), and one of them opened as a scan |
 | Close a scan | Closes a scan the assistant opened. In the app, only you close the scans you opened |
 | Stage for deletion (app only) | Puts files or folders into the Delete basket. Protected items (system folders, programs, drive roots) are refused, with why |
 | Delete basket (app only) | What the basket holds, and how much deleting it would free |
 
 Every size is the space taken on disk; logical sizes come along.
+
+The assistant is also told when something is not only on this computer: a drive on a server or in the cloud, a folder a cloud service keeps in sync, files that are only online, and what deleting them would mean. No account names are passed on.
 
 ## Security
 

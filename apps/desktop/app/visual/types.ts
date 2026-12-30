@@ -10,6 +10,11 @@ import type { FrameInfo } from "@/protocol/generated";
 import type { Tiers } from "@/lib/diff";
 import type { ColorMode } from "@/treemap/paint";
 
+import type { Cell, Space } from "./cells";
+import type { HoverLook } from "./hoverLook";
+import type { RowShades } from "./kinds";
+import type { KnownRows } from "./known";
+
 /** Version of this interface; a component built for another one is refused (visual/registry.ts). */
 export const VISUAL_API = 1;
 
@@ -30,6 +35,18 @@ export interface Box {
   y: number;
   w: number;
   h: number;
+}
+
+/** The columns of the class tree (lib/classTree.ts): per row and level the class that takes the most
+ * of it, by its place in the tree's list (255: none), and how much of it that is, in percent (a file:
+ * 100). The levels are worked out each by itself: the largest kind need not be in the largest group. */
+export interface RowKinds {
+  top: Uint8Array;
+  mid: Uint8Array;
+  detail: Uint8Array;
+  topShare: Uint8Array;
+  midShare: Uint8Array;
+  detailShare: Uint8Array;
 }
 
 /** The columns every layout shares (docs/protocol.md §4.1), decoded by visual/frame.ts. */
@@ -56,6 +73,16 @@ export interface VisualFrame {
   delta: BigInt64Array | null;
   dstat: Uint8Array | null;
   names: string[];
+  /** what each row is in the class tree; null from a backend without it */
+  kinds?: RowKinds | null;
+  /** the colours of the class level on the screen (state/classLevel.ts), put here before it is
+   * painted; none: the ten classes' own */
+  shades?: RowShades | null;
+  /** which known place each row is a folder of (its number in FrameInfo.known, from 1; 0: none), and
+   * whether it is the first (1) or the last (2) of its folders */
+  places?: { of: Uint16Array; part: Uint8Array } | null;
+  /** the known places' folders that are lit (state/known.ts), put here before it is painted */
+  known?: KnownRows | null;
   /** the layout's geometry columns by name (also set on the frame itself, see RectFrame / PolarFrame) */
   geometry: Record<string, Int32Array>;
   /** row of a key, -1 when absent; built lazily */
@@ -102,8 +129,17 @@ export interface VisualGeometry<F extends VisualFrame = VisualFrame> {
   anchor(f: F, hit: Hit, slot: AnchorSlot): Pt | null;
   /** room on a row: its long and short extent (breathing picks, minimum sizes, ordering) */
   box(f: F, hit: Hit): { major: number; minor: number };
+  /** of each row whether a frame drawn over the picture touches it, or has all of it (picking.ts) */
+  touches(f: F, frame: Box): Uint8Array;
   /** the row's outline moved `inset` px inward; false when there is nothing to outline */
   path(f: F, hit: Hit, inset: number, out: PathSink): boolean;
+  /** the row as a cell (cells.ts): a rectangle, or a stretch of the turn and of the radius; null for
+   * what isn't drawn. `part` (0–1) of its area, from one end of it along its own direction: a block
+   * up from its bottom (a flat one from the left), a bar from the left, a sector clockwise; at least
+   * `least` px long, as long as the row is */
+  cell(f: F, hit: Hit, part?: number, least?: number): Cell | null;
+  /** what its cells are in, and how far apart neighbours are */
+  space(f: F): Space;
   /** whether a row is painted with a fill of its own (the compare colour scale counts only those) */
   filled(f: F, row: number): boolean;
 }
@@ -145,7 +181,15 @@ export interface DrawPass {
   alpha: number;
   /** zoom animation: `row` of this frame grows to fill the canvas, t from 0 (as laid out) to 1 */
   zoom: { row: number; t: number } | null;
+  /** how strong the labels are (1 without it), while something else is lit */
+  shade?: Shade;
+  /** how far the fills are from the ones before (setFrame with `recolor`), 0–1; done without it */
+  mix?: number;
+  /** how bright the known places are that are new in the picture (visual/known.ts entering) */
+  glow?: number;
 }
+/** Of what is on a row, or on the zoom root (HIT_ROOT). */
+export type Shade = (row: Hit) => number;
 
 /** What the host lends a component instance: one WebGL2 context per host, shared by its instances. */
 export interface VisualContext {
@@ -159,12 +203,15 @@ export interface VisualContext {
 
 /** The pictures of one view in one layout. */
 export interface VisualInstance<F extends VisualFrame = VisualFrame> {
-  /** paint a new frame (pure paint, then upload); buffers are reused */
-  setFrame(f: F, s: PaintSettings): void;
-  /** the hovered row changed */
-  setHover(hit: Hit): void;
+  /** paint a new frame (pure paint, then upload); buffers are reused. `recolor`: the same frame in
+   * other colours, which it comes to with DrawPass.mix */
+  setFrame(f: F, s: PaintSettings, recolor?: boolean): void;
+  /** what shows a row that the pointer is on, over the picture as it is (HIT_NONE: nothing) */
+  hover(hit: Hit): HoverLook;
   /** draw into the GL canvas and the label layer; true while it needs another display frame */
   draw(p: DrawPass): boolean;
+  /** only the label layer: the picture itself is as it was */
+  drawLabels(p: DrawPass): void;
   /** free GL objects; the instance is not used again */
   dispose(): void;
   /** the context came back: make GL objects again (the host then calls setFrame with the last frame) */

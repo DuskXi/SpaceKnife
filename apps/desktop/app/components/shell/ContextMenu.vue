@@ -1,23 +1,29 @@
 <!-- The unified context menu (UI-W5-01…24): an object header, open / show / terminal, copy path ▸,
-     tags ▸, zoom, rescan, the delete basket and the system menu, the same in every front end. It
-     lives in the store as `menu` (state/menu.ts closes it). -->
+     tags ▸, zoom, classify ▸ and hide (folders), rescan, the delete basket and the system menu, the
+     same in every front end. It lives in the store as `menu` (state/menu.ts closes it). -->
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 
+import PluginIcon from "@/components/plugins/PluginIcon.vue";
 import Icon from "@/components/ui/Icon.vue";
 import Kbd from "@/components/ui/Kbd.vue";
 import { classHexNow } from "@/lib/classes";
 import { fmtInt, fmtSize } from "@/lib/format";
 import { inBrowser } from "@/lib/host";
+import { room } from "@/lib/floats";
 import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
 import { folderOf, handOff, handable, notOpenable, revealLabel, textNamesIt } from "@/lib/reveal";
 import { tagLabel } from "@/lib/tags";
-import type { PathForms } from "@/protocol/generated";
+import type { HiddenFolderInfo, PathForms } from "@/protocol/generated";
 import { basketAdd, basketAddBlock, call, rescanFolder, viewCall } from "@/state/actions";
+import { hideFolder, hideRow, settingLocked } from "@/state/hiddenFolders";
 import { closeMenu } from "@/state/menu";
-import { toast, useApp } from "@/state/store";
-import { Kind } from "@/visual/frame";
+import { goToOtherEnd } from "@/state/compare";
+import { runPluginCommand } from "@/state/plugins";
+import { quoteTo, takers } from "@/state/quote";
+import { get, type MenuState, toast, useApp } from "@/state/store";
+import { DStat, Kind } from "@/visual/frame";
 import { hitOfKey } from "@/visual/hover";
 import { rowTitle } from "@/visual/rowTitle";
 import { HIT_NONE, HIT_ROOT } from "@/visual/types";
@@ -47,6 +53,8 @@ interface Item {
   danger?: boolean;
   disabled?: string; // why it is unavailable (tooltip)
   run?: () => void;
+  /** a plugin's: whose it is, said on a line of its own */
+  by?: { name: string; icon: string };
 }
 
 type Sub = "copy" | "tag" | "classify";
@@ -55,10 +63,18 @@ type Sub = "copy" | "tag" | "classify";
 const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
 const samePath = (a: string, b: string) => norm(a) === norm(b);
 
+/** A plugin's command for the item of the menu: it hears of the selected one, so that is it now. */
+async function askPlugin(viewId: string, key: number, plugin: string, command: string): Promise<void> {
+  await viewCall(viewId, "view.select", { key });
+  await runPluginCommand(plugin, command);
+}
+
 const menu = useApp((s) => s.menu);
+const pluginOffers = useApp((s) => s.pluginOffers);
 const view = useApp((s) => (s.menu ? s.views[s.menu.viewId] : undefined));
 const vocab = useApp((s) => s.vocab);
 const settings = useApp((s) => s.settings); // tag display names (W7 标签)
+const conn = useApp((s) => s.conn);
 const scanning = useApp((s) => {
   const st = s.menu ? s.scans[s.menu.scanId] : undefined;
   return st?.state === "scanning" || st?.state === "queued";
@@ -68,8 +84,13 @@ const pos = ref<{ left: number; top: number } | null>(null);
 const forms = shallowRef<PathForms | null>(null);
 // a file whose own name path.forms writes escaped: its folder's forms, where a terminal opens
 const folderForms = shallowRef<PathForms | null>(null);
+// a folder and 「要隐藏的文件夹」 (view.hidden_folder), once read
+const hidden = shallowRef<HiddenFolderInfo | null>(null);
 const active = ref(0);
 const sub = ref<Sub | null>(null);
+/** the submenus open to the left: there is no room at the right */
+const flip = ref(false);
+const SUB_WIDE = 314; // .cm-submenu.wide and its gap
 const choice = ref<string | null | undefined>(undefined); // the folder's class choice, once read
 const subActive = ref(0);
 
@@ -113,6 +134,26 @@ watch(
   { immediate: true },
 );
 
+/** The numbering of the menu's node: since then its number may have gone to something else. */
+const numbering = (m: MenuState): number => m.generation ?? frame.value?.info.generation ?? 0;
+
+// a folder (the zoom root too): listed in 「要隐藏的文件夹」, or can it be (UI-W5-53)
+watch(
+  [menu, node, folder],
+  (_, __, onCleanup) => {
+    hidden.value = null;
+    const m = menu.value;
+    const n = node.value;
+    if (!m || n == null || n <= 0 || !folder.value) return;
+    let live = true;
+    void call("view.hidden_folder", { view_id: m.viewId, node: n, generation: numbering(m) })
+      .then((info) => live && (hidden.value = info))
+      .catch(() => undefined);
+    onCleanup(() => (live = false));
+  },
+  { immediate: true },
+);
+
 // place it: right of the block (8 px), downwards; flip when it does not fit (UI-W5-03)
 watch(
   [menu, forms, row, box],
@@ -128,8 +169,12 @@ watch(
     const a = m.avoid;
     let left = a ? a.x + a.w + 8 : m.x;
     let top = m.y;
-    if (left + w > window.innerWidth - 4) left = a ? Math.max(4, a.x - w - 8) : Math.max(4, m.x - w);
-    if (top + h > window.innerHeight - 4) top = Math.max(4, window.innerHeight - h - 4);
+    // (not over a plugin's page beside the picture: that would be hidden meanwhile)
+    const ours = room();
+    const least = ours.left + 4;
+    if (left + w > ours.right - 4) left = a && a.x - w - 8 >= least ? a.x - w - 8 : a ? Math.max(least, ours.right - w - 4) : Math.max(least, m.x - w);
+    flip.value = left + w + SUB_WIDE > ours.right && left - SUB_WIDE > ours.left;
+    if (top + h > ours.bottom - 4) top = Math.max(4, ours.bottom - h - 4);
     pos.value = { left, top };
     el.focus({ preventScroll: true }); // arrows and Enter work at once (UI-W5-02/22)
   },
@@ -175,7 +220,11 @@ const items = computed<Item[]>(() => {
   const noTerminal = noPath ?? (fm && folderPath == null ? notOpenable() : undefined);
   const parentRow = r >= 0 ? f.parent[r]! : -1;
   const n = node.value;
+  const moved = r >= 0 ? f.dstat?.[r] : f.info.root?.dstat;
   const folderNode = folder.value ? n : parentRow >= 0 ? f.node[parentRow]! : null;
+  // the top of a scan of several roots has no node of its own (the menu's node is null)
+  const hide = n == null ? { hide: true, disabled: t("扫描的根不能隐藏") } : hideRow(hidden.value, settingLocked({ conn: conn.value, settings: settings.value }));
+  const title = head.value?.title;
   const all: Item[] = [
     { id: "open", icon: folder.value ? "folder" : "file", label: t("打开"), disabled: noOpen, run: () => path != null && void window.sk.shell.openPath(path) },
     { id: "reveal", icon: "reveal", label: revealLabel(), keys: "Ctrl+E", disabled: noOpen, run: () => path != null && window.sk.shell.showItemInFolder(path) },
@@ -190,7 +239,21 @@ const items = computed<Item[]>(() => {
     { id: "copy", icon: "copy", label: t("复制路径"), sub: "copy", disabled: noPath },
     { id: "tag", icon: "tag", label: t("加标签"), sub: "tag", disabled: group.value ? t("小项聚合块不能加标签") : undefined },
     { id: "zoom", icon: "layers", label: t("只看这里（放大）"), keys: "Enter", run: () => void viewCall(m.viewId, "view.zoom", { key: m.key }) },
+    ...(moved === DStat.MOVED_OUT || moved === DStat.MOVED_IN
+      ? [{ id: "moved", icon: "moved" as IconName, label: moved === DStat.MOVED_OUT ? t("看它搬到了哪里") : t("看它从哪里搬来"), run: () => void goToOtherEnd(m.viewId, m.key).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e))) }]
+      : []),
     ...(folder.value ? [{ id: "classify", icon: "palette" as IconName, label: t("归类"), sub: "classify" as const, disabled: gone }] : []),
+    ...(folder.value
+      ? [
+          {
+            id: "hide",
+            icon: (hide.hide ? "eyeOff" : "eye") as IconName,
+            label: hide.hide ? t("在画面中隐藏这个文件夹") : t("不再隐藏这个文件夹"),
+            disabled: hide.disabled,
+            run: () => n != null && void hideFolder(m.viewId, { node: n, generation: numbering(m) }, hide.hide, title),
+          },
+        ]
+      : []),
     {
       id: "rescan",
       icon: "refresh",
@@ -207,6 +270,19 @@ const items = computed<Item[]>(() => {
       disabled: gone,
       run: () => void (group.value ? basketAddBlock(m.scanId, m.viewId, m.key, m.generation) : n != null && basketAdd(m.scanId, n, m.generation)),
     },
+    // those that take what the user points to
+    ...takers(get(), m.viewId).flatMap((p): Item[] => {
+      const which = kind.value === Kind.FREE ? "free" : kind.value === Kind.UNKNOWN ? "unknown" : "";
+      if (which ? !m.generation : m.generation == null || (!group.value && (n == null || n <= 0))) return [];
+      const q = { viewId: m.viewId, generation: m.generation!, ...(which ? { from: "special" as const, which } : { from: "items" as const, keys: [group.value ? m.key : n!] }) };
+      return [{ id: `quote:${p.id}`, icon: "plugin", label: t("引用到「{name}」", { name: p.name }), by: { name: p.name, icon: p.icon }, run: () => void quoteTo(p.id, q) }];
+    }),
+    // the commands of the plugins that are on, for something selected: each says whose it is
+    ...pluginOffers.value.flatMap((p) =>
+      p.commands
+        .filter((c) => c.when === "selection")
+        .map((c): Item => ({ id: `plugin:${p.id}/${c.id}`, icon: "plugin", label: c.title, by: { name: p.name, icon: p.icon }, run: () => void askPlugin(m.viewId, m.key, p.id, c.id) })),
+    ),
     { id: "system", icon: "more", label: t("系统菜单…"), disabled: t("系统原生右键菜单还没有接入（见 TODO）") },
   ];
   // in a browser tab the files are on the server: nothing to open, show or run on this computer
@@ -333,10 +409,10 @@ function onKey(e: KeyboardEvent): void {
       <span v-if="head.tag" :class="['tag-shape', head.tag]" :aria-label="t('标签：{tag}', { tag: head.tag })" />
     </div>
     <div v-for="(it, i) in items" :key="it.id">
-      <div v-if="it.id === 'basket' || it.id === 'system'" class="cm-sep" role="separator" />
+      <div v-if="it.id === 'basket' || it.id === 'system' || (it.by && !items[i - 1]?.by)" class="cm-sep" role="separator" />
       <button
         role="menuitem"
-        :class="['cm-item', { active: i === active && !sub, danger: it.danger }]"
+        :class="['cm-item', { active: i === active && !sub, danger: it.danger, by: it.by }]"
         :aria-disabled="!!it.disabled"
         :aria-haspopup="it.sub ? 'menu' : undefined"
         :title="it.disabled"
@@ -344,13 +420,18 @@ function onKey(e: KeyboardEvent): void {
         @click="activate(it)"
       >
         <span class="cm-icon">
-          <Icon :name="it.icon" :size="16" />
+          <PluginIcon v-if="it.by" :icon="it.by.icon" mark />
+          <Icon v-else :name="it.icon" :size="16" />
         </span>
-        <span class="flex">{{ it.label }}</span>
+        <span v-if="it.by" class="flex">
+          <span class="cm-line">{{ it.label }}</span>
+          <span class="cm-by">{{ t("插件 · {name}", { name: it.by.name }) }}</span>
+        </span>
+        <span v-else class="flex">{{ it.label }}</span>
         <Icon v-if="it.sub" name="chevronRight" :size="14" />
         <Kbd v-else-if="it.keys">{{ it.keys }}</Kbd>
       </button>
-      <div v-if="sub && it.sub === sub" :class="['cm-submenu', { wide: sub === 'copy' }]" role="menu" :aria-label="it.label">
+      <div v-if="sub && it.sub === sub" :class="['cm-submenu', { wide: sub === 'copy', flip }]" role="menu" :aria-label="it.label">
         <template v-if="sub === 'classify'">
           <button
             v-for="(c, j) in choices"

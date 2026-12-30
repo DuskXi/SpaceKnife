@@ -4,7 +4,7 @@
 import { focusFilter } from "@/lib/filterInput";
 import { handOff, notOpenable, revealLabel } from "@/lib/reveal";
 import { t } from "@/lib/i18n";
-import { Kind } from "@/visual/frame";
+import { isSynthetic, Kind } from "@/visual/frame";
 import { registeredLayouts } from "@/visual/registry";
 import type { PaletteContext } from "@/protocol/generated";
 
@@ -25,11 +25,16 @@ import {
   setViewSettings,
   showUpdate,
   startScan,
+  switchFilterSyntax,
   toggleSplit,
   viewCall,
 } from "./actions";
+import { cycleClassLevel } from "./classLevel";
 import { cycleDirection, enterCompare, refreshCompareSources } from "./compare";
 import { openHelp } from "./help";
+import { hideFolder } from "./hiddenFolders";
+import { runPluginCommand } from "./plugins";
+import { quoteTo } from "./quote";
 import { type AppState, activeTab, basketCount, focusedViewId, get, set, toast, toggleLog } from "./store";
 import { type ColorModeName, nextColor, nextVisual, offered } from "./visuals";
 
@@ -98,8 +103,9 @@ async function selectionHandOff(): Promise<{ path: string | null; folder: () => 
 /** Where the user is, as the backend's commands see it (palette.query, palette.check). */
 export function paletteContext(s: AppState = get()): PaletteContext {
   const tab = activeTab(s);
-  // the help and disk tabs are, to the backend's commands, tabs without a scan like the settings tab
-  return { tab: tab.kind === "help" || tab.kind === "machine" ? "settings" : tab.kind, scan_id: tab.scanId ?? null, view_id: focusedViewId(s), basket: basketCount(s) };
+  // the help, disk and plugin tabs are, to the backend's commands, tabs without a scan like the settings tab
+  const other = tab.kind === "help" || tab.kind === "machine" || tab.kind === "plugin";
+  return { tab: other ? "settings" : (tab.kind as PaletteContext["tab"]), scan_id: tab.scanId ?? null, view_id: focusedViewId(s), basket: basketCount(s) };
 }
 
 /** The command a key runs through the palette's rules (runShortcut), or null: F5 / Shift+F5 / Ctrl+S,
@@ -126,6 +132,18 @@ export async function runCommand(id: string): Promise<void> {
   const viewId = focusedViewId(s);
   const st = viewId ? s.views[viewId]?.state : undefined;
   const scan = tab.scanId ? s.scans[tab.scanId] : undefined;
+  // a plugin's: plugin:<id> opens it, plugin:<id>/<command>
+  const plugin = /^plugin:([^/]+)(?:\/(.+))?$/.exec(id);
+  if (plugin) return runPluginCommand(plugin[1]!, plugin[2] ?? null);
+  // pointed out to a plugin: quote:<id> what is selected, quote-view:<id> the picture as a whole
+  const quote = /^quote(-view)?:(.+)$/.exec(id);
+  if (quote) {
+    const generation = viewId ? s.views[viewId]?.info?.generation : undefined;
+    if (!viewId || generation == null) return;
+    if (quote[1]) return quoteTo(quote[2]!, { viewId, generation, from: "view" });
+    if (!st?.selected) return toast(t("先选中一项"));
+    return quoteTo(quote[2]!, { viewId, generation, from: "items", keys: [st.selected] });
+  }
   switch (id) {
     case "scan.rescan_all":
       if (scan) await startScan({ roots: scan.roots.map((r) => r.path) }, tab.id);
@@ -133,6 +151,9 @@ export async function runCommand(id: string): Promise<void> {
     case "view.cycle_color":
       if (st?.compare && viewId) return cycleDirection(viewId);
       if (st) await setViewSettings(viewId, { color_mode: nextColor(st.color_mode) });
+      return;
+    case "view.cycle_class_level":
+      if (st && viewId && !st.compare) cycleClassLevel(viewId, st);
       return;
     case "view.color.class":
     case "view.color.flat":
@@ -217,6 +238,9 @@ export async function runCommand(id: string): Promise<void> {
     case "nav.home":
       await viewCall(viewId, "view.home");
       return;
+    case "filter.syntax":
+      if (viewId) await switchFilterSyntax(viewId, s.views[viewId]?.filterSyntax === "everything" ? "skf" : "everything");
+      return focusFilter(viewId);
     case "filter.focus":
       focusFilter(viewId);
       return;
@@ -229,6 +253,14 @@ export async function runCommand(id: string): Promise<void> {
     case "basket.add": {
       const sel = selectedNode();
       if (sel) basketAdd(sel.scanId, sel.node, sel.generation);
+      return;
+    }
+    case "item.hide_folder":
+    case "item.unhide_folder": {
+      // the one the palette's row was about: what is selected, whether it is drawn or not (the row
+      // of the picture that stands for it may be a folder around it)
+      const generation = viewId ? (s.views[viewId]?.info?.generation ?? s.views[viewId]?.frame?.info.generation) : undefined;
+      if (viewId && st?.selected && !isSynthetic(st.selected) && generation != null) await hideFolder(viewId, { node: st.selected, generation }, id === "item.hide_folder");
       return;
     }
     case "item.copy_path": {

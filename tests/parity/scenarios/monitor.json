@@ -3,6 +3,10 @@
   "description": "Live file monitoring over the protocol: the monitor of a finished scan, files and folders created, deleted and renamed reach the tree, the scan topic tells the UI, switching scan.monitor off stops it.",
   "fixtures": {"small": "small"},
   "normalize": {"time_keys": ["mtime"]},
+  "known_diffs": [
+    {"path": "steps/20/result/items", "why": "0.3.8 fixes the count: 0.3.4 counted the rows that relisted folders left behind too (28 for a tree of 6 files and 6 folders)"},
+    {"path": "steps/21/got/*/status/items", "why": "0.3.8 fixes the count: 0.3.4 counted the rows that relisted folders left behind too (28 for a tree of 6 files and 6 folders)"}
+  ],
   "steps": [
     {"call": "scan.start", "params": {"roots": ["$ROOT/small"], "workers": 0, "auto_snapshot": false}, "as": "s", "pick": ["source"]},
     {"wait_scan": "$s.scan_id", "pick": ["state", "items", "monitor"]},

@@ -13,6 +13,7 @@ import AdvancedTools from "@/components/pages/AdvancedTools.vue";
 import ClassesEditor from "@/components/pages/ClassesEditor.vue";
 import ClearTags from "@/components/pages/ClearTags.vue";
 import McpConnect from "@/components/pages/McpConnect.vue";
+import PluginsPage from "@/components/pages/PluginsPage.vue";
 import SettingsFiles from "@/components/pages/SettingsFiles.vue";
 import SettingsFooter from "@/components/pages/SettingsFooter.vue";
 import SettingsGroup from "@/components/pages/SettingsGroup.vue";
@@ -31,6 +32,7 @@ const state = useApp((s) => s.settings);
 const page = useApp((s) => s.settingsPage);
 const query = useApp((s) => s.settingsQuery);
 const conn = useApp((s) => s.conn);
+const toRead = useApp((s) => s.pluginsToRead);
 const meta = computed(() => state.value?.meta ?? EMPTY_META);
 // the search also matches the page names, in the interface language (t() is reactive)
 const hits = computed(() => (query.value.trim() ? searchSettings(meta.value, query.value.trim()) : null));
@@ -68,6 +70,7 @@ const openFile = () => state.value && void window.sk.shell.openPath(state.value.
           >
             <Icon :name="navPage(id).icon" />
             <span class="flex">{{ navPage(id).name }}</span>
+            <span v-if="id === 'plugins' && toRead" class="settings-nav-mark" role="img" :aria-label="t('有插件的风险提示还没看')" :title="t('有插件的风险提示还没看')" />
             <span v-if="hits && (counts.get(id) ?? 0) > 0" class="settings-hit-count mono">{{ counts.get(id) }}</span>
           </button>
         </div>
@@ -104,9 +107,12 @@ const openFile = () => state.value && void window.sk.shell.openPath(state.value.
           <AboutHeader v-if="p.id === 'about'" />
           <ClassesEditor v-if="p.id === 'classes'" />
           <SettingsKeys v-if="p.id === 'keys'" :rows="rows" />
-          <div v-if="p.id !== 'keys'" class="settings-columns">
-            <SettingsGroup v-for="[group, items] in groups" :key="group" :title="group" :note="items[0]?.group_note ?? ''" :rows="items" />
+          <div v-if="p.id !== 'keys'" :class="['settings-columns', { plugins: p.id === 'plugins' }]">
+            <SettingsGroup v-for="[group, items] in p.id === 'plugins' ? groups.slice(0, 1) : groups" :key="group" :title="group" :note="items[0]?.group_note ?? ''" :rows="items" />
             <ClearTags v-if="p.id === 'tags'" />
+            <PluginsPage v-if="p.id === 'plugins'">
+              <SettingsGroup v-for="[group, items] in groups.slice(1)" :key="group" :title="group" :note="items[0]?.group_note ?? ''" :rows="items" />
+            </PluginsPage>
             <McpConnect v-if="p.id === 'advanced'" />
             <AdvancedTools v-if="p.id === 'advanced'" />
             <SettingsFiles v-if="p.id === 'advanced'" />

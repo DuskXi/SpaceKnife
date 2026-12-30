@@ -4,7 +4,8 @@ import { computed } from "vue";
 
 import Kbd from "@/components/ui/Kbd.vue";
 import { fmtDateTime, fmtDuration, fmtInt, fmtSize } from "@/lib/format";
-import { byLang, t } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
+import { methodText, rootName, rootState } from "@/lib/scanProgress";
 import { activeTab, set, useApp } from "@/state/store";
 
 const tab = useApp((s) => activeTab(s));
@@ -17,8 +18,10 @@ const rows = computed(() => {
   const running = s.state === "scanning" || s.state === "queued";
   const state = { queued: t("排队中"), scanning: t("扫描中"), done: t("已完成"), cancelled: t("已停止（结果保留）"), failed: t("失败") }[s.state];
   const left: [string, string][] = [
-    // 「快照」: the one snapshot this tab shows (as a log source and elsewhere: the snapshots, plural)
-    [t("扫描方式"), s.source === "snapshot" ? byLang("快照", "Snapshot") : s.method === "mft" ? t("MFT 快速扫描") : t("硬扫描")],
+    [t("扫描方式"), methodText(s)],
+    ...(s.source === "scan" && s.roots.length > 1
+      ? s.roots.map((r): [string, string] => [rootName(r), `${r.method === "mft" ? t("MFT 快速扫描") : t("硬扫描")} · ${rootState(r)}`])
+      : []),
     [t("状态"), s.paused && running ? t("已暂停") : state],
     [t("开始"), s.started_at ? fmtDateTime(Date.parse(s.started_at) / 1000) : "—"],
     [t("结束"), s.finished_at ? fmtDateTime(Date.parse(s.finished_at) / 1000) : running ? t("进行中") : "—"],

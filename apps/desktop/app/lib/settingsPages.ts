@@ -7,7 +7,8 @@ import { t } from "@/lib/i18n";
 import type { IconName } from "@/lib/icons";
 import type { SettingsPageId } from "@/state/store";
 
-export type SettingValue = boolean | number | string;
+// (a string before a boolean: Vue makes `true` of "" for a prop that takes a boolean first)
+export type SettingValue = string | number | boolean;
 
 // name and note translate each time they are read (getters), so a language switch applies (M7.5)
 export const PAGES: { id: SettingsPageId; readonly name: string; icon: IconName; readonly note: string }[] = [
@@ -83,6 +84,16 @@ export const PAGES: { id: SettingsPageId; readonly name: string; icon: IconName;
     },
   },
   {
+    id: "plugins",
+    get name() {
+      return t("插件");
+    },
+    icon: "plugin",
+    get note() {
+      return t("扩展包和插件：装了什么，各自能做什么");
+    },
+  },
+  {
     id: "advanced",
     get name() {
       return t("高级");
@@ -106,7 +117,7 @@ export const PAGES: { id: SettingsPageId; readonly name: string; icon: IconName;
 export const GROUPS: SettingsPageId[][] = [
   ["general", "appearance", "treemap"],
   ["scan", "classes", "tags"],
-  ["keys", "advanced", "about"],
+  ["keys", "plugins", "advanced", "about"],
 ];
 export const pageName = (id: string): string => PAGES.find((p) => p.id === id)?.name ?? id;
 export const pageOf = (id: string) => PAGES.find((x) => x.id === id) ?? PAGES[0]!;

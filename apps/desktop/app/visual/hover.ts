@@ -2,14 +2,13 @@
 //
 // A row numbers one frame only: every new picture (a file change, a scan's progress, a zoom) has
 // its own rows. So the host never carries a row from one picture to the next. It keeps what stays
-// the same between pictures — where the pointer is over the picture, and a key lit from outside
-// (a hover in the result list) — and works the row out again, in this one place, whenever the
-// picture or either of them changes. (Two paths used to write the row, one from the pointer and
-// one from the outside key; on every new frame the second cleared what the first had just lit.)
+// the same between pictures, where the pointer is over the picture, and works the row out again, in
+// this one place, whenever either changes. (What a row of a list stands for is lit in another way:
+// state/pointAt.ts.)
 
 import { HIT_NONE, HIT_ROOT, type Hit, type HoverInfo, type VisualFrame } from "./types";
 
-/** The row of a key, or the zoom root when that is the key (result list hover, context menu). */
+/** The row of a key, or the zoom root when that is the key. */
 export function hitOfKey(f: VisualFrame, key: number): Hit {
   const row = f.rowOf(key);
   return row >= 0 ? row : f.info.root?.key === key ? HIT_ROOT : HIT_NONE;
@@ -22,20 +21,13 @@ export interface HoverInputs {
   moving: boolean;
   /** the row under the pointer, worked out in `frame`, while the pointer is over the picture; null once it left */
   pointer: Hit | null;
-  /** a key lit from outside the picture (null: none) */
-  key: number | null;
 }
 
-/** The row to light in `frame`: the one under the pointer while it is over the picture, else the
- * outside key's row. */
-export function hoverTarget(i: HoverInputs): Hit {
-  if (!i.frame || i.moving) return HIT_NONE;
-  if (i.pointer !== null) return i.pointer;
-  return i.key === null ? HIT_NONE : hitOfKey(i.frame, i.key);
-}
+/** The row to light in `frame`: the one under the pointer while it is over the picture. */
+export const hoverTarget = (i: HoverInputs): Hit => (!i.frame || i.moving ? HIT_NONE : (i.pointer ?? HIT_NONE));
 
-/** What the instance on screen shows lit, so that a change reaches it once. An instance drops its
- * row with every new frame and starts with none: call `dropped()` then. */
+/** The row that is shown lit, so that a change is taken once. Every new frame has rows of its own:
+ * call `dropped()` then. */
 export class HoverLight {
   private shown: Hit = HIT_NONE;
 
@@ -47,11 +39,10 @@ export class HoverLight {
     this.shown = HIT_NONE;
   }
 
-  /** Light `hit` on `instance`; true when that changed what it shows (it needs drawing). */
-  set(instance: { setHover(hit: Hit): void } | null | undefined, hit: Hit): boolean {
+  /** True when that is another one. */
+  set(hit: Hit): boolean {
     if (hit === this.shown) return false;
     this.shown = hit;
-    instance?.setHover(hit);
     return true;
   }
 }

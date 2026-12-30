@@ -11,7 +11,18 @@ use common::*;
 use serde_json::json;
 use sk_protocol::scan::ScanStateName;
 
+/// One at a time: they share a home, and two that save its settings at the same moment take the file
+/// from each other.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A finished scan that nothing watches: the monitor's own frames would mix with the pushes here
+/// (view_server.rs `scanned`).
 async fn scanned(c: &Client, root: &std::path::Path) -> String {
+    c.ok(
+        "settings.update",
+        json!({"values": {"scan.monitor": false}}),
+    )
+    .await;
     let st = c
         .ok(
             "scan.start",
@@ -38,6 +49,7 @@ async fn view(c: &Client, scan_id: &str) -> String {
 /// the pending final one (0.3.4 cancelled the push).
 #[tokio::test]
 async fn closing_the_view_drops_a_pending_final() {
+    let _g = SERIAL.lock().await;
     let srv = server().await;
     let c = Client::open(&srv.url).await;
     let tmp = tempfile::tempdir().unwrap();
@@ -77,6 +89,7 @@ async fn closing_the_view_drops_a_pending_final() {
 
 #[tokio::test]
 async fn the_palette_toggle_needs_a_bin() {
+    let _g = SERIAL.lock().await;
     let srv = server().await;
     let c = Client::open(&srv.url).await;
     let tmp = tempfile::tempdir().unwrap();

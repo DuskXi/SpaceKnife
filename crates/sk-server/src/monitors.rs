@@ -90,6 +90,11 @@ impl MonitorHooks for ServerHooks {
         self.method() == Some(ScanMethodUsed::Mft)
     }
 
+    fn roots_read_elsewhere(&self) -> Vec<usize> {
+        let scanner = self.scan.upgrade().and_then(|h| h.scanner.clone());
+        scanner.map(|s| s.taken_roots()).unwrap_or_default()
+    }
+
     fn remapped(&mut self, nodes: &Nodes, remap: &IdRemap) {
         let Some(h) = self.scan.upgrade() else { return };
         let store = h.store.clone();
@@ -187,10 +192,16 @@ impl MonitorManager {
             watch,
             coalesce: coalesce(server),
             hard_rule: h.st.lock().method == ScanMethodUsed::Hard,
-            gate: h
-                .governor
-                .clone()
-                .map(|g| Arc::new(g) as Arc<dyn sk_core::scan::IoGate>),
+            links_once: scanner.links_once(),
+            gates: match h.disks.is_empty() {
+                true => Vec::new(),
+                false => (0..h.roots.read().len())
+                    .map(|i| {
+                        let disk = h.disks.iter().find(|d| d.roots.contains(&i));
+                        disk.map(|d| d.gate.clone())
+                    })
+                    .collect(),
+            },
             usn: if cfg!(windows) {
                 Some(server.scans.helper.clone() as Arc<dyn sk_core::monitor::pipeline::UsnSource>)
             } else {

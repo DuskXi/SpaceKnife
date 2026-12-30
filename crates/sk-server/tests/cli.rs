@@ -222,6 +222,41 @@ fn version_survives_a_closed_stdout() {
     assert!(!err.contains("panicked"), "{err}");
 }
 
+/// A port that browsers refuse to connect to is replaced when the system picked it, not when the user
+/// did.
+#[test]
+fn headless_and_the_ports_that_browsers_refuse() {
+    let root = scratch();
+    let ui = ui_in(&root.path().join("ui"));
+    let free = |port: &u16| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok();
+    let refused = (sk_server::ports::REFUSED.into_iter()).find(free).unwrap();
+    let start = |port: u16| {
+        let mut c = cli(root.path(), "en");
+        c.args(["headless", "--listen", &format!("127.0.0.1:{port}"), "--ui"])
+            .arg(&ui)
+            .env("SPACEKNIFE_PROBE_PORTS", refused.to_string());
+        Headless::start(c)
+    };
+    let note = |h: &Headless| {
+        h.lines
+            .find(|l| l.contains("refuse to connect").then_some(()))
+    };
+    // the system picks one of them: another is taken, and there is nothing to say
+    let h = start(0);
+    assert!(!sk_server::ports::refused(h.port));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(note(&h).is_none(), "{}", h.lines.all().join("\n"));
+    drop(h);
+    // the user says so: it is theirs, and they are told
+    let h = start(refused);
+    assert_eq!(h.port, refused);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while note(&h).is_none() {
+        assert!(Instant::now() < deadline, "{}", h.lines.all().join("\n"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Headless mode with its stdout closed keeps serving (it used to panic on its first line).
 #[test]
 fn headless_survives_a_closed_stdout() {
@@ -268,6 +303,45 @@ fn headless_survives_a_closed_stdout() {
     let _ = child.kill();
     let _ = child.wait();
     assert!(served, "{}", lines.all().join("\n"));
+}
+
+/// `run … search "…"`: a filter in the Everything syntax, also in what is exported; a mistake is
+/// named with its place.
+#[test]
+fn run_searches_in_the_everything_syntax() {
+    let root = scratch();
+    let tree = root.path().join("tree");
+    std::fs::create_dir_all(tree.join("node_modules/x")).unwrap();
+    std::fs::create_dir_all(tree.join("none")).unwrap();
+    std::fs::write(tree.join("node_modules/x/i.js"), "12345").unwrap();
+    std::fs::write(tree.join("notes.txt"), "1").unwrap();
+    let out = root.path().join("out.json");
+    let search = |text: &str| {
+        let mut c = cli(root.path(), "en");
+        c.arg("run").arg("scan").arg(&tree).args(["search", text]);
+        c.args(["export", "json"]).arg(&out).arg("autoclose");
+        run(c)
+    };
+    let (code, _, err) = search("node_modules|empty:");
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.contains("2 folders, 1 file"), "{err}");
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(doc["filter_syntax"], "everything");
+    let mut names: Vec<&str> = doc["roots"][0]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["node_modules", "none"]);
+    let (code, _, err) = search("notes dupe:");
+    assert_eq!(code, Some(2), "{err}");
+    assert!(
+        err.contains("dupe:") && err.contains("doesn't record"),
+        "{err}"
+    );
 }
 
 /// `spaceknife-cli scan <folder> > NUL` (`>/dev/null`): 0.3.4's Python command line took NUL

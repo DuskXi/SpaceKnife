@@ -3,7 +3,9 @@
 // The Chinese text in the code is the message id, gettext style: t("开始扫描") returns it as is in
 // Chinese and looks it up in the English catalog otherwise. The catalog is the JSON files under
 // locales/en/ (one per area, merged): {"中文原文": "English"}. Placeholders are {name} and stay
-// the same in both languages: t("已导出 {n} 项", { n: 3 }).
+// the same in both languages: t("已导出 {n} 项", { n: 3 }). Chinese has one form for any number; the
+// English entry gives two where it needs them, «#» standing for the number:
+// "Exported {n|# item|# items}".
 //
 // The language comes from the backend's settings (state.language: 「界面语言」 resolved, 跟随系统
 // included); until it answers, the browser's. The language is a Vue ref: every render that called
@@ -33,7 +35,35 @@ export function setLang(value: Lang): void {
 export function t(zh: string, fields?: Record<string, string | number>): string {
   const text = current.value === "en" ? (EN[zh] ?? zh) : zh;
   if (!fields) return text;
-  return text.replace(/\{(\w+)\}/g, (m, k: string) => (k in fields ? String(fields[k]) : m));
+  return fillParts(text, fields)
+    .map((p) => p.text)
+    .join("");
+}
+
+/** A text of t() (asked for without fields) with its placeholders filled in, in pieces: the
+ *  `value` ones are the fields', for a template that styles them. A placeholder with no field
+ *  stays as it is. */
+export function fillParts(text: string, fields: Record<string, string | number>): { text: string; value: boolean }[] {
+  const out: { text: string; value: boolean }[] = [];
+  const add = (piece: string, value: boolean) => {
+    if (piece) out.push({ text: piece, value });
+  };
+  let from = 0;
+  for (const m of text.matchAll(/\{(\w+)(?:\|([^{}|]*)\|([^{}|]*))?\}/g)) {
+    const [whole, name, one, more] = m;
+    if (!(name! in fields)) continue;
+    add(text.slice(from, m.index), false);
+    from = m.index + whole.length;
+    const value = String(fields[name!]);
+    // {n|# item|# items}: the words around the number go with it
+    const words = one === undefined || more === undefined ? "#" : value === "1" ? one : more;
+    words.split("#").forEach((word, i) => {
+      if (i) add(value, true);
+      add(word, false);
+    });
+  }
+  add(text.slice(from), false);
+  return out;
 }
 
 /** Pick per language when the two texts differ in structure, not just words. */

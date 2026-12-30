@@ -148,6 +148,22 @@ export function electronApi(bridge: ElectronBridge, target: Pick<Window, "addEve
       openFile: (options: FileDialogOptions) => invoke<string | null>("sk:openFile", options),
       saveFile: (options: FileDialogOptions & { defaultName: string }) => invoke<string | null>("sk:saveFile", options),
     },
+    plugins: {
+      prepare: () => bridge.send("sk:pluginPrepare"),
+      warm: async (place) => (bridge.send("sk:pluginWarm", place), ""),
+      open: async (id, place, background) => {
+        // the main process answers with the view or with why not (an error thrown there would come
+        // with Electron's own words around it)
+        const r = await invoke<{ view: string } | { error: string }>("sk:pluginOpen", id, place, background);
+        if ("error" in r) throw new Error(r.error);
+        return r.view;
+      },
+      close: (view, hung) => bridge.send("sk:pluginClose", view, hung),
+      place: (place, visible) => bridge.send("sk:pluginPlace", place, visible),
+      focus: (plugin) => bridge.send("sk:pluginFocus", plugin),
+      picture: () => invoke<string>("sk:pluginPicture"),
+      inFront: () => invoke<boolean>("sk:pluginInFront"),
+    },
     files: {
       pathOf: (file) => bridge.pathOf(file),
       onDropPaths: (cb) => drops.onDrop(cb),

@@ -9,6 +9,7 @@ use sk_core::tr;
 use sk_core::volume::{list_volumes, volume_for};
 use sk_protocol::EmptyResult;
 use sk_protocol::io::{IoStatusEvent, IoStatusList, IoTopicParams, TOPIC_IO};
+use sk_protocol::known::{PathMarks, PathMarksResult};
 use sk_protocol::methods::*;
 use sk_protocol::scan::{
     PathCheck, PathCheckResult, PathCheckState, ScanListResult, ScanProgressEvent, ScanStateName,
@@ -99,6 +100,9 @@ pub fn check_paths(paths: &[String]) -> PathCheckResult {
     }
     PathCheckResult { items, roots: kept }
 }
+
+/// `TreeSummaryResult.skipped` names at most this many.
+const SKIPPED_SHOWN: usize = 50;
 
 /// `tree.summary`: parent, largest files, class totals (with what folder classes took over),
 /// newest change, tag, volume, and why the node takes a folder class.
@@ -269,6 +273,19 @@ pub fn summary_of(h: &ScanHandle, node: NodeId, top: usize) -> Result<TreeSummar
         None,
     );
     let tag = tag_of(&mut gaps, node);
+    let levels = walk
+        .summary()
+        .filter(|s| !s.details.is_empty())
+        .map(|s| sk_core::summary::levels(&classes, s));
+    let online = walk.summary().map(|s| (s.online_files, s.online_bytes));
+    let place = h.place_of(&nodes, node, online);
+    let skipped = walk.summary().map_or_else(Vec::new, |s| {
+        sk_core::view::places::skipped(&nodes, &s.skipped)
+            .into_iter()
+            .take(SKIPPED_SHOWN)
+            .map(|(node, path, place)| sk_protocol::scan::SkippedFolder { node, path, place })
+            .collect()
+    });
     Ok(TreeSummaryResult {
         node: info,
         path: shown(&base),
@@ -283,6 +300,10 @@ pub fn summary_of(h: &ScanHandle, node: NodeId, top: usize) -> Result<TreeSummar
         gaps: gaps.into_items(),
         // `nodes` is still held: the numbering its ids were read in
         generation: h.store.generation(),
+        place,
+        skipped,
+        levels,
+        marks: Some(h.folder_classes.found(&nodes).marks(&nodes, node)),
     })
 }
 
@@ -480,6 +501,34 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
                 node: node_info(&nodes, p.node),
                 path: nodes.path_printable(p.node),
                 on_disk: on_disk(&nodes, p.node),
+                place: h.place_of(&nodes, p.node, None),
+                class_at: h.ctx.kinds.at(&nodes, &h.ctx.basis.classes(&nodes), p.node),
+                marks: Some(h.folder_classes.found(&nodes).marks(&nodes, p.node)),
+            }
+        })
+        .await
+    });
+
+    r.add::<PathMarksMethod, _, _>(|call, p| async move {
+        let h = call.server.scans.get(&p.scan_id)?;
+        crate::compute::compute(move || {
+            let nodes = h.store.read();
+            let here = |n: &NodeId| (*n as usize) < nodes.len();
+            let found = h.folder_classes.found(&nodes);
+            let of_nodes = p.nodes.iter().map(|&n| match here(&n) {
+                true => found.marks(&nodes, n),
+                false => PathMarks::default(),
+            });
+            let of_paths = p
+                .paths
+                .iter()
+                .map(|path| match nodes.find_shown(Path::new(path)) {
+                    Some(n) if n != 0 => found.marks(&nodes, n),
+                    _ => sk_core::known::marks_of_text(path),
+                });
+            PathMarksResult {
+                marks: of_nodes.chain(of_paths).collect(),
+                generation: h.store.generation(),
             }
         })
         .await
@@ -526,7 +575,15 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
         async move {
             let h = call.server.scans.get(&p.scan_id)?;
             h.check_node(p.node)?;
-            let key = format!("tree.summary:{}", call.session.id);
+            // the legend of the classes, the details and the list of the largest files ask for one each,
+            // with none, a few and many files (`top`): none is to put another's question aside, and one
+            // connection has no more than these three waiting
+            let files = match p.top {
+                0 => "none",
+                1..=5 => "few",
+                _ => "many",
+            };
+            let key = format!("tree.summary:{}:{files}", call.session.id);
             latest
                 .run(key, move || summary_of(&h, p.node, p.top as usize))
                 .await?

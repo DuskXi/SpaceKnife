@@ -120,5 +120,5 @@ console.log(JSON.stringify(said));
     expect(said.electronFs).not.toBe("removed"); // ENOTEMPTY on Linux, EBUSY on Windows
     expect(said.removeTree).toBe("removed");
     expect(existsSync(ours)).toBe(false);
-  });
+  }, 70_000); // longer than the program may take: its first start after a download can be slow
 });

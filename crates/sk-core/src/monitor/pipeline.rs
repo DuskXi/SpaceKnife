@@ -4,7 +4,9 @@
 //! A platform watcher per scan root reports where something changed; batches are coalesced
 //! (`coalesce` of quiet, at most [`MAX_WAIT`]), then
 //!
-//! - a file whose size or times changed is updated in place ([`mutate::update_stats`]);
+//! - a file whose size or times changed is updated in place ([`mutate::update_stats`]); on Windows
+//!   volumes whose events have no numbers (ReFS, network shares) the file is asked, or its folder
+//!   listed again when many of its files changed ([`ASK_FILES`]);
 //! - a folder whose entries changed is listed again — one level, with the scan's own lister — and
 //!   folded in by [`mutate::relist`] (deepest folders first); new folders are scanned;
 //! - a lost batch (`overflow`) is replayed from the NTFS change journal when the elevated helper
@@ -20,7 +22,7 @@
 //! Changes run under the store's [`sk_store::Writer`]; [`MonitorHooks`] lets the views remap
 //! their node ids (while the writer is held) and flash what changed (after). While a hard scan
 //! still runs, folders with children waiting in its queue are deferred; while an MFT scan reads,
-//! everything waits for its tree.
+//! everything waits for its tree (in a scan of several drives, what changes on the drive read).
 //!
 //! Per-folder watchers (inotify, polling) get the scan's folders in ticks ([`ScanMonitor::feed`]),
 //! once the scan has listed them and only those it could list, with the mtime the scan recorded
@@ -45,7 +47,9 @@ use sk_store::{Flags, Kind, NodeId, Nodes, Store, mutate};
 
 use super::poll::PollWatcher;
 use super::{Change, ChangeKind, LockExt, Sink, WatchState, Watcher, create_watcher, unpoison};
-use crate::scan::{IoGate, RootInfo, entry_batch, fold_slice, path_inside};
+use crate::scan::{
+    IoGate, RootInfo, entry_batch, fold_slice, maybe_linked, path_inside, settle_links,
+};
 use crate::volume;
 
 /// A steady stream of events is still applied this often.
@@ -62,6 +66,15 @@ pub const DIRTY_MAX_WAIT: Duration = Duration::from_secs(10);
 pub const DIRTY_BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// Folders listed per round of a subtree rescan.
 pub const LIST_BATCH: usize = 64;
+/// Changed files whose events have no numbers are asked, up to this many of a folder: listing it
+/// tells the same, but reads every entry and moves the folder's rows to new ids ...
+pub const ASK_FILES: usize = 16;
+/// ... and more of them while they are at most one in this many of its entries: opening a file
+/// costs a few times what a listing takes for an entry, over a network many times.
+pub const ASK_SHARE: usize = 64;
+/// Asked in up to this many threads, each with at least [`ASK_EACH`] files.
+const ASK_THREADS: usize = 8;
+const ASK_EACH: usize = 8;
 pub const FREE_REFRESH: Duration = Duration::from_secs(1);
 /// Checkpoints of the USN journal move on this often.
 pub const USN_PERIOD: Duration = Duration::from_secs(30);
@@ -151,13 +164,20 @@ pub trait MonitorHooks {
     fn mft_running(&self) -> bool {
         false
     }
+    /// Of a scan of several roots, those (their places) whose tree is read elsewhere and comes in
+    /// at once ([`crate::scan::Scanner::take_root`]): changes in them wait for it.
+    fn roots_read_elsewhere(&self) -> Vec<usize> {
+        Vec::new()
+    }
     /// Rows moved: called with the writer held (`nodes` is its view); views remap their ids.
     /// Never take the store's read or write guard in here.
     fn remapped(&mut self, _nodes: &Nodes, _remap: &IdRemap) {}
     /// The store was compacted and adopted: every id is new (`remap[old]` = new id or -1).
     /// Called with the writer held.
     fn compacted(&mut self, _nodes: &Nodes, _remap: &[i32]) {}
-    /// Changes were applied: node → change of allocation (new ids), for the views to flash.
+    /// Changes were applied: node → change of allocation (new ids), for the views to flash. Also
+    /// after every change of ids ([`MonitorHooks::remapped`], [`MonitorHooks::compacted`]), with
+    /// an empty map when no size changed: what is on screen still names the old ones.
     fn applied(&mut self, _flashes: &HashMap<NodeId, i64>) {}
     /// A root's volume was read again and its free or used space changed.
     fn volumes_changed(&mut self, _roots: &[RootInfo]) {}
@@ -214,8 +234,11 @@ pub struct MonitorOptions {
     pub poll_rate: u32,
     /// The tree came from a hard scan: file sizes from events follow its allocation rule.
     pub hard_rule: bool,
-    /// The disk-load limit of the scan (asked before each listing batch while it runs).
-    pub gate: Option<Arc<dyn IoGate>>,
+    /// Hard links count once ([`crate::scan::Scanner::links_once`]).
+    pub links_once: bool,
+    /// The disk-load limit of each root's disk, in the order of the roots (empty: no limit), asked
+    /// before each listing batch while the scan runs.
+    pub gates: Vec<Option<Arc<dyn IoGate>>>,
     /// The change journal (Windows, elevated helper running).
     pub usn: Option<Arc<dyn UsnSource>>,
     /// When the scan started (its first listing; None: when the monitor is made). Per-folder
@@ -238,7 +261,8 @@ impl Default for MonitorOptions {
             poll_interval: 30.0,
             poll_rate: 2000,
             hard_rule: true,
-            gate: None,
+            links_once: true,
+            gates: Vec::new(),
             usn: None,
             listed_after: None,
             dirty_max_wait: DIRTY_MAX_WAIT,
@@ -347,6 +371,9 @@ pub struct ScanMonitor {
     asked: HashSet<PathBuf>,
     /// folders asked to be listed again, one level: done at the next turn
     relists: HashSet<PathBuf>,
+    /// files that gained or lost a name (`ino_key`s): which name counts is settled at the end of
+    /// the turn (once a running scan is done: it counts the names it meets by itself)
+    linked: Vec<u64>,
     pub events: i64,
     pub changes: i64,
     pub overflows: i64,
@@ -442,6 +469,14 @@ pub fn hard_alloc(size: i64, alloc: i64, cloud: bool, opts: &RootOptions) -> Opt
     Some((size + cluster - 1) / cluster * cluster)
 }
 
+#[cfg(windows)]
+use super::win::ask_file;
+/// Elsewhere the events that need it don't exist ([`ScanMonitor::process`]).
+#[cfg(not(windows))]
+fn ask_file(_path: &Path, _cluster: i64) -> Option<Change> {
+    None
+}
+
 /// Names of a one-folder listing no path stands for alone: held more than once, or with a
 /// separator in them.
 fn unnamed(res: &SliceResult) -> HashSet<Vec<u8>> {
@@ -492,6 +527,7 @@ impl ScanMonitor {
             forced_wait,
             asked: HashSet::new(),
             relists: HashSet::new(),
+            linked: Vec::new(),
             events: 0,
             changes: 0,
             overflows: 0,
@@ -633,6 +669,7 @@ impl ScanMonitor {
         self.index.forget();
         self.fed = 0;
         self.waiting.clear();
+        self.linked.clear();
         self.ino = None;
     }
 
@@ -727,6 +764,7 @@ impl ScanMonitor {
             || !self.fed()
             || !self.asked.is_empty()
             || !self.relists.is_empty()
+            || !self.linked.is_empty()
         {
             Some(SCAN_TICK)
         } else {
@@ -776,6 +814,20 @@ impl ScanMonitor {
             q.extend(later);
             return;
         }
+        let away = hooks.roots_read_elsewhere();
+        let batch = if away.is_empty() {
+            batch
+        } else {
+            let (keep, now): (Vec<Change>, Vec<Change>) = batch.into_iter().partition(|c| {
+                self.root_index(&c.path)
+                    .is_some_and(|root| away.contains(&root))
+            });
+            let mut q = self.inbox.queue.locked();
+            let later = std::mem::take(&mut *q);
+            *q = keep;
+            q.extend(later);
+            now
+        };
         let r =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.process(batch, hooks)));
         if r.is_err() {
@@ -903,12 +955,21 @@ impl ScanMonitor {
         let mut stats: HashMap<PathBuf, Change> = HashMap::new();
         let mut lost: HashSet<PathBuf> = HashSet::new();
         let mut folders: HashSet<PathBuf> = std::mem::take(&mut self.deferred);
+        // folder → its files that changed, as events without numbers say
+        let mut bare: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
         let n_batch = batch.len();
         for ch in batch {
             match ch.kind {
                 ChangeKind::Overflow => {
                     self.overflows += 1;
                     lost.insert(ch.path);
+                }
+                // Windows, a volume without the extended change information (ReFS, network
+                // shares): the event has no numbers
+                ChangeKind::Modified if cfg!(windows) && ch.size.is_none() => {
+                    bare.entry(parent_dir(&ch.path))
+                        .or_default()
+                        .insert(ch.path);
                 }
                 ChangeKind::Modified if ch.is_dir != Some(true) => {
                     stats.insert(ch.path.clone(), ch);
@@ -935,9 +996,11 @@ impl ScanMonitor {
             }
         }
         self.usn_tick(now);
-        if folders.len() > STORM_FOLDERS || n_batch > STORM_EVENTS {
+        bare.retain(|folder, _| !folders.contains(folder)); // listed anyway
+        if folders.len() + bare.len() > STORM_FOLDERS || n_batch > STORM_EVENTS {
             let mut all = folders.clone();
             all.extend(stats.keys().map(|p| parent_dir(p)));
+            all.extend(bare.drain().map(|(folder, _)| folder));
             self.trees.extend(common_roots(&all));
             self.dirty_at.get_or_insert(now);
             hooks.message(crate::tr!(
@@ -952,6 +1015,9 @@ impl ScanMonitor {
         folders.extend(self.relists.drain());
 
         let t0 = Instant::now();
+        if !bare.is_empty() {
+            self.ask(bare, &mut stats, &mut folders);
+        }
         let mut changes = 0i64;
         let mut flashes: HashMap<NodeId, i64> = HashMap::new();
         if !stats.is_empty() {
@@ -1009,8 +1075,10 @@ impl ScanMonitor {
                 }
             }
         }
+        let mut moved = false;
         while !targets.is_empty() {
             let applied = self.relist(&targets, hooks, running);
+            moved |= applied.moved;
             flashes.extend(applied.flashes);
             changes += applied.changes;
             self.hand_over(&applied.readable); // before their new subfolders (the next feed)
@@ -1026,15 +1094,41 @@ impl ScanMonitor {
                 }
             }
         }
-        if changes > 0 || !flashes.is_empty() {
+        if !running {
+            // a new name of a file that counts already flashes by 0, not by its size
+            for (id, d) in self.settle_links() {
+                *flashes.entry(id).or_default() += d;
+            }
+        }
+        // rows moved: the views need a frame with the new ids even when no size changed (a
+        // database, a virtual disk written in place where events have no numbers)
+        if changes > 0 || !flashes.is_empty() || moved {
             self.changes += changes;
             self.last_apply_ms = t0.elapsed().as_secs_f64() * 1000.0;
             if self.refresh_free() {
                 hooks.volumes_changed(&self.roots);
             }
             hooks.applied(&flashes);
-            self.maybe_compact(hooks, running);
+            if self.maybe_compact(hooks, running) {
+                hooks.applied(&HashMap::new()); // every id changed: a frame with the new ones
+            }
         }
+    }
+
+    /// Lets one name count of every file that gained or lost one; the files whose folder's
+    /// allocation changed by it, and by how much.
+    fn settle_links(&mut self) -> Vec<(NodeId, i64)> {
+        if self.linked.is_empty() {
+            return Vec::new();
+        }
+        let inos = std::mem::take(&mut self.linked);
+        let roots: Vec<(NodeId, &RootOptions)> = self
+            .roots
+            .iter()
+            .map(|r| r.node)
+            .zip(self.root_opts.iter())
+            .collect();
+        settle_links(&mut self.store.write(), inos, &roots)
     }
 
     /// Folders to list again, by node: missing ones resolve to their deepest known ancestor;
@@ -1073,6 +1167,75 @@ impl ScanMonitor {
 
     fn root_index(&self, path: &Path) -> Option<usize> {
         self.roots.iter().position(|r| path_inside(path, &r.path))
+    }
+
+    /// Files that changed on a volume whose events have no numbers: those of each folder are
+    /// asked (into `stats`), or the folder is to be listed again (into `folders`).
+    fn ask(
+        &mut self,
+        bare: HashMap<PathBuf, HashSet<PathBuf>>,
+        stats: &mut HashMap<PathBuf, Change>,
+        folders: &mut HashSet<PathBuf>,
+    ) {
+        let mut files: Vec<(PathBuf, i64)> = Vec::new();
+        {
+            let r = self.store.read();
+            for (folder, changed) in bare {
+                let entries = match self.index.locate(&r, bytes(&folder)).0 {
+                    Some(n) if r.kind(n) == Kind::Dir => r.child_count(n) as usize,
+                    _ => 0,
+                };
+                if entries == 0
+                    || (changed.len() > ASK_FILES && changed.len() * ASK_SHARE > entries)
+                {
+                    folders.insert(folder);
+                    continue;
+                }
+                let cluster = self
+                    .root_index(&folder)
+                    .and_then(|i| self.root_opts.get(i))
+                    .map_or(0, |o| o.cluster_size);
+                for path in changed {
+                    match self.index.locate(&r, bytes(&path)).0 {
+                        Some(n) if r.kind(n) == Kind::File => files.push((path, cluster)),
+                        // a folder's own times changed: its entries tell the rest
+                        Some(n) if r.kind(n) == Kind::Dir => {}
+                        _ => {
+                            folders.insert(folder.clone());
+                        }
+                    }
+                }
+            }
+        }
+        files.retain(|(p, _)| !folders.contains(&parent_dir(p)));
+        let threads = (files.len() / ASK_EACH).clamp(1, ASK_THREADS);
+        let answers: Vec<Option<Change>> = if threads == 1 {
+            files.iter().map(|(p, c)| ask_file(p, *c)).collect()
+        } else {
+            std::thread::scope(|s| {
+                let hs: Vec<_> = files
+                    .chunks(files.len().div_ceil(threads))
+                    .map(|part| {
+                        s.spawn(|| {
+                            part.iter()
+                                .map(|(p, c)| ask_file(p, *c))
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                hs.into_iter()
+                    .flat_map(|h| h.join().unwrap_or_default())
+                    .collect()
+            })
+        };
+        for ch in answers.into_iter().flatten() {
+            stats.insert(ch.path.clone(), ch);
+        }
+        for (path, _) in files {
+            if !stats.contains_key(&path) {
+                folders.insert(parent_dir(&path)); // no answer
+            }
+        }
     }
 
     /// Size and time changes of known files, in place; unknown paths make their folder dirty.
@@ -1161,8 +1324,23 @@ impl ScanMonitor {
             .collect()
     }
 
-    fn permit(&self, running: bool) {
-        if let (Some(g), true) = (&self.opts.gate, running) {
+    /// The leave of the disks of these roots to read, while the scan runs.
+    fn permit(&self, running: bool, roots: impl Iterator<Item = usize>) {
+        if !running || self.opts.gates.is_empty() {
+            return;
+        }
+        let mut roots: Vec<usize> = roots.collect();
+        roots.sort_unstable();
+        roots.dedup();
+        let mut asked: Vec<&Arc<dyn IoGate>> = Vec::new();
+        for g in roots
+            .iter()
+            .filter_map(|&r| self.opts.gates.get(r)?.as_ref())
+        {
+            if asked.iter().any(|a| Arc::ptr_eq(a, g)) {
+                continue; // two roots on one disk
+            }
+            asked.push(g);
             while g.permit(Duration::from_millis(100)).is_none() {
                 if self.stop.load(Ordering::SeqCst) {
                     return;
@@ -1217,7 +1395,7 @@ impl ScanMonitor {
         items.sort_by_key(|i| std::cmp::Reverse(i.2));
         let mut listed: HashMap<NodeId, SliceResult> = HashMap::new();
         for chunk in items.chunks(LIST_BATCH) {
-            self.permit(running);
+            self.permit(running, chunk.iter().filter_map(|i| self.root_index(&i.1)));
             let this: &ScanMonitor = self;
             let got: Vec<(NodeId, Option<SliceResult>)> = std::thread::scope(|s| {
                 let hs: Vec<_> = chunk
@@ -1253,6 +1431,9 @@ impl ScanMonitor {
             let Ok(rel) = mutate::relist(&mut w, node, &batch) else {
                 continue;
             };
+            if self.opts.links_once {
+                self.linked.extend(&rel.links);
+            }
             if w.flags(node).intersects(Flags::ACCESS_DENIED) {
                 // a rescan of a folder the scan could not list, readable now: watched from now on
                 w.clear(node, Flags::ACCESS_DENIED);
@@ -1270,6 +1451,7 @@ impl ScanMonitor {
                 }
             }
             remap.add(&rel.moved_from, &rel.moved_to);
+            out.moved |= rel.gone > 0;
             out.changes += (rel.added.len() + rel.removed.len() + rel.grown.len()) as i64;
             for &i in &rel.added {
                 out.flashes.insert(i, w.alloc(i));
@@ -1341,10 +1523,13 @@ impl ScanMonitor {
         while !queue.is_empty() && !self.stop.load(Ordering::SeqCst) {
             let rest = queue.split_off(queue.len().min(LIST_BATCH));
             let batch = std::mem::replace(&mut queue, rest);
-            self.permit(running);
+            self.permit(running, batch.iter().map(|t| t.root as usize));
             let Ok(res) = hardscan::scan_slice(batch, &opts) else {
                 return;
             };
+            if self.opts.links_once {
+                self.linked.extend(maybe_linked(&res.entries));
+            }
             // under the writer, like every other change of the monitor: never while a reader
             // (render, summary, a compaction's copy) runs on the store (7ded44c)
             let mut w = self.store.write();
@@ -1522,27 +1707,28 @@ impl ScanMonitor {
         changed
     }
 
-    fn maybe_compact(&mut self, hooks: &mut dyn MonitorHooks, running: bool) {
+    /// True when the store was compacted.
+    fn maybe_compact(&mut self, hooks: &mut dyn MonitorHooks, running: bool) -> bool {
         if running {
-            return;
+            return false;
         }
         let (version, fresh) = {
             let r = self.store.read();
             if !mutate::needs_compaction(&r) {
-                return;
+                return false;
             }
             match mutate::compact(&r) {
                 Ok(x) => (r.version(), x),
                 Err(e) => {
                     tracing::warn!("compaction failed: {e}");
-                    return;
+                    return false;
                 }
             }
         };
         let (store, remap) = fresh;
         let mut w = self.store.write();
         if w.version() != version {
-            return; // changed meanwhile: try again after the next batch
+            return false; // changed meanwhile: try again after the next batch
         }
         w.adopt(&store);
         hooks.compacted(&w, &remap);
@@ -1562,6 +1748,7 @@ impl ScanMonitor {
             })
             .collect();
         tracing::info!("compacted after changes, {} rows", w.len());
+        true
     }
 }
 
@@ -1577,6 +1764,8 @@ struct Applied {
     pending: Vec<NodeId>,
     kept_folders: Vec<NodeId>,
     changes: i64,
+    /// rows got new ids (a listing moves the folder's children, changed or not)
+    moved: bool,
     /// listed at last: the scan could not (rescans)
     readable: Vec<PathBuf>,
 }

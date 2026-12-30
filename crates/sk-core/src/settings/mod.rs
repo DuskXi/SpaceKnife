@@ -16,14 +16,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, ReentrantMutex};
 use serde::{Deserialize, Serialize};
 use sk_protocol::settings::{
     SettingCategory, SettingControl, SettingMeta, SettingOption, SettingValue, SettingsState,
     UnitBase,
 };
 
-pub use registry::{ACCENTS, Kind, LOAD_LEVELS, Spec};
+pub use registry::{ACCENTS, CLASS_COLORS, Kind, LOAD_LEVELS, SINGLE, Spec, TEAL};
 
 use crate::i18n::{self, t};
 use crate::{paths, tr};
@@ -114,6 +114,14 @@ pub fn check_value(spec: &Spec, value: &SettingValue) -> Result<SettingValue, St
         return match value {
             SettingValue::Str(s) if spec.options.iter().any(|o| o.0 == s) => Ok(value.clone()),
             _ => Err(format!("Input should be {}", literal_list(&spec.options))),
+        };
+    }
+    if spec.key == "plugins.github_proxy" {
+        return match value {
+            SettingValue::Str(s) => {
+                crate::plugins::git::repository::proxy(s, false).map(SettingValue::Str)
+            }
+            _ => Err("Input should be a valid string".into()),
         };
     }
     match spec.kind {
@@ -287,8 +295,19 @@ pub type Listener = Arc<dyn Fn(&SettingsStore) + Send + Sync>;
 /// The settings document: thread-safe reads, validated patches, atomic saves, change listeners.
 pub struct SettingsStore {
     file: PathBuf,
+    /// held by who changes the settings, or reads the file again, until that is done
+    changing: Mutex<()>,
+    /// never held while the disk is read or written: nearly every request asks for a setting, and
+    /// all of them would wait for a slow disk
     inner: Mutex<Inner>,
     listeners: Mutex<Vec<(String, Listener)>>,
+    /// one change is told after the other, or who listens could end with a value that is no more: each
+    /// of them asks what the settings are when it is told (one that changes a setting is told of that
+    /// in between)
+    telling: ReentrantMutex<()>,
+    /// called while the file is being written
+    #[cfg(test)]
+    on_save: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 fn mtime(path: &Path) -> Option<SystemTime> {
@@ -301,6 +320,7 @@ impl SettingsStore {
         let file = file.unwrap_or_else(|| paths::config_dir().join("settings.json"));
         let store = SettingsStore {
             file,
+            changing: Mutex::new(()),
             inner: Mutex::new(Inner {
                 version: 0,
                 values: defaults().clone(),
@@ -308,11 +328,11 @@ impl SettingsStore {
                 mtime: None,
             }),
             listeners: Mutex::new(Vec::new()),
+            telling: ReentrantMutex::new(()),
+            #[cfg(test)]
+            on_save: Mutex::new(None),
         };
-        {
-            let mut g = store.inner.lock();
-            store.load(&mut g);
-        }
+        store.load();
         store
     }
 
@@ -322,27 +342,37 @@ impl SettingsStore {
 
     // ------------------------------------------------------------ persistence
 
-    fn load(&self, g: &mut Inner) -> bool {
+    /// Reads the file; true when that changed the values. Under `changing`.
+    fn load(&self) -> bool {
         let meta = match std::fs::metadata(&self.file) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                g.mtime = None;
+                self.inner.lock().mtime = None;
                 return false;
             }
             Err(e) => {
-                g.error = Some((FileProblem::Unreadable, e.to_string()));
+                self.inner.lock().error = Some((FileProblem::Unreadable, e.to_string()));
                 return false;
             }
         };
-        g.mtime = meta.modified().ok();
         let parsed = std::fs::read_to_string(&self.file)
             .map_err(|e| e.to_string())
             .and_then(|text| serde_json::from_str::<SettingsFile>(&text).map_err(|e| e.to_string()))
             .and_then(|doc| {
                 let mut merged = defaults().clone();
                 merged.extend(doc.values);
+                for spec in registry().iter().filter(|s| s.lenient) {
+                    if merged
+                        .get(spec.key)
+                        .is_some_and(|v| check_value(spec, v).is_err())
+                    {
+                        merged.insert(spec.key.to_owned(), spec.default.clone());
+                    }
+                }
                 validate(&merged).map_err(|e| e.to_string())
             });
+        let mut g = self.inner.lock();
+        g.mtime = meta.modified().ok();
         match parsed {
             Ok(values) => {
                 let changed = values != g.values;
@@ -358,13 +388,14 @@ impl SettingsStore {
         }
     }
 
-    fn save(&self, g: &mut Inner) -> Result<(), SettingsError> {
+    /// Writes the values as they are now. Under `changing`.
+    fn save(&self) -> Result<(), SettingsError> {
+        let values = self.values();
         let io = |e: std::io::Error| SettingsError::Io(format!("{}: {e}", self.file.display()));
         if let Some(parent) = self.file.parent() {
             std::fs::create_dir_all(parent).map_err(io)?;
         }
-        let changed: Values = g
-            .values
+        let changed: Values = values
             .iter()
             .filter(|(k, v)| defaults().get(*k) != Some(*v))
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -375,22 +406,31 @@ impl SettingsStore {
         };
         let text =
             serde_json::to_string_pretty(&doc).map_err(|e| SettingsError::Io(e.to_string()))?;
+        #[cfg(test)]
+        if let Some(f) = self.on_save.lock().as_ref() {
+            f();
+        }
         let tmp = self.file.with_extension("tmp");
         std::fs::write(&tmp, text).map_err(io)?;
         std::fs::rename(&tmp, &self.file).map_err(io)?;
-        g.mtime = mtime(&self.file);
+        let now = mtime(&self.file);
+        self.inner.lock().mtime = now;
         Ok(())
     }
 
     /// Reload after an external edit of the file (UI-W7-25). True if the values changed.
     pub fn poll(&self) -> bool {
-        let now = mtime(&self.file);
         let (changed, error) = {
-            let mut g = self.inner.lock();
-            if now == g.mtime {
+            // (being written from here: looked at the next time)
+            let Some(_one) = self.changing.try_lock() else {
+                return false;
+            };
+            let now = mtime(&self.file);
+            if now == self.inner.lock().mtime {
                 return false;
             }
-            let changed = self.load(&mut g);
+            let changed = self.load();
+            let mut g = self.inner.lock();
             if changed {
                 g.version += 1;
             }
@@ -464,6 +504,7 @@ impl SettingsStore {
                 keys = unknown.join(", ")
             )));
         }
+        let one = self.changing.lock();
         {
             let mut g = self.inner.lock();
             let locked: Vec<&str> = patch
@@ -495,14 +536,16 @@ impl SettingsStore {
             }
             g.values = values;
             g.version += 1;
-            self.save(&mut g)?;
         }
+        self.save()?;
+        drop(one);
         self.notify();
         Ok(true)
     }
 
     /// Back to the defaults: one page (`category`) or everything.
     pub fn reset(&self, category: Option<SettingCategory>) -> Result<bool, SettingsError> {
+        let one = self.changing.lock();
         {
             let mut g = self.inner.lock();
             let mut values = g.values.clone();
@@ -517,8 +560,9 @@ impl SettingsStore {
             }
             g.values = values;
             g.version += 1;
-            self.save(&mut g)?;
         }
+        self.save()?;
+        drop(one);
         self.notify();
         Ok(true)
     }
@@ -575,6 +619,7 @@ impl SettingsStore {
     }
 
     fn notify(&self) {
+        let _one = self.telling.lock();
         let listeners: Vec<Listener> = self
             .listeners
             .lock()
@@ -698,6 +743,78 @@ mod tests {
         assert!(validate(&v).is_err());
     }
 
+    /// Nearly every request asks for a setting: none of them waits for the disk (review 43-01).
+    #[test]
+    fn nobody_waits_while_the_file_is_written() {
+        use std::sync::mpsc::channel;
+        let long = std::time::Duration::from_secs(10);
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(Some(tmp.path().join("settings.json"))));
+        let ((at, writing), (go, wait)) = (channel(), channel());
+        *store.on_save.lock() = Some(Box::new(move || {
+            at.send(()).unwrap();
+            wait.recv_timeout(long).unwrap();
+        }));
+        let key = "general.flash_on_done";
+        let now = !store.get_bool(key);
+        let s = store.clone();
+        let patch = Values::from([(key.to_owned(), now.into())]);
+        let write = std::thread::spawn(move || s.update(&patch, None).unwrap());
+        writing.recv_timeout(long).unwrap();
+        // the new value is there already, and the file isn't read in between
+        let (tx, rx) = channel();
+        let s = store.clone();
+        std::thread::spawn(move || tx.send((s.get_bool(key), s.state().version, s.poll())));
+        assert_eq!(rx.recv_timeout(long), Ok((now, 1, false)));
+        go.send(()).unwrap();
+        assert!(write.join().unwrap());
+        assert!(!store.poll(), "its own writing is no change from outside");
+        let again = SettingsStore::new(Some(store.file().to_owned()));
+        assert_eq!(again.get_bool(key), now);
+    }
+
+    /// Two changes at once: whoever listens ends with what the settings are, not with what they were
+    /// when the slower of the two was told (review 44-01).
+    #[test]
+    fn who_listens_ends_with_the_last_value() {
+        use std::sync::mpsc::channel;
+        let long = std::time::Duration::from_secs(10);
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(Some(tmp.path().join("settings.json"))));
+        let key = "general.flash_on_done";
+        let was = store.get_bool(key);
+        let does = Arc::new(Mutex::new(was)); // what the listener goes by
+        let ((there, is_there), (go, may_go)) = (channel(), channel());
+        let first = Mutex::new(Some((there, may_go)));
+        let d = does.clone();
+        store.add_listener("t", move |s| {
+            let now = s.get_bool(key);
+            let first = first.lock().take();
+            if let Some((there, may_go)) = first {
+                there.send(()).unwrap();
+                may_go.recv_timeout(long).unwrap();
+            }
+            *d.lock() = now;
+        });
+        let set = |to: bool| {
+            let s = store.clone();
+            let patch = Values::from([(key.to_owned(), to.into())]);
+            std::thread::spawn(move || s.update(&patch, None).unwrap())
+        };
+        let one = set(!was);
+        is_there.recv_timeout(long).unwrap();
+        let two = set(was);
+        let begun = std::time::Instant::now();
+        while store.version() < 2 && begun.elapsed() < long {
+            std::thread::yield_now();
+        }
+        // (it has been told by now, or waits for the first)
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        go.send(()).unwrap();
+        assert!(one.join().unwrap() && two.join().unwrap());
+        assert_eq!((store.get_bool(key), *does.lock()), (was, was));
+    }
+
     #[test]
     fn update_validates_and_persists() {
         let tmp = tempfile::tempdir().unwrap();
@@ -772,6 +889,51 @@ mod tests {
         assert_eq!(st.get_str("scan.unit_base"), "1000"); // other pages untouched
         st.reset(None).unwrap();
         assert_eq!(st.values(), *defaults());
+    }
+
+    /// How the classes are coloured and the known places are marked: the choices may be others in
+    /// the next version, and who had one that is gone keeps all their other settings.
+    #[test]
+    fn a_look_that_is_gone_is_the_default_and_takes_nothing_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        let of = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            SettingsStore::new(Some(file.clone()))
+        };
+        let looks =
+            |st: &SettingsStore| [CLASS_COLORS, "appearance.known_mark"].map(|k| st.get_str(k));
+        // a file from before these two
+        let st = of(r#"{"version": 1, "values": {"treemap.min_element": 16}}"#);
+        assert_eq!(looks(&st), ["several", "bar"]);
+        for (bad, mark) in [(r#""rainbow""#, r#""sparkles""#), ("true", "7")] {
+            let st = of(&format!(
+                r#"{{"values": {{"appearance.class_colors": {bad}, "appearance.known_mark": {mark}, "treemap.min_element": 16}}}}"#
+            ));
+            assert_eq!(st.error(), "", "{bad} {mark}");
+            assert_eq!(st.get_int("treemap.min_element"), 16);
+            assert_eq!(looks(&st), ["several", "bar"]);
+        }
+        // what is chosen stays, and nothing else can be asked for
+        let st = of(r#"{"values": {}}"#);
+        st.update(
+            &vals(&[
+                (CLASS_COLORS, TEAL.into()),
+                ("appearance.known_mark", "light".into()),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            looks(&SettingsStore::new(Some(file.clone()))),
+            [TEAL, "light"]
+        );
+        for key in [CLASS_COLORS, "appearance.known_mark"] {
+            assert!(matches!(
+                st.update(&vals(&[(key, "rainbow".into())]), None),
+                Err(SettingsError::Invalid(_))
+            ));
+        }
     }
 
     #[test]

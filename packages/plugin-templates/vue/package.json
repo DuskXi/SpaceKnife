@@ -1,0 +1,28 @@
+{
+  "name": "{{slug}}",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "build": "npm run check && vite build",
+    "watch": "vite build --watch",
+    "pack": "npm run build && sk-plugin pack",
+    "release": "npm test && npm run build && sk-plugin release"
+  },
+  "dependencies": {
+    "vue": "3.5.44"
+  },
+  "devDependencies": {
+    "@spaceknife/plugin": "file:./sdk",
+    "@types/node": "24.19.2",
+    "@vitejs/plugin-vue": "6.0.10",
+    "@vue/test-utils": "2.6.0",
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3",
+    "vite": "8.3.5",
+    "vitest": "5.1.2",
+    "vue-tsc": "3.3.14"
+  }
+}

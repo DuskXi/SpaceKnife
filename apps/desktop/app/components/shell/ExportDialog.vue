@@ -98,6 +98,7 @@ async function run(): Promise<void> {
                 <span v-if="kind === 'template'" class="muted small mono"> {{ x.name }}</span>
               </span>
               <span v-if="x.description" class="muted small export-desc">{{ x.description }}</span>
+              <span v-if="x.pack" class="muted small export-desc">{{ t("来自扩展包「{pack}」", { pack: x.pack }) }}</span>
             </span>
             <span class="muted small mono">.{{ x.extension }}</span>
           </label>

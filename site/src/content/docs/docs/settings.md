@@ -113,7 +113,7 @@ What "Match system" means for two of them:
 
 ### General
 
-Language, hover tips, window alerts and logs.
+Language, hover tips, window alerts, logs and the filter syntax.
 
 #### Language
 
@@ -142,6 +142,12 @@ Language, hover tips, window alerts and logs.
 | Open the log panel on new events | On | On `true` · Off `false` | Opens the log panel on a warning or an error. The same setting as the switch in the log panel. | `general.log_auto_open` |
 | Log scan warnings | On | On `true` · Off `false` | For example "Can't access …: Access denied". | `general.log_scan_warnings` |
 
+#### Filter
+
+| Setting | Default | Values | Description | Key |
+| --- | --- | --- | --- | --- |
+| Filter syntax | SpaceSniffer style | SpaceSniffer style `"skf"` · Everything style `"everything"` | The syntax for filters in new views and in the command palette. Click the icon at the left of the filter box to switch any time; this setting follows. Filters already written stay as they are. See [Filters](../filtering/) and [Filters (Everything style)](../filtering-everything/). | `general.filter_syntax` |
+
 ### Appearance
 
 Theme, accent color, animation and the look of the visualizations. Changes apply at once.
@@ -167,8 +173,11 @@ Theme, accent color, animation and the look of the visualizations. Changes apply
 | Border contrast | 10 | 0 to 50 | How strong block borders are (soft ↔ sharp). | `appearance.border_contrast` |
 | Highlight halo levels | 3 | 0 to 10 | How many ancestor title bars light up on hover or selection (subtle ↔ vivid). | `appearance.halo_levels` |
 | Hover highlight | On | On `true` · Off `false` | The block under the mouse gets an inner outline (white in the dark theme, near-black in the light one). | `appearance.hover_highlight` |
+| Light up what you point at in a list | On | On `true` · Off `false` | While the mouse or the keyboard is on a row of the classes, the legend, the largest files or the tags, the blocks it stands for are striped and the rest is dimmed; moving off brings the picture back. The filter and the selection stay as they are. See [Point at a row, see it in the picture](../navigation/#point-at-a-row-see-it-in-the-picture). | `appearance.point_lights` |
 | Mouse trail | Off | On `true` · Off `false` | Blocks the mouse passes over fade out. | `appearance.mouse_trail` |
 | Recycle Bin effect | Moving | Moving `"animated"` · Still `"static"` · Off `"off"` | What lies in the Recycle Bin / Trash is shaded and hatched inside a dashed outline, and the bin itself says how much emptying it frees. "Moving": the dashes march and a band of light sweeps across now and then (still with "Reduce motion"). | `appearance.trash_effect` |
+| Point out known places | On | On `true` · Off `false` | Folders SpaceKnife knows (a Steam library, Docker's data, a Git repository) are marked in the picture and say what they are; in paths they are bracketed. It only says what they are, not that they can be deleted. See [Known places](../visualizations/#known-places). | `appearance.known_places` |
+| Mark style | Short bar | Light `"light"` · Short bar `"bar"` · Words only `"name"` | How known places are marked in the picture: a light along their edge, a short bar in front of the name, or only the words that say what they are. Can be changed when "Point out known places" is on. | `appearance.known_mark` |
 | Selection shadow | On | On `true` · Off `false` | The selected block casts a shadow, so it is easier to follow. | `appearance.selection_shadow` |
 
 #### Coloring
@@ -176,6 +185,8 @@ Theme, accent color, animation and the look of the visualizations. Changes apply
 | Setting | Default | Values | Description | Key |
 | --- | --- | --- | --- | --- |
 | Default treemap coloring | File classes | File classes `"class"` · Flat `"flat"` · Date modified `"time"` · Top-level branch `"branch"` | The same choice as the coloring buttons on the toolbar. Only affects views opened later. | `appearance.default_color_mode` |
+| Class detail | Medium | Coarse `"coarse"` · Medium `"medium"` · Fine `"fine"` | How finely "Classes" coloring tells files apart. Coarse: the classes. Medium: the groups in each (source code, build output, packages…). Fine: languages and formats. The toolbar's slider and <kbd>Shift</kbd>+<kbd>C</kbd> change the same setting. See [Class detail](../visualizations/#class-detail). | `appearance.class_level` |
+| Class colors | Several colors per class | Several colors per class `"several"` · One color per class `"single"` · One color per class, teal programs `"single_teal"` | How "Classes" coloring colors each class. Several colors per class: tells the most apart. One color per class: only lighter and darker, and small blocks go with what is around them, so the picture stays calm with many levels. The last one moves Programs from green to teal, further from Data, which is green too. See [Class colors](../visualizations/#class-colors). | `appearance.class_colors` |
 
 #### Visualization
 
@@ -224,11 +235,11 @@ Geometry, flame graph direction and animation. Open views are laid out again at 
 
 #### Hidden folders
 
-Only the picture changes: what was scanned, the details panel and the lists stay the same.
+Only the picture leaves them out: the scanned data, the details panel, lists and search stay the same, and plugins and AI assistants still see them.
 
 | Setting | Default | Values | Description | Key |
 | --- | --- | --- | --- | --- |
-| Folders to hide | None | Full folder paths, one per line | In scan views these folders take no room in the picture and the other blocks grow to fill it. When a scan holds a folder of the list, Hide folders (<kbd>H</kbd>) appears in the toolbar and brings them back at any time. A new view opens with them hidden; zoomed into one of them, it shows as usual. Add a folder by typing its path, or with Browse… in the app. On Windows and macOS the case of a path doesn't matter. None by default. | `treemap.hidden_folders` |
+| Folders to hide | None | Full folder paths, one per line | In scan views these folders take no room in the picture and the other blocks grow to fill it. When a scan holds a folder of the list, Hide folders (<kbd>H</kbd>) appears in the toolbar and brings them back at any time. A new view opens with them hidden; zoomed into one of them, it shows as usual. Add a folder by right-clicking it in a scan view and choosing Hide this folder from the picture, by typing its path, or with Browse… in the app. On Windows and macOS the case of a path doesn't matter. None by default. | `treemap.hidden_folders` |
 
 ### Scan & performance
 
@@ -281,7 +292,11 @@ Limits the disk read load a scan may cause.
 
 Groups files by extension for treemap colors, :class: filters and class statistics.
 
-This page has no switches or choices: it is the file class editor. See [Tags and file classes](../tags-classes/).
+| Setting | Default | Values | Description | Key |
+| --- | --- | --- | --- | --- |
+| Files in project folders count as | What they are; output is code | What they are; output is code `"files_and_output"` · What they are `"files"` · Code `"all"` | A project is a folder with a mark such as .git, Cargo.toml or package.json. This changes colours, class totals and :class: filters. Output: what is built, downloaded dependencies, version control and development caches. Files in no class always count as code with their project. | `classes.projects` |
+
+The rest of the page is the file class editor. See [Tags and file classes](../tags-classes/).
 
 ### Tags
 

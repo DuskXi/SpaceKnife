@@ -4,6 +4,7 @@
 
 import type { FlameGeometry } from "@/protocol/generated";
 
+import { touchedRects } from "../picking";
 import { type AnchorSlot, type Box, HIT_NONE, HIT_ROOT, type Hit, type PathSink, type Pt, type RectFrame, type VisualGeometry } from "../types";
 
 /** The frame's flame geometry; null on a frame of another layout. */
@@ -126,6 +127,15 @@ export const flameGeometry: VisualGeometry<RectFrame> = {
   anchor,
   box,
   path,
+  cell(f, hit, part = 1, least = 0) {
+    const b = bounds(f, hit);
+    return b && b.w > 0 && b.h > 0 ? [b.x, b.y, b.x + Math.min(b.w, Math.round(Math.max(least, b.w * part))), b.y + b.h] : null;
+  },
+  space(f) {
+    const gap = f.info.geometry?.kind === "flame" ? f.info.geometry.gap : 1;
+    return { w: f.info.width, h: f.info.height, gapX: gap, gapY: gap, polar: null };
+  },
   // every bar has a fill of its own, open folders included (the compare scale counts them all)
   filled: () => true,
+  touches: touchedRects,
 };

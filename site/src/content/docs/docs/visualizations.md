@@ -126,13 +126,52 @@ The toolbar's **Coloring** group has four modes. <kbd>C</kbd> steps through them
 
 The four **Coloring: …** commands only appear when you type in the palette; **Cycle coloring** (<kbd>C</kbd>) is always there.
 
-Rest the pointer on **Classes**, **Flat**, **Time** or **Branch**, or move the keyboard focus to one, and the legend of that coloring opens below it: **Classes** lists every file class with its color, **Time** the five bands, **Flat** says that every file has one color and only the sizes compare, and **Branch** lists the top-level branches here, largest first (up to 8; the rest are counted). The first legend opens after a short pause (about 350 ms; at once with the keyboard), moving on to another mode switches it at once, and <kbd>Esc</kbd> closes it. Right-click a mode to open the settings where its colors are set: **File classes** for **Classes**, **Appearance** for the others. The hover card also says what the color of the block under the pointer stands for (see [Hover cards](../navigation/#hover-cards)).
+Rest the pointer on **Classes**, **Flat**, **Time** or **Branch**, or move the keyboard focus to one, and the legend of that coloring opens below it: **Classes** lists the colors of what is in the picture and can be clicked (see [Class detail](#class-detail)), **Time** the five bands, **Flat** says that every file has one color and only the sizes compare, and **Branch** lists the top-level branches here, largest first (up to 8; the rest are counted). Move the pointer into the legend: what you point at there lights up in the picture (see [Point at a row, see it in the picture](../navigation/#point-at-a-row-see-it-in-the-picture)). The first legend opens after a short pause (about 350 ms; at once with the keyboard), moving on to another mode switches it at once, and <kbd>Esc</kbd> closes it. Right-click a mode to open the settings where its colors are set: **File classes** for **Classes**, **Appearance** for the others. The hover card also says what the color of the block under the pointer stands for (see [Hover cards](../navigation/#hover-cards)).
 
 More about the modes:
 
 - **Branch**: each item directly under the zoom root gets its own hue (there are eight), and everything below it keeps that hue, shading darker with depth. Merged blocks on the top level and the free and unknown space stay neutral gray. A new branch gets the hue used least on screen that also differs from its neighbors, and a branch keeps its hue while a scan reorders the blocks. The hues are handed out again when the zoom root changes.
-- **Time** and **Classes** on merged blocks: a "small items" block takes the time band that holds most of its bytes, and the file class that holds at least half of its bytes (otherwise **Other**).
+- **Time** and **Classes** on merged blocks: a "small items" block takes the time band that holds most of its bytes, and the file class that holds at least half of its bytes (otherwise **Other**). When [Class detail](#class-detail) is medium or fine, it is the group or kind that holds at least half.
 - **Folders**: in the treemap, open folder frames always use their level colors, and collapsed folders and "+N more" blocks use a neutral collapsed color (in **Branch** they take the branch hue). In the flame graphs, folder bars use four gray tones by depth, again except in **Branch**.
+
+### Class detail
+
+With the **Classes** coloring, three small squares follow the **Classes** button: one, four and nine cells. Click one, or drag, to choose how finely the colors tell files apart. <kbd>Shift</kbd>+<kbd>C</kbd> steps through them.
+
+| Level | One color stands for |
+|---|---|
+| Coarse | A class: Video, Pictures, Code… |
+| Medium (the default) | A group in a class: source code, build output, packages, archives, virtual disks… |
+| Fine | A language or a format: Rust, Python, MP4, ZIP… |
+
+- Changing the level only changes colors; no block moves. All views share it, and it is also in **Settings › Appearance › Class detail**.
+- The colors in one class are shades of the same family. A picture has about a dozen: the largest groups get one of their own, the others stay in their class's color. A color once given stays for the rest of the scan, however you zoom.
+- A folded folder that is 80% or more of one kind is tinted in its color. One with several kinds, but 80% or more of one class, is tinted in the color of the class. Anything more mixed is gray.
+
+### Class colors
+
+**Settings › Appearance › Class colors** decides how each class is colored. Every choice has a sample next to it, and a change shows at once:
+
+| Choice | Look |
+|---|---|
+| Several colors per class (the default) | A class has several colors: tells its groups and languages apart best |
+| One color per class | A class has one color, lighter and darker. A folder that is nearly all of one class has some of that color as its background, and small blocks in it go with it; small blocks elsewhere are gray. Easier to read with many levels |
+| One color per class, teal programs | The same, with Programs moved from green to teal, further from Data, which is green too |
+
+In the last two a small block only has the color of its class: point at it to see what it is. A class you gave a color of your own in **File classes** keeps it in all three.
+
+**The legend**: rest the pointer on **Classes** and the legend lists how much each class in the picture takes and which groups or languages are in it. A filled swatch has a color of its own, an empty one shares it. Move the pointer into the legend and click a class to **look at it alone**: what is in it gets clearly different colors, everything else turns gray. Click it again or press <kbd>Esc</kbd> to see all classes. With the keyboard, press <kbd>↓</kbd> on **Classes** to go into the legend.
+
+### Known places
+
+SpaceKnife knows some folders: a Steam library, Docker's data, a Git repository, a browser's user data and others. They are marked in the picture and say what they are. In the breadcrumb, the details panel, the hover card and the results, the parts of a path that belong to one are bracketed (not those of your own projects).
+
+- Knowing takes evidence, such as install records in the folder. A folder that is only named like one has no mark; in paths it has a gray dashed bracket and says "Named like …". The hover card and the details panel say what it was known by.
+- **Settings › Appearance › Mark style** decides what the mark looks like: a **short bar** in front of the name (the default), a **light** along the edge, from cyan to pink, or the **words only**.
+- A picture marks at most eight of them, the largest first. What they are is written after the size where it fits; a very large one without the room has only the mark: point at it and read the hover card.
+- A folder that is mostly several of one kind gets one mark for all of them. Your own projects are not marked one by one: a folder with several of them says "Where projects are kept". Places that aren't marked are still named in the hover card and the details panel.
+- It only says what the folder is, **not that it can be deleted**. For that see [Free up space](../cleanup/).
+- To do without, turn off **Settings › Appearance › Point out known places**.
 
 Each visualization remembers its own coloring in each view. The treemap starts with **Classes**, the flame graph and the polar flame graph with **Branch**. Switch a treemap to **Time**, move to the flame graph and back, and the treemap is still on **Time**. The defaults for new views are in **Settings › Appearance**: **Default treemap coloring** and **Default coloring for flame graphs and polar flame graphs**.
 
@@ -209,12 +248,16 @@ To leave the bin out of the picture, press <kbd>R</kbd> or click the **Recycle B
 
 ## Hidden folders
 
-Some folders are big and you already know why: your music, your movies, a game library. List them in **Settings › Visualization › Hidden folders** and they take no room in the picture, so the other blocks grow to fill it. Nothing is listed by default: type a folder's full path and press <kbd>Enter</kbd> (or click **Add**), or click **Browse…** in the app.
+Some folders are big and you already know why: your music, your movies, a game library. List them in **Settings › Visualization › Hidden folders** and they take no room in the picture, so the other blocks grow to fill it. Nothing is listed by default.
+
+The quickest way: right-click the folder's block (or bar, or sector) and choose **Hide this folder from the picture**. Its path goes on the list at once and the folder leaves the picture; if **Hide folders** was off in that view, it comes on. In the settings you can also type a folder's full path and press <kbd>Enter</kbd> (or click **Add**), or click **Browse…** in the app.
+
+To bring one folder back for good, right-click it where it is drawn (with **Hide folders** off, or while zoomed into it) and choose **Stop hiding this folder**, or take it off the list in the settings. The command palette has both commands for the selected folder: **Hide this folder from the picture** and **Stop hiding this folder**, with the folder's name as their status. Neither is there for files and small items blocks; for the scan's root, the MFT quick scan's `$NTFS metadata` and `$Orphaned files` (they have no place on disk) and in a snapshot comparison they are grayed out, and hovering them says why. In headless mode the browser can use them too: the list belongs to the computer the files are on.
 
 - When a scan holds a folder of the list, **Hide folders** appears among the switch chips in the toolbar, also while the scan runs. Its tooltip says how many of the listed folders the scan holds. Click it, press <kbd>H</kbd> or run **Show/hide the folders listed in settings** in the command palette to bring the folders back; do it again to hide them.
 - A new view opens with them hidden. A new split pane takes the switch from the focused pane, as it does the Recycle Bin's.
 - Zoomed into a hidden folder, or into a folder inside one, it shows as usual; folders listed inside it stay hidden. Locating a hidden folder from a list (the results list, or **Show in treemap** in the log panel) zooms into it.
-- The root of a scan is never hidden.
+- The root of a scan is never hidden, and can't be added from the menu.
 - Only the picture changes: the scan, the details panel, exports and the lists still count everything. The hover card of a block that is partly in a hidden folder says how much of it is in hidden folders and not drawn.
 - It has no effect in a snapshot comparison.
 - On Windows and macOS the case of a path doesn't matter; on Linux it does.
@@ -244,7 +287,7 @@ When you compare a scan with a snapshot (see [Snapshots and comparison](../snaps
 - Area, length or angle is the amount of change. A folder's size line shows its net change, such as "+14.8 GB" or "−5.7 GB".
 - Orange means growth, in four tiers, and blue means decrease, in three. The tiers are 1, 3 and 8 GB, and step down to smaller units when all changes are small; the side panel's legend shows the current bounds.
 - Items that are new since the base get a **New** badge when the block is big enough. Deleted items appear as decrease, sized by what they were in the base.
-- The **Coloring** group becomes **Changes shown** with **All**, **Growth** and **Decrease**; <kbd>C</kbd> steps through these instead of the colorings.
+- The **Coloring** group becomes **Changes shown** with **All**, **Growth**, **Decrease** and **Moved**; <kbd>C</kbd> steps through these instead of the colorings.
 - There are no free or unknown space blocks, so <kbd>F</kbd> and <kbd>U</kbd> do nothing. Split view is not available.
 - <kbd>Esc</kbd> first clears the selection; pressed again with nothing selected, it leaves the comparison.
 
@@ -257,6 +300,9 @@ The defaults, the initial detail level and the "in new views" switches only affe
 | Default visualization for new views | Appearance › Visualization | Treemap, flame graph or polar flame graph |
 | Default treemap coloring | Appearance › Coloring | Classes by default |
 | Default coloring for flame graphs and polar flame graphs | Appearance › Visualization | Branch by default |
+| Class detail | Appearance › Coloring | Medium by default |
+| Class colors | Appearance › Coloring | Several colors per class by default |
+| Point out known places, Mark style | Appearance › Treemap visuals | On by default, marked with a short bar |
 | Reduce motion | Appearance › Animation | Instant zoom and switching, badges instead of flashes, still outlines |
 | Level contrast, Border contrast | Appearance › Treemap visuals | How much folder levels and block edges stand out |
 | Highlight halo levels | Appearance › Treemap visuals | How many ancestors light up on hover or selection (0 to 10) |
@@ -279,6 +325,7 @@ The defaults, the initial detail level and the "in new views" switches only affe
 |---|---|
 | <kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>V</kbd> | Next / previous visualization |
 | <kbd>C</kbd> | Next coloring (in a comparison: next **Changes shown** option) |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | Class detail: coarse → medium → fine (with another coloring, switches to **Classes** first) |
 | <kbd>Ctrl</kbd>+<kbd>=</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> | Raise / lower the detail level |
 | <kbd>F</kbd> | Show or hide free space |
 | <kbd>U</kbd> | Show or hide unknown space |

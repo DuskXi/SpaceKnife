@@ -4,19 +4,21 @@
 // along the bisector from the inner edge. The centre disc names the zoom root, or the hovered row.
 // Text is fitted once per frame or hover, then drawn every display frame.
 
+import { changeText } from "@/lib/diff";
+import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { fmtShare } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { fit } from "@/treemap/text";
+import { drawBar, fit } from "@/treemap/text";
 
 import { center } from "../colors";
 import { Flag, Kind, Label } from "../frame";
+import { alsoText } from "../known";
+import { drawLabelIcon, ICON_ROOM, ICON_SIZE, type LabelIcon, placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
-import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame } from "../types";
+import { HIT_ROOT, type Hit, type PaintSettings, type PolarFrame, type Shade } from "../types";
 import { discRadius, pointAt, polarOf, sweepOf, tangentWidth, TURN } from "./geometry";
 
 // the same stacks as treemap/paint.ts
-const FONT_UI = '"Geist", "Geist Variable", "Noto Sans SC", "Noto Sans SC Variable", system-ui, sans-serif';
-const FONT_MONO = '"Geist Mono", "Geist Mono Variable", ui-monospace, "Cascadia Mono", monospace';
 
 export interface LabelLine {
   text: string;
@@ -37,7 +39,11 @@ export interface LabelSpec {
   maxWidth: number;
   lines: LabelLine[];
   alpha: number;
-  /** the row it names (the centre disc's text has none) */
+  /** in front of the first line */
+  icon?: { icon: LabelIcon; color: string; size: number; room: number };
+  /** in front of that: the short bar on a known place (visual/known.ts) */
+  bar?: { color: string; w: number; h: number; room: number };
+  /** the row it names (none: the centre disc's text) */
   row?: number;
 }
 
@@ -78,8 +84,8 @@ function weightOf(kind: number, flags: number): number {
 }
 
 /** The size line of a row or the root: its size, or its signed change in compare views. */
-function sizeText(s: PaintSettings, size: number, delta: number | null): string {
-  return s.diffTiers && delta !== null ? s.formatDelta(delta) : s.formatSize(size);
+function sizeText(s: PaintSettings, size: number, delta: number | null, dstat: number | null | undefined): string {
+  return s.diffTiers && delta !== null ? changeText(delta, size, dstat, s.formatDelta, s.formatSize) : s.formatSize(size);
 }
 
 /** The label of a row, placed by its label bits; null when the backend gave it none. */
@@ -95,11 +101,13 @@ export function rowLabel(f: PolarFrame, row: number, s: PaintSettings, color: st
   const mid = (f.a0[row]! + f.a1[row]!) / 2;
   const theta = (mid / g.unit) * TURN;
   const weight = weightOf(f.kind[row]!, f.flags[row]!);
+  const place = rowPlace(f.kind[row]!, f.flags[row]!);
+  const icon = place ? { icon: place.icon, color: place.hollow ? placeColor(place.tone) : color, size: ICON_SIZE * fsc * dpr, room: ICON_ROOM * fsc * dpr } : undefined;
   if (lbl & Label.RADIAL) {
     const { rot, align } = radialRotation(theta);
     const p = pointAt(g, r0 + 4 * dpr, mid);
     const fs = 10.5 * fsc * dpr;
-    return { x: p.x, y: p.y, rot, align, maxWidth: radialMaxWidth(r0, r1, dpr), lines: [{ text: title.line1, font: `${weight} ${fs}px ${FONT_UI}`, color, dy: fs * 0.36 }], alpha };
+    return { x: p.x, y: p.y, rot, align, maxWidth: radialMaxWidth(r0, r1, dpr), lines: [{ text: title.line1, font: `${weight} ${fs}px ${FONT_UI}`, color, dy: fs * 0.36 }], alpha, row, icon };
   }
   const p = pointAt(g, (r0 + r1) / 2, mid);
   const short = (lbl & Label.SHORT) !== 0;
@@ -113,9 +121,9 @@ export function rowLabel(f: PolarFrame, row: number, s: PaintSettings, color: st
     name.dy -= half;
     const delta = f.delta ? Number(f.delta[row]) : null;
     // lit, the halo takes the contrast the size line's lighter ink has to spare: the name's colour then
-    lines.push({ text: title.line2 ?? sizeText(s, Number(f.size[row]), delta), font: `400 ${fs2}px ${FONT_MONO}`, color: sub, lit: color, dy: half + fs2 * 0.36 });
+    lines.push({ text: title.line2 ?? sizeText(s, Number(f.size[row]), delta, f.dstat?.[row]), font: `400 ${fs2}px ${FONT_MONO}`, color: sub, lit: color, dy: half + fs2 * 0.36 });
   }
-  return { x: p.x, y: p.y, rot: tangentRotation(theta), align: "center", maxWidth: tangentMaxWidth(sweepOf(f, g, row), r0, r1, g.gap, dpr), lines, alpha, row };
+  return { x: p.x, y: p.y, rot: tangentRotation(theta), align: "center", maxWidth: tangentMaxWidth(sweepOf(f, g, row), r0, r1, g.gap, dpr), lines, alpha, row, icon };
 }
 
 /** The centre disc's text: the zoom root's name and size, or while a row is hovered its name,
@@ -137,12 +145,18 @@ export function centreLabel(f: PolarFrame, s: PaintSettings, hovered: Hit): Labe
     const title = rowTitle(f, hovered, s);
     const size = Number(f.size[hovered]);
     if (title.line1) rows.push({ text: title.line1, font: nameFont, color: CENTER.text, px: 13 });
-    rows.push({ text: title.line2 ?? sizeText(s, size, f.delta ? Number(f.delta[hovered]) : null), font: sizeFont, color: CENTER.sub, px: 11.5 });
+    rows.push({ text: title.line2 ?? sizeText(s, size, f.delta ? Number(f.delta[hovered]) : null, f.dstat?.[hovered]), font: sizeFont, color: CENTER.sub, px: 11.5 });
+    // what a known place is (UI-VZ-36): its sector has no room to say it
+    const at = f.known?.get(hovered);
+    if (at?.part === "whole") {
+      const also = alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, CENTER.bg, CENTER.text, at.mark);
+      rows.push({ text: also.text, font: also.font, color: also.inks?.[1] ?? also.color, px: 10.5 });
+    }
     rows.push({ text: t("占 {pct}", { pct: fmtShare(size, root.size) }), font: shareFont, color: CENTER.sub, px: 10.5 });
   } else {
     const title = rowTitle(f, HIT_ROOT, s);
     if (title.line1) rows.push({ text: title.line1, font: nameFont, color: CENTER.text, px: 13 });
-    rows.push({ text: title.line2 ?? sizeText(s, root.size, root.delta), font: sizeFont, color: CENTER.sub, px: 11.5 });
+    rows.push({ text: title.line2 ?? sizeText(s, root.size, root.delta, root.dstat), font: sizeFont, color: CENTER.sub, px: 11.5 });
   }
   const lead = (r: { px: number }) => 1.35 * r.px * fsc * dpr;
   while (rows.length > 1 && rows.reduce((h, r) => h + lead(r), 0) > 1.5 * rd) rows.pop();
@@ -161,21 +175,23 @@ export function prepareLabels(ctx: CanvasRenderingContext2D, specs: LabelSpec[])
   const out: PreparedLabel[] = [];
   for (const spec of specs) {
     if (spec.maxWidth <= 4) continue;
-    const shown = spec.lines.map((line) => {
+    const icon = spec.icon && spec.maxWidth > 2 * spec.icon.room ? spec.icon : undefined;
+    const bar = spec.bar && spec.maxWidth > 3 * spec.bar.room ? spec.bar : undefined;
+    const shown = spec.lines.map((line, k) => {
       ctx.font = line.font;
-      return fit(ctx, line.text, spec.maxWidth);
+      return fit(ctx, line.text, spec.maxWidth - (k === 0 ? (icon?.room ?? 0) + (bar?.room ?? 0) : 0));
     });
-    if (shown.some(Boolean)) out.push({ ...spec, shown });
+    if (shown.some(Boolean)) out.push({ ...spec, icon, bar, shown });
   }
   return out;
 }
 
 /** Draw fitted labels; the rows in `lit` (the halo's) take their lines' lit colours. */
-export function drawLabels(ctx: CanvasRenderingContext2D, items: PreparedLabel[], alpha = 1, lit?: ReadonlySet<number>): void {
+export function drawLabels(ctx: CanvasRenderingContext2D, items: PreparedLabel[], alpha = 1, lit?: ReadonlySet<number>, shade?: Shade): void {
   ctx.save();
   ctx.textBaseline = "alphabetic";
   for (const it of items) {
-    const a = it.alpha * alpha;
+    const a = it.alpha * alpha * (shade?.(it.row ?? HIT_ROOT) ?? 1);
     if (a <= 0) continue;
     ctx.save();
     ctx.globalAlpha = a;
@@ -188,7 +204,19 @@ export function drawLabels(ctx: CanvasRenderingContext2D, items: PreparedLabel[]
       if (!text) return;
       ctx.font = line.font;
       ctx.fillStyle = on && line.lit ? line.lit : line.color;
-      ctx.fillText(text, 0, line.dy);
+      const icon = k === 0 ? it.icon : undefined;
+      const bar = k === 0 ? it.bar : undefined;
+      if (!icon && !bar) return void ctx.fillText(text, 0, line.dy);
+      // the bar, the icon and the name as one: centred, or from the edge the label is aligned to
+      const w = ctx.measureText(text).width;
+      const room = (bar?.room ?? 0) + (icon?.room ?? 0);
+      const left = it.align === "center" ? -(w + room) / 2 : it.align === "left" ? 0 : -(w + room);
+      const px = parseFloat(line.font.split(" ")[1] ?? "11");
+      if (icon) drawLabelIcon(ctx, icon.icon, left + room - icon.room, line.dy - 0.36 * px - icon.size / 2, icon.size, icon.color);
+      ctx.textAlign = "left";
+      ctx.fillText(text, left + room, line.dy);
+      if (bar) drawBar(ctx, bar.color, left, line.dy - 0.36 * px - bar.h / 2, bar.w, bar.h);
+      ctx.textAlign = it.align;
     });
     ctx.restore();
   }

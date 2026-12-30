@@ -5,12 +5,14 @@
 import { computed } from "vue";
 
 import ScanPane from "@/components/pages/ScanPane.vue";
+import PluginMoved from "@/components/plugins/PluginMoved.vue";
 import BasketDrawer from "@/components/shell/BasketDrawer.vue";
 import ColumnResizer from "@/components/shell/ColumnResizer.vue";
 import CompareSidebar from "@/components/shell/CompareSidebar.vue";
 import Inspector from "@/components/shell/Inspector.vue";
 import Results from "@/components/shell/Results.vue";
 import ScanBand from "@/components/shell/ScanBand.vue";
+import ScanDone from "@/components/shell/ScanDone.vue";
 import ScanDetails from "@/components/shell/ScanDetails.vue";
 import Icon from "@/components/ui/Icon.vue";
 import { t } from "@/lib/i18n";
@@ -22,6 +24,8 @@ import { set, type Tab, useApp } from "@/state/store";
 const props = defineProps<{ tab: Tab }>();
 
 const basketOpen = useApp((s) => s.basketOpen);
+// an open plugin's panel has the column's place (AppShell.vue)
+const plugin = useApp((s) => s.plugin?.at === "right" && !s.plugin.hidden);
 const hidden = useApp((s) => s.inspectorHidden);
 const width = useApp((s) => s.inspectorWidth);
 
@@ -41,6 +45,7 @@ const running = computed(() => isRunning(scan.value));
 
 <template>
   <div v-if="tab.compare" class="content column">
+    <PluginMoved :tab="tab" />
     <div class="content-row" :style="columnWidth(width)">
       <div :class="['panes', { 'cmp-busy': busy }]">
         <ScanPane v-if="tab.compare.viewId" :key="tab.compare.viewId" :view-id="tab.compare.viewId" compare />
@@ -51,6 +56,7 @@ const running = computed(() => isRunning(scan.value));
         </div>
       </div>
       <BasketDrawer v-if="basketOpen" />
+      <template v-else-if="plugin" />
       <button v-else-if="hidden" class="inspector-open icon-btn" :aria-label="t('显示侧栏')" :title="t('显示侧栏')" @click="set({ inspectorHidden: false })">
         <Icon name="sidebar" />
       </button>
@@ -61,7 +67,9 @@ const running = computed(() => isRunning(scan.value));
     </div>
   </div>
   <div v-else class="content column">
-    <ScanBand v-if="running && scan" :scan="scan" :title="tab.title" />
+    <PluginMoved :tab="tab" />
+    <ScanDone :tab="tab" />
+    <ScanBand v-if="running && scan" data-point="progress" :scan="scan" :title="tab.title" />
     <div class="content-row" :style="columnWidth(width)">
       <div :class="['panes', { split }]">
         <ScanPane
@@ -76,6 +84,7 @@ const running = computed(() => isRunning(scan.value));
         />
       </div>
       <BasketDrawer v-if="basketOpen" />
+      <template v-else-if="plugin" />
       <button v-else-if="hidden" class="inspector-open icon-btn" :aria-label="t('显示侧栏')" :title="t('显示侧栏')" @click="set({ inspectorHidden: false })">
         <Icon name="sidebar" />
       </button>
@@ -83,7 +92,7 @@ const running = computed(() => isRunning(scan.value));
         <ColumnResizer />
         <Results v-if="focused && filtering" :key="focused" :view-id="focused" />
         <ScanDetails v-else-if="running && scan && !selected" :scan="scan" />
-        <Inspector v-else-if="focused" :view-id="focused" />
+        <Inspector v-else-if="focused" data-point="details" :view-id="focused" />
       </template>
     </div>
   </div>

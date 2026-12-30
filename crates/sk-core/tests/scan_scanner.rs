@@ -214,6 +214,7 @@ fn progress_callback_and_final_report() {
         mft_available: false,
         paused: false,
         io: None,
+        disks: Vec::new(),
         monitor: None,
     };
     p.apply_to(&mut status);
@@ -331,10 +332,20 @@ fn posix_links_hardlinks_and_denied() {
     }
 }
 
-#[cfg(unix)]
+/// Whether names of one file can be told here: everywhere but on Windows volumes other than NTFS
+/// and ReFS (their listings give no usable file ids).
+fn links_are_known(dir: &Path) -> bool {
+    !cfg!(windows)
+        || sk_core::volume::volume_for(dir)
+            .is_ok_and(|v| matches!(v.fs_type.as_str(), "NTFS" | "ReFS"))
+}
+
 #[test]
 fn hard_links_count_once_in_many_slices_or_one() {
     let tmp = tempfile::tempdir().unwrap();
+    if !links_are_known(tmp.path()) {
+        return;
+    }
     let root = tmp.path().join("links");
     std::fs::create_dir_all(root.join("a")).unwrap();
     std::fs::create_dir_all(root.join("b/c")).unwrap();
@@ -362,6 +373,52 @@ fn hard_links_count_once_in_many_slices_or_one() {
             r.tot_size(s.roots()[0].node),
             (0..30).map(|i| 100 + i).sum::<i64>() + 7
         );
+        // the first path counts, in every scan; each name knows how many there are
+        for i in 0..30 {
+            let dup = |p: String| {
+                let n = find(&r, &root.join(p));
+                assert_eq!(r.nlink(n), 4);
+                r.flags(n).intersects(Flags::HARDLINK_DUP)
+            };
+            assert!(!dup(format!("a/f{i}")));
+            assert!(dup(format!("a/f{i}-again")));
+            assert!(dup(format!("b/g{i}")) && dup(format!("b/c/h{i}")));
+        }
+        assert_eq!(r.nlink(find(&r, &root.join("single"))), 1);
+    }
+}
+
+#[test]
+fn hard_links_across_roots_and_each_name_when_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    if !links_are_known(tmp.path()) {
+        return;
+    }
+    let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+    std::fs::create_dir(&one).unwrap();
+    std::fs::create_dir(&two).unwrap();
+    std::fs::write(two.join("data"), vec![b'x'; 20_000]).unwrap();
+    std::fs::hard_link(two.join("data"), one.join("same")).unwrap();
+    let roots = [two.to_string_lossy(), one.to_string_lossy()];
+    for each in [false, true] {
+        let s = Scanner::new(
+            &roots,
+            ScanOptions {
+                count_links_each: each,
+                ..ScanOptions::default()
+            },
+        )
+        .unwrap();
+        run(&s);
+        let r = s.store().read();
+        assert_eq!(r.tot_size(0), if each { 40_000 } else { 20_000 });
+        assert_eq!(r.tot_size(find(&r, &one)), 20_000);
+        for name in [two.join("data"), one.join("same")] {
+            assert_eq!(
+                r.nlink(find(&r, &name)),
+                if each && cfg!(windows) { 1 } else { 2 }
+            );
+        }
     }
 }
 
@@ -453,7 +510,9 @@ fn profile_leaves_out_the_time_paused() {
     s.resume();
     let p = h.join().unwrap();
     assert_eq!(p.state, ScanState::Done);
-    assert!(s.profile().wall_s < 0.25 && 0.25 < s.progress().elapsed_s);
+    // what is left out is the pause itself: however long a busy machine took for the rest
+    let (worked, elapsed) = (s.profile().wall_s, s.progress().elapsed_s);
+    assert!(elapsed - worked > 0.25, "{worked} s of {elapsed} s");
 }
 
 #[test]
@@ -669,6 +728,37 @@ fn hard_scans_run_under_the_io_governor() {
     check_totals(&s, &facts);
 }
 
+#[test]
+fn a_scan_stopped_while_paused_lets_the_disk_go() {
+    // the governor is the disk's: left paused, the scan never moves again when it is continued
+    let (_t, root, facts) = tree();
+    let gov = sk_core::io::IoGovernor::new(sk_core::io::disk_ref_for_path(&root), 4);
+    let gate: Arc<dyn IoGate> = Arc::new(gov.clone());
+    let s = Arc::new(scanner(
+        &root,
+        ScanOptions {
+            gate: Some(gate),
+            ..opts(0)
+        },
+    ));
+    s.pause();
+    assert!(gov.paused());
+    s.cancel();
+    assert!(!s.paused());
+    assert!(!gov.paused(), "the disk is let go");
+    assert_eq!(run(&s).state, ScanState::Cancelled);
+    // 「继续」
+    s.uncancel();
+    let s2 = s.clone();
+    let (done, end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || drop(done.send(run(&s2))));
+    let p = end
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the scan goes on");
+    assert_eq!(p.state, ScanState::Done);
+    check_totals(&s, &facts);
+}
+
 /// Readings a moment apart (the times below are compared with measured ones).
 const TICK: f64 = 0.01;
 
@@ -785,4 +875,174 @@ fn a_failed_mft_read_goes_on_with_the_hard_parts_time() {
     let done = run(&s);
     assert_eq!(done.state, ScanState::Done);
     assert!(hard < done.elapsed_s && done.elapsed_s <= hard + t1.elapsed().as_secs_f64() + TICK);
+}
+
+// --------------------------------------------------------------------------- several disks
+
+fn counting(limit: usize) -> Arc<CountingGate> {
+    Arc::new(CountingGate {
+        limit,
+        inflight: Arc::new(AtomicUsize::new(0)),
+        peak: Arc::new(AtomicUsize::new(0)),
+        permits: Arc::new(AtomicUsize::new(0)),
+        paused: Mutex::new(Vec::new()),
+    })
+}
+
+/// Three trees side by side: what they hold, and a scanner of all three.
+fn three(o: ScanOptions) -> (tempfile::TempDir, Vec<PathBuf>, TreeFacts, Scanner) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut facts = None;
+    let roots: Vec<PathBuf> = ["one", "two", "three"]
+        .iter()
+        .map(|n| {
+            let root = tmp.path().join(n);
+            std::fs::create_dir_all(&root).unwrap();
+            facts = Some(build_disk_tree(&root).unwrap());
+            root
+        })
+        .collect();
+    let names: Vec<String> = roots
+        .iter()
+        .map(|r| r.to_string_lossy().into_owned())
+        .collect();
+    let s = Scanner::new(&names, o).unwrap();
+    (tmp, roots, facts.unwrap(), s)
+}
+
+fn check_each(s: &Scanner, facts: &TreeFacts) {
+    let r = s.store().read();
+    for root in s.roots() {
+        assert_eq!(r.tot_files(root.node) as usize, facts.files);
+        assert_eq!(r.tot_dirs(root.node) as usize, facts.dirs);
+        assert_eq!(r.tot_size(root.node) as u64, facts.size);
+    }
+    check_invariants(&r).unwrap();
+}
+
+/// A tree of one root, as another scan (or an MFT read) hands it over.
+fn alone(root: &Path) -> sk_store::Store {
+    let s = scanner(root, opts(50));
+    assert_eq!(run(&s).state, ScanState::Done);
+    s.store().clone()
+}
+
+#[test]
+fn every_disk_has_its_own_limit() {
+    let (slow, fast) = (counting(1), counting(4));
+    let (_t, _roots, facts, s) = three(opts(0));
+    // the first and the last on one disk
+    s.set_disks(vec![
+        (vec![0, 2], Some(slow.clone() as Arc<dyn IoGate>)),
+        (vec![1], Some(fast.clone() as Arc<dyn IoGate>)),
+    ]);
+    let p = run(&s);
+    assert_eq!(p.state, ScanState::Done);
+    check_each(&s, &facts);
+    for (gate, most) in [(&slow, 1), (&fast, 4)] {
+        assert!(gate.permits.load(Ordering::SeqCst) >= 1);
+        assert!(gate.peak.load(Ordering::SeqCst) <= most);
+        assert_eq!(gate.inflight.load(Ordering::SeqCst), 0);
+    }
+    let each = s.root_progress();
+    assert!(each.iter().all(|r| r.done && r.elapsed_s <= p.elapsed_s));
+    assert_eq!(each[1].items, (facts.files + facts.dirs) as i64);
+}
+
+#[test]
+fn a_disk_that_gives_no_permit_holds_up_no_other() {
+    /// Nothing may start until the gate is opened.
+    struct Shut(std::sync::atomic::AtomicBool);
+    impl IoGate for Shut {
+        fn permit(&self, timeout: Duration) -> Option<Permit> {
+            if self.0.load(Ordering::SeqCst) {
+                return Some(Permit::free());
+            }
+            std::thread::sleep(timeout);
+            None
+        }
+        fn concurrency(&self) -> usize {
+            2
+        }
+    }
+    let shut = Arc::new(Shut(std::sync::atomic::AtomicBool::new(false)));
+    let (_t, _roots, facts, s) = three(opts(0));
+    s.set_disks(vec![
+        (vec![0], Some(shut.clone() as Arc<dyn IoGate>)),
+        (vec![1, 2], None),
+    ]);
+    let s = Arc::new(s);
+    let s2 = s.clone();
+    let h = std::thread::spawn(move || run(&s2));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !s.root_progress()[1..].iter().all(|r| r.done) {
+        assert!(
+            Instant::now() < end,
+            "the other disk waits: {:?}",
+            s.root_progress()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!s.root_progress()[0].done);
+    assert_eq!(s.state(), ScanState::Scanning);
+    shut.0.store(true, Ordering::SeqCst);
+    assert_eq!(h.join().unwrap().state, ScanState::Done);
+    check_each(&s, &facts);
+}
+
+#[test]
+fn a_root_read_elsewhere_comes_in_while_the_others_are_listed() {
+    let (_t, roots, facts, s) = three(opts(0));
+    let tree = alone(&roots[1]);
+    assert!(s.take_root(1));
+    let s = Arc::new(s);
+    let s2 = s.clone();
+    let h = std::thread::spawn(move || run(&s2));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !(s.root_progress()[0].done && s.root_progress()[2].done) {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // the listing is through, the scan is not
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(s.state(), ScanState::Scanning);
+    assert!(!s.root_progress()[1].done);
+    s.root_read(1, 0.5);
+    s.graft_root(1, tree).unwrap();
+    assert_eq!(h.join().unwrap().state, ScanState::Done);
+    check_each(&s, &facts);
+}
+
+#[test]
+fn a_root_that_could_not_be_read_elsewhere_is_listed() {
+    let (_t, _roots, facts, s) = three(opts(0));
+    assert!(s.take_root(0) && s.take_root(2));
+    let s = Arc::new(s);
+    let s2 = s.clone();
+    let h = std::thread::spawn(move || run(&s2));
+    std::thread::sleep(Duration::from_millis(30));
+    s.return_root(2);
+    std::thread::sleep(Duration::from_millis(30));
+    s.return_root(0);
+    assert_eq!(h.join().unwrap().state, ScanState::Done);
+    check_each(&s, &facts);
+}
+
+#[test]
+fn a_scan_stopped_while_a_root_is_read_elsewhere_goes_on_with_it() {
+    let (_t, _roots, facts, s) = three(opts(0));
+    assert!(s.take_root(1));
+    let s = Arc::new(s);
+    let s2 = s.clone();
+    let h = std::thread::spawn(move || run(&s2));
+    std::thread::sleep(Duration::from_millis(30));
+    s.cancel();
+    assert_eq!(h.join().unwrap().state, ScanState::Cancelled);
+    s.return_root(1); // whoever read it gives up
+    assert!(s.has_queue());
+    s.uncancel();
+    assert_eq!(run(&s).state, ScanState::Done);
+    check_each(&s, &facts);
+    // a root that is listed can't be taken any more
+    assert!(!s.take_root(0));
 }

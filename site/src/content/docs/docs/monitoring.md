@@ -40,7 +40,7 @@ SpaceKnife picks the best mechanism the system offers and falls back to polling 
 ### Windows
 
 - One recursive `ReadDirectoryChangesExW` watch per scan root. Its extended information carries each file's new size, allocation and modification time, so a file that grows is updated in place without touching the disk again.
-- Volumes or file systems without the extended information fall back to `ReadDirectoryChangesW`. Size changes then need the folder to be listed again.
+- Volumes or file systems without the extended information fall back to `ReadDirectoryChangesW`: ReFS drives and network shares, for example. Its notifications say which file changed but not its new size, so SpaceKnife asks that file for its size and times, without reading its contents. When many files of one folder changed at once, it lists the folder again instead.
 - When the system's notification buffer overflows, events were lost. If the elevated scan helper is already running (an MFT quick scan started it), SpaceKnife reads the NTFS **USN change journal** from a recent checkpoint and lists exactly the folders that were touched. Otherwise, the affected subtree is read again. SpaceKnife never asks for administrator rights just for monitoring.
 - If a scan root is deleted, moved or renamed, monitoring of that root stops with "failed".
 

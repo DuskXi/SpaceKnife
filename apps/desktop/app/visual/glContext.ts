@@ -6,6 +6,87 @@
 // maximized 4K window)
 export const ATTRIBUTES: WebGLContextAttributes = { premultipliedAlpha: true, antialias: false, alpha: false, depth: false, stencil: false };
 
+/** `none`: there is no context to be had; `lost`: it went away and didn't come back; `broken`: the
+ *  graphics driver doesn't take a program. */
+export type Trouble = "none" | "lost" | "broken";
+
+/** Why there is no picture. The host says it in the picture's place (components/visual/NoPicture.vue);
+ *  `message` is what the browser or the driver says. */
+export class GlError extends Error {
+  constructor(readonly how: Trouble, message: string) {
+    super(message);
+  }
+}
+
+/** The canvas's WebGL2 context: the one it has, or a new one. The one place that asks for one, so
+ *  that whatever draws says why when there is none (Linux without a graphics card: Chromium no
+ *  longer draws WebGL in software there). */
+export function webgl2(canvas: HTMLCanvasElement, attributes: WebGLContextAttributes = ATTRIBUTES): WebGL2RenderingContext {
+  let why = "";
+  const said = (e: Event) => (why = (e as WebGLContextEvent).statusMessage);
+  canvas.addEventListener("webglcontextcreationerror", said);
+  try {
+    const gl = canvas.getContext("webgl2", attributes);
+    if (gl) return gl;
+  } finally {
+    canvas.removeEventListener("webglcontextcreationerror", said);
+  }
+  throw new GlError("none", why || "WebGL2 is not available");
+}
+
+/** A program of two shaders. In a lost context it is an empty one, made again when that is back. */
+export function link(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram {
+  const program = gl.createProgram()!;
+  const shaders = ([[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const).map(([type, text]) => {
+    const s = gl.createShader(type)!;
+    gl.shaderSource(s, text);
+    gl.compileShader(s);
+    gl.attachShader(program, s);
+    return s;
+  });
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+    const said = [...shaders.map((s) => gl.getShaderInfoLog(s)), gl.getProgramInfoLog(program)];
+    throw new GlError("broken", said.filter(Boolean).join("\n") || "a shader program doesn't link");
+  }
+  for (const s of shaders) gl.deleteShader(s);
+  return program;
+}
+
+/** A context that went away is back within moments, when the driver was only started again. */
+export const BACK_WITHIN_MS = 5000;
+
+/** Asks for a lost context back. `gone`: it hasn't come (`back` may still be called, later). The time a
+ *  window is hidden doesn't count: the host gives the context up itself then. */
+export function watchContext(canvas: HTMLCanvasElement, on: { lost(): void; back(): void; gone(): void }): () => void {
+  let away = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = () => {
+    clearTimeout(timer);
+    if (away && !document.hidden) timer = setTimeout(on.gone, BACK_WITHIN_MS);
+  };
+  const lost = (e: Event) => {
+    e.preventDefault(); // or it never comes back
+    away = true;
+    on.lost();
+    wait();
+  };
+  const back = () => {
+    away = false;
+    clearTimeout(timer);
+    on.back();
+  };
+  canvas.addEventListener("webglcontextlost", lost);
+  canvas.addEventListener("webglcontextrestored", back);
+  document.addEventListener("visibilitychange", wait);
+  return () => {
+    clearTimeout(timer);
+    canvas.removeEventListener("webglcontextlost", lost);
+    canvas.removeEventListener("webglcontextrestored", back);
+    document.removeEventListener("visibilitychange", wait);
+  };
+}
+
 export class GlContext {
   readonly gl: WebGL2RenderingContext;
   private readonly objects = new Map<string, unknown>();
@@ -13,10 +94,8 @@ export class GlContext {
   released = false;
 
   constructor(readonly canvas: HTMLCanvasElement) {
-    // the components' renderers ask the canvas again: getContext returns this same context
-    const gl = canvas.getContext("webgl2", ATTRIBUTES);
-    if (!gl) throw new Error("WebGL2 is not available");
-    this.gl = gl;
+    // the components' renderers ask the canvas again: they get this same context
+    this.gl = webgl2(canvas);
   }
 
   /** One object per key in this context: made on first use, made again after a lost context. */

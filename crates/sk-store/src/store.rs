@@ -178,6 +178,8 @@ pub(crate) struct Inner {
     version: AtomicU64,
     /// the numbering of its ids ([`Store::generation`])
     generation: AtomicU64,
+    /// rows marked `GONE` ([`Nodes::gone`])
+    gone: AtomicUsize,
     ram: AtomicUsize,
     policy: Arc<Policy>,
 }
@@ -246,6 +248,7 @@ impl Store {
                 opts,
             },
             ExtTable::new(Vec::new()),
+            0,
         );
         {
             let mut app = store.appender();
@@ -256,7 +259,8 @@ impl Store {
         store
     }
 
-    fn from_state(st: AppendState, ext: ExtTable) -> Store {
+    /// `gone`: how many of its rows are marked `GONE`.
+    fn from_state(st: AppendState, ext: ExtTable, gone: usize) -> Store {
         let policy = st.opts.policy.clone();
         let published = Published {
             n: st.n,
@@ -271,6 +275,7 @@ impl Store {
             ext: RwLock::new(ext),
             version: AtomicU64::new(0),
             generation: AtomicU64::new(new_generation()),
+            gone: AtomicUsize::new(gone),
             ram: AtomicUsize::new(ram),
             policy: policy.clone(),
         });
@@ -449,6 +454,19 @@ impl Nodes {
     #[inline]
     pub fn len(&self) -> usize {
         self.n
+    }
+
+    /// Rows a change in place left behind (`GONE`: deleted, or the old copy of a moved row).
+    /// Kept as they are marked ([`crate::mutate`]), not counted here.
+    #[inline]
+    pub fn gone(&self) -> usize {
+        self.inner.gone.load(Ordering::Acquire)
+    }
+
+    /// Items in the tree: the rows without node 0 and the ones that are [`Nodes::gone`].
+    #[inline]
+    pub fn items(&self) -> usize {
+        self.n.saturating_sub(1 + self.gone())
     }
 
     #[inline]
@@ -1638,6 +1656,188 @@ impl Appender<'_> {
         order
     }
 
+    /// Takes the trees of another store in: what is below its root `theirs` is below this store's
+    /// root `mine` from now on, for every pair of `roots` (each of its roots once; `mine` not
+    /// listed yet). Rows keep their order, `GONE` ones included, their ids grow by one number; the
+    /// first new id is returned.
+    ///
+    /// Readers of this store go on meanwhile and see all of it at once. The names are not copied
+    /// (their chunks are shared), the columns are, one after the other; when nobody else holds
+    /// `other`, each of its columns goes as soon as it is copied. Else it stays as it is; nobody
+    /// may be changing it.
+    pub fn graft(
+        &mut self,
+        roots: &[(NodeId, NodeId)],
+        other: Store,
+    ) -> Result<NodeId, StoreError> {
+        let alone = Arc::strong_count(&other.inner) == 1;
+        let mut theirs = other.inner.append.lock();
+        let (src_n, kept) = (theirs.n, 1 + roots.len());
+        let src = other.read();
+        if src.child_count(0) as usize != roots.len() || src_n < kept {
+            return Err(StoreError::Inconsistent("a graft names every root once"));
+        }
+        // their first rows: node 0 and the roots, which this store has
+        let mut to = vec![0i32; kept];
+        for &(from, mine) in roots {
+            if from == 0 || from as usize >= kept || to[from as usize] != 0 {
+                return Err(StoreError::Inconsistent("a graft names every root once"));
+            }
+            if mine as usize >= self.st.n {
+                return Err(StoreError::NotInStore(mine as i64));
+            }
+            if !self.view.is_dir(mine) {
+                return Err(StoreError::NotADirectory(mine));
+            }
+            if self.view.child_count(mine) != 0 || to.contains(&(mine as i32)) {
+                return Err(StoreError::AlreadyListed(mine));
+            }
+            to[from as usize] = mine as i32;
+        }
+        let tops: Vec<(NodeId, NodeId, NodeId, i32, Totals, u32)> = roots
+            .iter()
+            .map(|&(from, mine)| {
+                let (a, b) = src.child_range(from);
+                let t = [
+                    src.tot_size(from),
+                    src.tot_alloc(from),
+                    src.tot_files(from) as i64,
+                    src.tot_dirs(from) as i64,
+                ];
+                (mine, a, b, (b - a) as i32, t, src.flags(from).0)
+            })
+            .collect();
+        let remap: Vec<u16> = src.ext_table().iter().map(|e| self.ext_id(e)).collect();
+        let gone = src.gone();
+        let (wide, mut bufs) = (theirs.cols.wide, theirs.cols.bufs.clone());
+        let chunks: Vec<Chunk> = theirs.heap.chunks.clone();
+        drop(src);
+
+        let rows = src_n - kept;
+        if self.st.n + rows <= MAX_NODES {
+            self.reserve(self.st.n + rows); // what is needed: a scan's growth would add half again
+        }
+        self.grow(rows)?;
+        let start = self.st.n;
+        let shift = self.st.heap.attach(&chunks);
+        drop(chunks);
+        self.st.chunks = Arc::from(self.st.heap.chunks.clone());
+        let end = self.st.heap.chunks.last().map_or(0, |c| c.end());
+        self.fit_offsets(end);
+        if alone {
+            // the columns are this call's alone now
+            let none = Arc::new(ColSet::alloc(0, wide, &mut Buf::heap));
+            theirs.n = 0;
+            theirs.cap = 0;
+            theirs.cols = none.clone();
+            let mut p = other.inner.published.lock();
+            p.n = 0;
+            p.cols = none;
+        }
+        let up = start as i32 - kept as i32;
+        let empty = Arc::new(Buf::heap(0));
+        for c in Col::ALL {
+            let from = std::mem::replace(&mut bufs[c as usize], empty.clone());
+            let cols = &self.st.cols;
+            /// Copies `n` values through `f`, on a few threads when they are many.
+            fn copy<A: Copy + Send + Sync, B: Copy + Send + Sync>(
+                from: &Buf,
+                skip: usize,
+                to: *mut B,
+                n: usize,
+                f: impl Fn(A) -> B + Sync,
+            ) {
+                assert!((skip + n) * std::mem::size_of::<A>() <= from.bytes());
+                // SAFETY: in the buffers (asserted; the caller grew the other one), of the right
+                // types (the caller's column); the target rows are unpublished, the source's have
+                // no writer (its append state is locked).
+                let (src, dst) = unsafe {
+                    (
+                        std::slice::from_raw_parts((from.ptr() as *const A).add(skip), n),
+                        std::slice::from_raw_parts_mut(to, n),
+                    )
+                };
+                let part = n
+                    .div_ceil(sk_native::cpus::usable().clamp(1, 8))
+                    .max(1 << 18);
+                std::thread::scope(|s| {
+                    for (a, b) in src.chunks(part).zip(dst.chunks_mut(part)) {
+                        let f = &f;
+                        let mut work = move || b.iter_mut().zip(a).for_each(|(b, &a)| *b = f(a));
+                        if a.len() == n {
+                            work();
+                        } else {
+                            s.spawn(work);
+                        }
+                    }
+                });
+            }
+            // SAFETY: rows start.. are within capacity (grown above) and unpublished.
+            unsafe {
+                macro_rules! at {
+                    ($t:ty) => {
+                        cols.p::<$t>(c).add(start)
+                    };
+                }
+                match c {
+                    Col::Parent => copy::<i32, i32>(&from, kept, at!(i32), rows, |p| match p {
+                        ..0 => p,
+                        _ if (p as usize) < kept => to[p as usize],
+                        _ => p + up,
+                    }),
+                    Col::ChildStart => copy::<i32, i32>(&from, kept, at!(i32), rows, |s| {
+                        if (s as usize) < kept { 0 } else { s + up }
+                    }),
+                    Col::Ext => copy::<u16, u16>(&from, kept, at!(u16), rows, |e| {
+                        remap.get(e as usize).copied().unwrap_or(0)
+                    }),
+                    Col::NameOff => match (wide, cols.wide) {
+                        (false, false) => {
+                            copy::<u32, u32>(&from, kept, at!(u32), rows, |o| o + shift as u32)
+                        }
+                        (false, true) => {
+                            copy::<u32, u64>(&from, kept, at!(u64), rows, |o| o as u64 + shift)
+                        }
+                        (true, true) => {
+                            copy::<u64, u64>(&from, kept, at!(u64), rows, |o| o + shift)
+                        }
+                        // the offsets of their last names are past the limit, so are ours
+                        (true, false) => {
+                            copy::<u64, u32>(&from, kept, at!(u32), rows, |o| (o + shift) as u32)
+                        }
+                    },
+                    _ => match c.item() {
+                        1 => copy::<u8, u8>(&from, kept, at!(u8), rows, |v| v),
+                        2 => copy::<u16, u16>(&from, kept, at!(u16), rows, |v| v),
+                        4 => copy::<u32, u32>(&from, kept, at!(u32), rows, |v| v),
+                        _ => copy::<u64, u64>(&from, kept, at!(u64), rows, |v| v),
+                    },
+                }
+            }
+        }
+        // for readers in other threads: rows, the count, range starts, range counts last
+        self.st.n = start + rows;
+        self.inner.gone.fetch_add(gone, Ordering::AcqRel);
+        self.bump();
+        self.publish();
+        for (mine, a, _, count, totals, flags) in tops {
+            let i = mine as usize;
+            self.au32(Col::Flags, i)
+                .fetch_and(!Flags::PENDING.0, Ordering::Relaxed);
+            let more = flags & !(Flags::PENDING.0 | Flags::VIRTUAL.0);
+            self.au32(Col::Flags, i).fetch_or(more, Ordering::Relaxed);
+            let first = if count > 0 {
+                a as i32 + up
+            } else {
+                start as i32
+            };
+            self.a32(Col::ChildStart, i).store(first, Ordering::Release);
+            self.a32(Col::ChildCount, i).store(count, Ordering::Release);
+            self.propagate(mine as i32, totals);
+        }
+        Ok(start as NodeId)
+    }
+
     /// Recomputes all subtree totals from scratch (one pass over a breadth-first order).
     pub fn reaggregate(&mut self) {
         let n = self.st.n;
@@ -1720,6 +1920,11 @@ impl Writer<'_> {
         unsafe { self.app.put::<T>(c, node as usize, v) };
     }
 
+    /// `count` more rows were marked `GONE`.
+    pub(crate) fn add_gone(&mut self, count: usize) {
+        self.app.inner.gone.fetch_add(count, Ordering::AcqRel);
+    }
+
     /// Bumps the version (after changes made with [`Writer::set_raw`]).
     pub fn touch(&mut self) {
         self.app.bump();
@@ -1761,6 +1966,14 @@ impl Writer<'_> {
             + 1;
         self.app.inner.version.store(v, Ordering::Release);
         other.inner.version.store(v, Ordering::Release);
+        let gone = &self.app.inner.gone;
+        gone.store(
+            other
+                .inner
+                .gone
+                .swap(gone.load(Ordering::Acquire), Ordering::AcqRel),
+            Ordering::Release,
+        );
         // every id is new on both sides
         self.app
             .inner
@@ -1999,6 +2212,11 @@ impl StoreBuilder {
             // walking up from such a node (paths, ancestors, totals) would never end
             return Err(StoreError::Inconsistent("the parents form a cycle"));
         }
+        // SAFETY: as above. A snapshot saved while its folders were watched has such rows.
+        let gone = unsafe { std::slice::from_raw_parts(c.p::<u32>(Col::Flags), n) }
+            .iter()
+            .filter(|&&f| crate::mutate::is_gone(f))
+            .count();
         let cap = c.cap();
         let StoreBuilder {
             n,
@@ -2020,7 +2238,7 @@ impl StoreBuilder {
             settled: true,
             opts,
         };
-        Ok(Store::from_state(st, ExtTable::new(ext)))
+        Ok(Store::from_state(st, ExtTable::new(ext), gone))
     }
 }
 

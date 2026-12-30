@@ -19,8 +19,8 @@ The top of the page is a dashboard:
 - **Capacity**: the disks' total size; the ring shows how much of your volumes' space is used, and the line below says how much is used and free.
 - **Volumes**: how many local volumes there are, and how many SpaceKnife knows from a scan or a snapshot.
 - **Fastest link**: the fastest connection of any disk, what it carries and which disk it is.
-- **File classes**: one big bar that adds up the [file classes](../tags-classes/) of every volume whose mix is known (an open scan, or what was kept of the last one), with each class's size and share below; the line under the title names the volumes it covers and the local volumes with no complete scan yet.
-- **Capacity by type**: a bar of the capacity by storage type, from the fastest (NVMe SSD, brightest) to the slowest (external drives and cards); the table under it gives each type's disks, size and share.
+- **File classes**: one big bar that adds up the [file classes](../tags-classes/) of every volume whose mix is known (an open scan, or what was kept of the last one), with each class's size and share below, and a thinner bar for the drives that are not on this computer; the line under the title names the volumes it covers and the local volumes with no complete scan yet.
+- **Capacity by type**: a bar of the capacity by storage type, from the fastest (NVMe SSD, brightest) to the slowest (external drives and cards); the table under it gives each type's disks, size and share. Rest the pointer on a row of the legend or a piece of the bar and the others fade; the file classes do the same, on the bar of every volume below as well, so pointing at **Video** shows which disks it is on.
 - **Findings**: what is worth knowing, the ones to look at first:
 
 | Finding | When |
@@ -106,7 +106,9 @@ When rights can't be asked for, the card says why:
 
 Under each disk are its volumes, in the order they sit on the disk: the drive letter or mount point, the label, the file system and how full it is (a meter in the warning color from 90%). When a disk holds more than one volume, or space outside its volumes (a recovery partition, unallocated space), a bar shows how the disk is divided; the hatched part is space no volume of yours takes.
 
-A volume spread over several disks (Storage Spaces, LVM, RAID) is listed under each of them. Volumes on no known disk, such as network places and virtual volumes, are under **Other places**.
+A volume spread over several disks (Storage Spaces, LVM, RAID) is listed under each of them. Volumes on no known disk, such as virtual volumes, are under **Other places**.
+
+Network drives, cloud drives and drives another program provides are under **Not on this computer**, with their own totals: none of them counts in the numbers at the top. See [Network drives, cloud drives and synced folders](../first-scan/#network-drives-cloud-drives-and-synced-folders).
 
 ## What SpaceKnife knows of a volume
 

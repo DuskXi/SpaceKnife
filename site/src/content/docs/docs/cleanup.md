@@ -49,6 +49,7 @@ The four formats are made by the backend, so they are the same in every front en
 ### Adding items
 
 - <kbd>Delete</kbd> on the selected block (on a Mac keyboard: <kbd>fn</kbd>+<kbd>Delete</kbd>).
+- Click a row in a list (the largest files, **By purpose**, the changes in a comparison), then press <kbd>Delete</kbd>. It also works on a row you reached with <kbd>Tab</kbd>.
 - **Add to delete basket** in the context menu or in the details panel.
 - <kbd>Delete</kbd> on a row of the filter's results list: filter, then walk the list with <kbd>↓</kbd> and add what you want.
 - **Add to delete basket** in the [command palette](../command-palette/).
@@ -82,6 +83,17 @@ The basket button at the right end of the toolbar shows the number of items. Cli
 - A file with several hard links frees space only when **all** its names are in the basket. Otherwise deleting one name frees nothing, and it counts as 0.
 - Cloud placeholders (files that live only online) count as 0.
 - Items that are in use still count: they free their space once the program lets go of them.
+
+### Synced folders, network drives and cloud drives
+
+Deleting something in a folder that OneDrive, iCloud, Dropbox or another service keeps in sync **also deletes it online and on your other devices**, whether it goes to the trash or is deleted permanently. An item on a network drive is deleted on that server. SpaceKnife says so and leaves the decision to you:
+
+- The item has a line such as **Synced by OneDrive** or **Local network · \\\\nas\media** in the basket.
+- The drawer says once what deleting means, and the confirmation of a permanent deletion lists it service by service and server by server.
+- To free only the space on this computer, use the service's own command, such as **Free up space** in OneDrive's menu in Explorer: the files stay online.
+- Files that are only online free no space here.
+
+How each service reacts to a deletion is up to that service. Many keep deleted files in a recycle bin of their own online for some time.
 
 ### Items that can't be deleted now
 

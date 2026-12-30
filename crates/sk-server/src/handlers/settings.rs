@@ -12,7 +12,7 @@ use crate::app::Server;
 use crate::rpc::{Router, RpcError, RpcResult};
 use crate::topics::TopicRegistry;
 
-fn mapped(e: SettingsError) -> RpcError {
+pub(crate) fn mapped(e: SettingsError) -> RpcError {
     match e {
         SettingsError::Conflict(m) => RpcError::new(ErrorCode::SettingsConflict, m),
         SettingsError::Invalid(m) | SettingsError::Io(m) => RpcError::invalid_params(m),
@@ -55,9 +55,21 @@ pub fn apply_live(server: &Arc<Server>, st: &SettingsStore) {
     );
     server.views.apply_settings_live(server, st);
     server.views.refresh_vocab(server);
+    let projects = sk_core::pathclass::Projects::parse(&st.get_str("classes.projects"));
+    if sk_core::pathclass::set_projects(projects) {
+        let server = server.clone();
+        server.rt.clone().spawn(async move {
+            super::classes::announce(&server).await;
+        });
+    }
     let mcp = (server.config.mcp_server && st.get_bool("advanced.mcp_enabled"))
         .then(|| st.get_int("advanced.mcp_port").clamp(1, u16::MAX as i64) as u16);
     server.mcp.apply(server, mcp);
+    super::plugins::apply(server, || {
+        st.get_bool("plugins.enabled") && !server.config.no_plugins
+    });
+    server.plugin_host.language(server);
+    server.plugin_host.look(server);
     if monitor_changed {
         server.monitors.apply_settings(server);
     }

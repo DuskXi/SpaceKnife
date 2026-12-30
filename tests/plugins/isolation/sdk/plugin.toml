@@ -1,0 +1,44 @@
+# 测试用：把 sk 的每个接口在真的程序里走一遍（run.mjs 的 sdk 一项）。
+manifest = 1
+id = "lenny.probes"
+version = "1.0.0"
+name = "接口测试"
+
+[requires]
+api = 1
+
+[page]
+entry = "index.html"
+opens = ["right", "bottom"]
+takes = ["quote"]
+
+[[permissions]]
+use = "scan.read"
+why = "测试"
+[[permissions]]
+use = "net"
+why = "测试"
+[[permissions]]
+use = "basket.stage"
+why = "测试"
+
+[[endpoints]]
+id = "server"
+title = "测试服务器"
+
+[[secrets]]
+id = "key"
+title = "密钥"
+endpoint = "server"
+header = "Authorization"
+format = "Bearer {}"
+
+[[settings]]
+key = "greeting"
+type = "text"
+title = "问候"
+default = "你好"
+
+[[commands]]
+id = "go"
+title = "开始"

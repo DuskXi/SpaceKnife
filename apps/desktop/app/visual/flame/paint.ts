@@ -2,19 +2,22 @@
 // treemap/gl.ts's rounded-rectangle program, with their labels and markers; and the overlay the
 // pointer changes (halo, hover inset), the selection on top. Pure: no GL, no DOM.
 
+import { badgeOf, type ChangeBadge, changeText, isMoved, rowBadge } from "@/lib/diff";
+import { FONT_MONO, FONT_UI } from "@/lib/fonts";
 import { palette } from "@/lib/theme";
-import { fillOf, labelColors, type Painted, Pattern, type RGBA, rgba, STRIDE, type TagItem, type TextItem } from "@/treemap/paint";
+import { fillOf, fillStripes, labelColors, type Painted, Pattern, placeEdge, type RGBA, rgba, STRIDE, type TagItem, type TextItem, withBar, withIcon } from "@/treemap/paint";
 import type { PreparedText } from "@/treemap/text";
 
-import { branchFill, center, haloOverlay, ringFill } from "../colors";
-import { DStat, Flag, Kind, Label } from "../frame";
+import { badgeInBlock } from "../changeBadge";
+import { branchFill, center, folderFill, haloOverlay } from "../colors";
+import { Flag, Kind, Label } from "../frame";
+import { alsoText, barColor, DEPTH, glowOf, type KnownRow, LINE, LINE_ALPHA, REACH, SHED, shedRoom, strength } from "../known";
+import { placeColor, rowPlace } from "../places";
 import { rowTitle } from "../rowTitle";
 import { type DrawPass, HIT_ROOT, type Hit, type PaintSettings, type RectFrame, type VisualFrame } from "../types";
 import { flameGeometry, flameOf, rootBar } from "./geometry";
 
 // as treemap/paint.ts
-const FONT_UI = '"Geist", "Geist Variable", "Noto Sans SC", "Noto Sans SC Variable", system-ui, sans-serif';
-const FONT_MONO = '"Geist Mono", "Geist Mono Variable", ui-monospace, "Cascadia Mono", monospace';
 const NONE: RGBA = [0, 0, 0, 0];
 
 /** Instances the selection adds to the overlay: shadow, the selected bar again, outer and inner ring. */
@@ -33,6 +36,10 @@ interface Shape {
   radius?: number;
   dashed?: boolean;
   alpha?: number;
+  topOnly?: boolean;
+  /** Pattern.GLOW (treemap/paint.ts) */
+  line?: number;
+  fresh?: boolean;
 }
 
 /** An instance buffer a component instance keeps: refilled by every paint, it only ever grows. */
@@ -67,13 +74,13 @@ export class Instances {
     d.set(s.border ?? NONE, o + 8);
     d.set(s.patternColor ?? NONE, o + 12);
     d[o + 16] = s.radius ?? 0;
-    d[o + 17] = 0;
+    d[o + 17] = s.topOnly ? 1 : 0;
     d[o + 18] = s.borderWidth ?? 0;
     d[o + 19] = s.pattern ?? Pattern.NONE;
     d[o + 20] = s.patternSize ?? 0;
-    d[o + 21] = s.dashed ? 1 : 0;
+    d[o + 21] = s.line ?? (s.dashed ? 1 : 0);
     d[o + 22] = s.alpha ?? 1;
-    d[o + 23] = 0;
+    d[o + 23] = s.fresh ? 1 : 0;
   }
 }
 
@@ -94,7 +101,7 @@ export function fillFor(f: RectFrame, i: number, s: PaintSettings): RGBA {
   if (s.diffTiers && f.delta) return fillOf(f, i, s.colorMode, s.classIds, s.diffTiers, s.classColors);
   if (s.colorMode === "branch") return branchFill(f.branch?.[i] ?? 0, f.depth[i]!);
   const kind = f.kind[i]!;
-  if (kind === Kind.FOLDER || kind === Kind.COLLAPSED) return ringFill(f.depth[i]!);
+  if (kind === Kind.FOLDER || kind === Kind.COLLAPSED) return folderFill(f, i, s);
   return fillOf(f, i, s.colorMode, s.classIds, undefined, s.classColors);
 }
 
@@ -131,16 +138,38 @@ function barOf(f: RectFrame, i: number, s: PaintSettings): Bar {
       sub: S.sub,
     };
   }
+  const place = rowPlace(kind, f.flags[i]!);
+  if (place?.hollow && !(s.diffTiers && f.delta)) {
+    // not entered, or only online: nothing solid is here
+    return {
+      fill: rgba(T.pending.stripeA),
+      shape: {
+        border: rgba(placeColor(place.tone)),
+        borderWidth: Math.max(1, Math.round(dpr)),
+        pattern: Pattern.STRIPES_135,
+        patternColor: rgba(T.pending.stripeB),
+        patternSize: 5 * dpr,
+        radius,
+        dashed: true,
+        alpha: dim ? T.dimOpacity : 1,
+      },
+      text: T.pending.text,
+      sub: T.pending.sub,
+    };
+  }
   const fill = fillFor(f, i, s);
   const aggregate = kind === Kind.SMALL || kind === Kind.MORE;
   const [text, sub] = labelColors(fill);
   return {
     fill,
     shape: {
+      border: place ? placeEdge(place.tone, fill) : undefined,
+      borderWidth: place ? Math.max(1, Math.round(1.5 * dpr)) : 0,
       radius,
       pattern: aggregate ? Pattern.DOTS : Pattern.NONE,
       patternColor: aggregate ? rgba(luminance(fill) > 0.18 ? T.dot.onLight : T.dot.onDark) : NONE,
       patternSize: 6 * dpr,
+      ...(s.diffTiers && !aggregate && isMoved(f.dstat?.[i]) ? fillStripes(fill, dpr) : null),
       alpha: dim ? T.dimOpacity : 1,
     },
     text,
@@ -167,8 +196,8 @@ export function haloOf(f: Pick<VisualFrame, "parent" | "count">, row: number, le
   return { rows, root: p < 0 && rows.length < levels };
 }
 
-const sizeText = (s: PaintSettings, size: number, delta: number | null): string =>
-  s.diffTiers && delta !== null ? s.formatDelta(delta) : s.formatSize(size);
+const sizeText = (s: PaintSettings, size: number, delta: number | null, dstat: number | null | undefined): string =>
+  s.diffTiers && delta !== null ? changeText(delta, size, dstat, s.formatDelta, s.formatSize) : s.formatSize(size);
 
 /** The frame's picture: the root bar, then one bar per row (instance 1 + i), with the selection's halo
  * in the fills; labels only where the backend set label bits. `out` is reused: the result's
@@ -179,23 +208,21 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
   const HALO = haloOverlay();
   const dpr = f.info.dpr;
   const fsc = s.fontScale;
-  const b = out.reset(f.count + 1);
+  const b = out.reset(f.count + 1 + (f.known?.size ?? 0));
   const texts: TextItem[] = [];
   const tags: TagItem[] = [];
+  const known = s.diffTiers && f.delta ? null : f.known;
   const sel = selectedOf(f);
   const lit = haloOf(f, sel, s.haloLevels);
   const litRows = new Set(lit.rows);
   const radius = T.geometry.fileRadius * dpr;
 
-  const marks = (hit: Hit, tag: number, dstat: number | null, alpha: number) => {
+  const marks = (hit: Hit, tag: number, badge: ChangeBadge | null, alpha: number, lines: readonly TextItem[]) => {
     const p = tag ? flameGeometry.anchor(f, hit, "tag") : null;
-    if (p) tags.push({ x: p.x, y: p.y, tag, alpha });
-    // 「新增」 / 「已删除」 on bars of at least 70 × 40 (UI-W6-16)
-    if (dstat === DStat.NEW || dstat === DStat.DELETED) {
-      // the anchor is the badge's centre; the treemap's spot: 6 px in from the left, 21 px up
-      const q = flameGeometry.anchor(f, hit, "badge");
-      if (q) tags.push({ x: q.x - 15 * dpr, y: q.y - 7.5 * dpr, tag: 0, alpha, badge: dstat === DStat.NEW ? "new" : "deleted" });
-    }
+    if (p) tags.push({ x: p.x, y: p.y, tag, alpha, row: hit });
+    // 「新增」 / 「已删除」 / 「搬走」 / 「搬来」 on bars of at least 70 × 40 (UI-W6-16)
+    const spot = badge && flameGeometry.anchor(f, hit, "badge") ? badgeInBlock(flameGeometry.bounds(f, hit)!, lines, !!p, badge, dpr) : null;
+    if (badge && spot) tags.push({ ...spot, tag: 0, alpha, badge, row: hit });
   };
 
   // the zoom root's bar: header style, bold name with the size right after it
@@ -206,17 +233,20 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
     b.push(bar.x, bar.y, bar.w, bar.h, lit.root ? over(HALO, CENTER.bg) : CENTER.bg, { radius, alpha });
     const title = rowTitle(f, HIT_ROOT, s);
     const px = 11 * fsc * dpr;
-    texts.push({
+    const place = rowPlace(root.kind, root.flags);
+    const name: TextItem = {
       x: bar.x + 6 * dpr,
       y: bar.y + bar.h / 2 + px * 0.36,
       text: title.line1 ?? "",
       font: `700 ${px}px ${FONT_UI}`,
       color: CENTER.text,
       maxWidth: bar.w - 6 * dpr - (root.tag ? 22 : 5) * dpr,
-      sub: { text: title.line2 ?? sizeText(s, root.size, root.delta), font: `400 ${10.5 * fsc * dpr}px ${FONT_MONO}`, color: CENTER.sub },
+      sub: { text: title.line2 ?? sizeText(s, root.size, root.delta, root.dstat), font: `400 ${10.5 * fsc * dpr}px ${FONT_MONO}`, color: CENTER.sub },
       alpha,
-    });
-    marks(HIT_ROOT, root.tag, root.dstat, alpha);
+      row: HIT_ROOT,
+    };
+    texts.push(place ? withIcon(name, place.icon, placeColor(place.tone), fsc * dpr) : name);
+    marks(HIT_ROOT, root.tag, badgeOf(root.dstat), alpha, texts);
   }
 
   for (let i = 0; i < f.count; i++) {
@@ -228,6 +258,7 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
     const alpha = r.shape.alpha ?? 1;
 
     // labels (UI-TM-14..17): the backend decided; laid out like the treemap's file blocks
+    const first = texts.length;
     const lbl = f.label[i]!;
     const title = lbl & Label.NAME ? rowTitle(f, i, s) : null;
     if (title?.line1) {
@@ -237,31 +268,63 @@ export function paintFlame(f: RectFrame, s: PaintSettings, out: Instances = new 
       const weight =
         kind === Kind.FOLDER || kind === Kind.COLLAPSED ? (flags & Flag.FOLDER_HIT ? 700 : 600) : kind === Kind.PENDING ? 600 : kind === Kind.SMALL || kind === Kind.MORE ? 400 : 500;
       const y1 = short ? y + h / 2 + fs * 0.36 : y + (big ? 6 : 4) * fsc * dpr + fs * 0.92;
-      texts.push({
+      const place = rowPlace(kind, flags);
+      const at = known?.get(i);
+      const also = at?.part === "whole" ? alsoText(at.name, `500 ${10.5 * fsc * dpr}px ${FONT_UI}`, r.fill, r.text, at.mark) : undefined;
+      const sizeLine = !short && !!(lbl & Label.SIZE);
+      const name: TextItem = {
         x: x + 6 * dpr,
         y: y1,
+        also: sizeLine ? undefined : also,
         text: title.line1,
         font: `${weight} ${fs}px ${FONT_UI}`,
         color: r.text,
         maxWidth: w - 6 * dpr - (f.tag[i] ? 22 : 5) * dpr,
+        least: s.colorMode === "class" && f.shades?.one ? 3 : undefined,
         alpha,
-      });
+        row: i,
+      };
+      const named = place ? withIcon(name, place.icon, place.hollow ? placeColor(place.tone) : r.text, fsc * dpr) : name;
+      texts.push(withBar(named, barColor(at, r.fill, r.text), fsc * dpr));
       // a lit row's size line takes the name's colour: the halo takes the contrast the size line's
       // lighter ink has to spare (UI-TM-29)
-      if (!short && lbl & Label.SIZE)
+      if (sizeLine)
         texts.push({
+          also,
           x: x + 6 * dpr,
           y: y1 + (big ? 16 : 14) * fsc * dpr,
-          text: title.line2 ?? sizeText(s, Number(f.size[i]), f.delta ? Number(f.delta[i]) : null),
+          text: title.line2 ?? sizeText(s, Number(f.size[i]), f.delta ? Number(f.delta[i]) : null, f.dstat?.[i]),
           font: `400 ${(big ? 11.5 : 10.5) * fsc * dpr}px ${FONT_MONO}`,
           color: litRows.has(i) ? r.text : r.sub,
           maxWidth: w - 11 * dpr,
           alpha,
+          row: i,
         });
     }
-    marks(i, f.tag[i]!, f.dstat ? f.dstat[i]! : null, alpha);
+    marks(i, f.tag[i]!, rowBadge(f.dstat, i, f.parent[i]!), alpha, texts.slice(first));
   }
+  for (const [i, k] of known ?? []) if (!k.mark) pushLight(b, f, i, k, s);
   return { instances: b.data, count: b.count, texts, tags };
+}
+
+/** The light on a known folder's bar: along the side its children are on. */
+function pushLight(b: Instances, f: RectFrame, i: number, k: KnownRow, s: PaintSettings): void {
+  const dpr = f.info.dpr;
+  const [x, y, w, h] = [f.x[i]!, f.y[i]!, f.w[i]!, f.h[i]!];
+  if (w < 10 * dpr || (f.flags[i]! & Flag.DIM) !== 0) return;
+  const up = flameOf(f)?.origin !== "top"; // the children above it
+  const r = barOf(f, i, s);
+  const p = strength(k);
+  const line = up ? (LINE / 2) * dpr : h - (LINE / 2) * dpr;
+  const deep = DEPTH.bar * h;
+  // the name's and the size's middle, from the bar's top
+  const texts = [
+    { ink: r.text, at: 10 },
+    { ink: r.sub, at: 24 },
+  ].map((t) => ({ ink: t.ink, x: 6, away: Math.abs(line / dpr - Math.min(t.at, h / dpr / 2)) }));
+  const shed = shedRoom(r.fill, texts, REACH[k.part], deep / dpr, SHED.bar * p);
+  const g = glowOf({ x, y, w, h, line, lit: LINE_ALPHA * p, up: up ? 0 : shed, down: up ? shed : 0, deep, radius: palette().treemap.geometry.fileRadius * dpr }, k, dpr);
+  b.push(x, y, w, up ? g.h : h, g.fill, { ...g.shape, topOnly: false });
 }
 
 /** The pointer's layer over the picture: the halo over the hovered row's ancestors (those the
@@ -332,7 +395,7 @@ export function zoomXform(f: RectFrame, zoom: DrawPass["zoom"], reduced: boolean
 export function moveTexts(items: readonly PreparedText[], m: Xform): PreparedText[] {
   return items.map((it) => {
     const x = it.x * m.sx + m.tx;
-    return { ...it, x, y: it.y * m.sy + m.ty, subX: it.sub ? x + (it.subX - it.x) : it.subX };
+    return { ...it, x, y: it.y * m.sy + m.ty, subX: it.sub ? x + (it.subX - it.x) : it.subX, alsoX: it.alsoX === null ? null : x + (it.alsoX - it.x) };
   });
 }
 

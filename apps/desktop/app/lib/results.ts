@@ -1,7 +1,7 @@
 // The pure parts of the 「匹配结果」 sidebar (shell/Results in the Electron renderer): the virtual
 // list's paging, what a result row says, and the filter expression as condition capsules.
 
-import type { FilterNormal, Range, ResultRow } from "@/protocol/generated";
+import type { FilterChip, FilterNormal, Range, ResultRow } from "@/protocol/generated";
 import { fmtInt, fmtSize } from "@/lib/format";
 import { attrLabel } from "@/lib/filterText";
 import { t } from "@/lib/i18n";
@@ -58,6 +58,9 @@ export function extClasses(classes: readonly { id: string; extensions: readonly 
   return m;
 }
 
+/** How much a folder or a block holds: 「N 项」, or that a matching folder is empty. */
+export const rowCount = (r: Pick<ResultRow, "kind" | "count">): string => (r.kind === "folder" && r.count === 0 ? t("空文件夹") : t("{n} 项", { n: fmtInt(r.count) }));
+
 /** What one result row shows and says (UI-W3-31): name, path, class, tag, the spoken label. */
 export function describeRow(r: ResultRow, rootLabel: string, extClass: ReadonlyMap<string, string>) {
   const ext = r.kind === "file" ? (r.name.includes(".") ? r.name.slice(r.name.lastIndexOf(".") + 1).toLowerCase() : "") : "";
@@ -67,7 +70,7 @@ export function describeRow(r: ResultRow, rootLabel: string, extClass: ReadonlyM
   const path = r.path || rootLabel;
   const tag = r.tag ? (r.tag_inherited ? t("{tag}（继承自文件夹）", { tag: tagText(r.tag) }) : tagText(r.tag)) : "";
   const spoken = [name, fmtSize(r.alloc)];
-  if (r.kind !== "file") spoken.push(t("{n} 项", { n: fmtInt(r.count) }));
+  if (r.kind !== "file") spoken.push(rowCount(r));
   if (tag) spoken.push(tag);
   spoken.push(t("位于 {path}", { path }));
   return { cls, name, path, tag, spoken: spoken.join(t("，")) };
@@ -76,7 +79,7 @@ export function describeRow(r: ResultRow, rootLabel: string, extClass: ReadonlyM
 // ------------------------------------------------------------------ conditions (UI-W3-30)
 
 export const pendingLabel = (category: string): string =>
-  (({ name: t("名称"), class: t("类别"), folder: t("文件夹"), tag: t("标签"), size: t("大小"), age: t("时间"), attr: t("属性") }) as Record<string, string>)[category] ?? category;
+  (({ name: t("名称"), class: t("类别"), folder: t("文件夹"), tag: t("标签"), size: t("大小"), age: t("时间"), attr: t("属性"), path: t("路径"), number: t("个数") }) as Record<string, string>)[category] ?? category;
 
 /** 「7 天」: a number with its time unit. */
 export function timeSpan(n: string, unit: string): string {
@@ -129,6 +132,32 @@ export function capsules(n: FilterNormal, className: (id: string) => string): Ca
   if (n.attrs) list(t("属性"), [...n.attrs.required.map(attrLabel), ...n.attrs.forbidden.map(not)], "t-value", and);
   for (const a of n.not_attrs) list(t("排除属性"), [...a.required.map(attrLabel), ...a.forbidden.map(not)], "t-value", and);
   return out;
+}
+
+/** What an Everything-syntax condition is about: its category and the field it compares. */
+function chipLabel(c: FilterChip): string {
+  const fields: Record<string, string> = {
+    logical: t("逻辑大小"),
+    disk: t("大小"),
+    file: t("文件自己的名称"),
+    parent: t("所在文件夹"),
+    len: t("名称长度"),
+    depth: t("上级文件夹的个数"),
+  };
+  if (c.category === "age") return ageLabel(c.field ?? "modify");
+  if (c.category === "group") return t("条件");
+  if (c.category === "path" && !c.field) return t("路径");
+  return (c.field && fields[c.field]) || pendingLabel(c.category);
+}
+
+/** The conditions of an Everything-syntax expression as capsules; what is left out comes last. */
+export function chipCapsules(chips: readonly FilterChip[], className: (id: string) => string): Capsule[] {
+  const shown = (c: FilterChip, text: string) => (c.category === "class" ? className(text) : c.category === "tag" ? tagColour(text) : c.category === "attr" ? attrLabel(text) : text);
+  return chips.map((c) => ({
+    label: c.negated ? t("排除{what}", { what: chipLabel(c) }) : chipLabel(c),
+    joiner: c.joiner === "or" ? t("或") : t("且"),
+    values: c.values.map((v) => ({ text: shown(c, v.text), cls: `t-${v.kind}` })),
+  }));
 }
 
 function sizeRange(r: Range) {
