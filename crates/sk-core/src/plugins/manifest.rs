@@ -892,7 +892,13 @@ impl Checker {
 
     /// The languages and fields of an `i18n` table.
     fn i18n(&mut self, at: &str, i18n: &RawI18n, fields: &[&str]) {
+        let mut seen = BTreeSet::new();
         for (lang, table) in i18n {
+            // (`en` and `EN`: only one of them would ever be shown)
+            if !seen.insert(crate::i18n::tag(lang)) {
+                let id = format!("i18n.{lang}");
+                self.add(tr!("{at} 的 {id} 写了两次", at = at, id = id));
+            }
             if !LANG.is_match(&lang.to_lowercase()) {
                 self.add(tr!(
                     "{at} 的语言代码 {lang} 不对（例：en、zh-tw）",
