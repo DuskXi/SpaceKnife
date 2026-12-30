@@ -1334,9 +1334,10 @@ async 不带位置() {
     await ask("画给我看", 40);
     check(said.length === 4 && said.every((x) => JSON.parse(x).shown), `四张设计的图都画出来了${said.filter((x) => !JSON.parse(x).shown).join("；")}`);
     const marks = await ui.eval(`[".strip", ".bar-of", ".plot-over .line", ".plot-tree", ".heat td", ".bar-of.float", ".plot-dots .spot", ".plot-flow .band", ".plot-columns .column", ".strip > .free", ".calendar td[data-i]"].map((x) => document.querySelectorAll(".chart.design " + x).length)`);
-    // （容器里最外层不是一个盘，列不出来：容量条照实说画不了，别的照画）
-    const known = await ui.eval(`(async () => { const [d, { drives }] = [await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, top: 1 }), await sk.tools.call("list_drives", {})]; return d.path.startsWith("~") ? drives.some((x) => x.path === "/" || x.path === "/home") : drives.some((x) => d.path.startsWith(x.path)); })()`);
+    // （扫描的最外层不在列得出的盘里，或者写成了 ~，插件就不知道是哪个盘：容量条不画，照实告诉模型和用户，别的照画）
+    const known = await ui.eval(`(async () => { const [d, { drives }] = [await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, top: 1 }), await sk.tools.call("list_drives", {})]; return !d.path.startsWith("~") && drives.some((x) => d.path.startsWith(x.path)); })()`);
     check(marks.every((n, i) => n > 0 || (i === 9 && !known)), `每种图形都在（${marks.join("、")}）${known ? "" : "；不知道在哪个盘上，没有画容量条"}`);
+    if (!known) check(said.some((x) => x.includes("isn't known which drive")) && (await ui.has("还有 1 块没能画出来")), "没有画的那一块：告诉了模型为什么，图下面也写着");
     const [first, , third] = said.map((x) => JSON.parse(x).panels);
     const photos = first[0].rows.find(([name]) => name === "照片");
     check(photos?.[1] === (await ui.eval(`(async () => (await sk.tools.call("describe", { scan_id: ${JSON.stringify(scan_id)}, path: ${JSON.stringify(under("photos"))} })).size_on_disk_text)()`)), `分组的数字和程序自己说的一样（${photos}）`);
