@@ -35,11 +35,11 @@ const ASKED = any(
   /\b(?:don't|do not) need to (?=(?:scan|check|draw|show|list|explain|sign|log|wait|repeat|do)\b)/,
   /不需要(?=[你您再先]{0,2}(?:画|说|列|解释|查|扫|联网|登录|管理员)(?![了的]))/,
   // what is in the recycle bin, or how much
-  /(?<![进到入去放扔丢送移挪拖塞]在?)回收站(?=[里中]?(?:还|也|现在|目前|一共)?(?:有(?!必要)|占|是空)|[里中]?[？?]|[里中]的)/,
+  /(?<![进到入去放扔丢送移挪拖塞]在?)回收站(?=[里中]?(?:还|也|现在|目前|一共)?(?:有(?!必要)|占|是空)|[里中][？?的])/,
   /\brecycle bin\b(?<=\b(?:what|what's|how much|how many|anything)(?: is| are| do i have)? in (?:the|my) recycle bin)|\brecycle bin\b(?=\s(?:holds?|has|have|contains?|takes?|uses?|is (?:empty|full|\d))\b)/,
   // what is gone already, or lost
-  /(?:删|清理?|卸载|移除|扔)[掉除光]?了(?=(?:什么|哪些|多少)(?:东西|文件夹?|内容|项目?|空间)?\s*(?:[，。？?！!]|$))|(?:已经|刚刚?|之前|上次|昨天)[我你被手动自己都]{0,4}(?:删|清理?|卸载|移除|扔)[掉除光]?[过了]?(?=的)/,
-  /\b(?:deleted|removed|cleaned|cleared|uninstalled)\b(?<=\b(?:was|were|(?:has|have|had) been|have (?:i|we|you)|(?:i|we) have)\s(?:(?:already|just|recently|ever)\s)?\w+)|\b(?:delete|remove|clean|clear|uninstall)\b(?<=\bdid (?:i|we|you|they|it|windows)\s\w+)/,
+  /(?:删|清理?|卸载|移除|扔)[掉除光]?了(?=(?:什么|哪些|多少)(?:东西|文件夹?|内容|项目?|空间)?\s*(?:[。？?！!]|$))|(?:已经|刚刚?|之前|上次|昨天)[我你被手动自己都]{0,4}(?:删|清理?|卸载|移除|扔)[掉除光]?[过了]?(?=的)/,
+  /\b(?:deleted|removed|cleaned|cleared|uninstalled)\b(?<=\b(?:was|were|(?:has|had) been|(?<!\b(?:should|could|might|must|may|would) )have been|have (?:i|we|you)|(?:i|we) have)\s(?:(?:already|just|recently|ever)\s)?\w+)|\b(?:delete|remove|clean|clear|uninstall)\b(?<=\bdid (?:i|we|you|they|it|windows)\s\w+)/,
   /[弄搞走]丢了?|丢了(?![也都还又])(?=[^。？！\n]{0,16}(?:找|在哪|去哪))/,
   // what wasn't used for long
   /没有?用(?<=(?:很久|好久|多久|一直|从来|年|月|天|周)(?:以上|多|都){0,2}没有?用)/,

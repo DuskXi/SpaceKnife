@@ -30,7 +30,7 @@ Ollama, Claude, Gemini, and any service with an OpenAI-compatible interface. Onl
 
 ## Install
 
-You need SpaceKnife 0.3.8 or later. Open Settings › Plugins, find AI assistant under Official plugins, and choose Install…. Tick Claude or Gemini there if you want to use one of them; for Ollama and OpenAI-compatible services you enter the address in the plugin's settings. It can reach nothing you haven't ticked or entered. Then open the panel from its icon in the title bar, choose the service and a model, and enter your key if it needs one.
+You need SpaceKnife 0.3.8 or later. Open Settings › Plugins, find AI assistant under Official plugins, and choose Install…. Tick Claude or Gemini there if you want to use one of them; for Ollama and OpenAI-compatible services you enter the address in the plugin's settings (Ollama on your own computer is usually at `http://127.0.0.1:11434`; the port in the picture is from our test setup). It can reach nothing you haven't ticked or entered. Then open the panel from its icon in the title bar, choose the service and a model, and enter your key if it needs one.
 
 ## Permissions
 
