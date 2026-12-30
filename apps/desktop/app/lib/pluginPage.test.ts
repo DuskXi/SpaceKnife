@@ -219,10 +219,11 @@ describe("what the system would do for a page", () => {
   it("is taken away, and can't be put back: its menu for sharing, voices, floating pictures, the screen's colors", () => {
     class Navigator { share() {} canShare() {} }
     class SpeechSynthesis { speak() {} }
+    class Element { requestFullscreen() {} webkitRequestFullscreen() {} webkitRequestFullScreen() {} }
     class HTMLMediaElement { get remote() { return 1; } webkitShowPlaybackTargetPicker() {} play() {} }
     class HTMLVideoElement extends HTMLMediaElement { requestPictureInPicture() {} webkitSetPresentationMode() {} webkitEnterFullscreen() {} webkitEnterFullScreen() {} }
     const names = ["speechSynthesis", "SpeechSynthesisUtterance", "SpeechRecognition", "webkitSpeechRecognition", "documentPictureInPicture", "EyeDropper"];
-    const window: Record<string, unknown> = { Navigator, SpeechSynthesis, HTMLMediaElement, HTMLVideoElement, ...Object.fromEntries(names.map((n) => [n, class {}])) };
+    const window: Record<string, unknown> = { Navigator, SpeechSynthesis, Element, HTMLMediaElement, HTMLVideoElement, ...Object.fromEntries(names.map((n) => [n, class {}])) };
     window.top = {}; // (a frame inside: there as well)
     const document = { createElement: () => ({ files: [] }) };
     new Function("window", "document", "location", "addEventListener", read("bridge.js"))(window, document, { href: "http://skplugin.x.localhost/" }, () => 0);
@@ -231,6 +232,7 @@ describe("what the system would do for a page", () => {
       ...names.map((n) => [window, n] as const),
       ...["share", "canShare"].map((n) => [new Navigator() as unknown as Record<string, unknown>, n] as const),
       [new SpeechSynthesis() as unknown as Record<string, unknown>, "speak"] as const,
+      ...["requestFullscreen", "webkitRequestFullscreen", "webkitRequestFullScreen"].map((n) => [new Element() as unknown as Record<string, unknown>, n] as const),
       ...["requestPictureInPicture", "webkitSetPresentationMode", "webkitEnterFullscreen", "webkitEnterFullScreen", "remote", "webkitShowPlaybackTargetPicker"].map((n) => [video, n] as const),
     ];
     for (const [of, name] of gone) {

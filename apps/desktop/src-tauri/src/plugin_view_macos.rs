@@ -109,6 +109,10 @@ pub fn can_isolate() -> bool {
     let view = class!(WKWebView);
     has(class!(WKPreferences), sel!(_setPeerConnectionEnabled:))
         && has(view, sel!(_setShouldSuppressFirstResponderChanges:))
+        && has(
+            class!(WKPreferences),
+            sel!(_setAllowsPictureInPictureMediaPlayback:),
+        )
         && has(view, sel!(_webProcessIdentifier))
         && has(class!(WKWebsiteDataStore), sel!(_networkProcessIdentifier))
 }
@@ -156,19 +160,23 @@ pub fn build(
                 .setUIDelegate(Some(ProtocolObject::from_ref(&**deny)));
         }
     });
-    no_menu(&view.webview())?;
+    no_menu(window, &view.webview())?;
     Ok(view)
 }
 
 thread_local! {
-    /// The plugin's view: the one without a menu.
-    static MENULESS: std::cell::Cell<*const AnyObject> = const { std::cell::Cell::new(std::ptr::null()) };
+    /// The window's own view: the only one with a menu.
+    static MAIN: std::cell::Cell<*const AnyObject> = const { std::cell::Cell::new(std::ptr::null()) };
 }
+        // wry lets every view fill the screen and float a video over other programs: after one click a page
+        // could draw a window of the program there, or one that asks for a password
+        preferences.setElementFullscreenEnabled(false);
+        let _: () = msg_send![&*preferences, _setAllowsPictureInPictureMediaPlayback: false];
 
 /// No menu for a right click: WebKit's downloads and shares links and searches the web for what is
 /// selected. WebKit asks the view itself before it opens one, and wry's class of views doesn't answer
 /// that, so an answer is added to it. The window's own web view is of that class as well, and keeps its menu.
-fn no_menu(view: &WKWebView) -> Result<()> {
+fn no_menu(window: &WebviewWindow, view: &WKWebView) -> Result<()> {
     unsafe extern "C-unwind" fn open(
         this: &AnyObject,
         _asked: Sel,
@@ -177,16 +185,13 @@ fn no_menu(view: &WKWebView) -> Result<()> {
     ) {
         // SAFETY: called by AppKit with a view, an NSMenu and an NSEvent, on the main thread
         unsafe {
-            if std::ptr::eq(this, MENULESS.get()) {
-                let _: () = msg_send![menu, removeAllItems]; // (one without items isn't opened)
-            } else {
+            if std::ptr::eq(this, MAIN.get()) {
                 let _: () = msg_send![super(this, WKWebView::class()), willOpenMenu: menu, withEvent: event];
             }
         }
     }
     type Open = unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, *mut AnyObject);
     let view: &AnyObject = view;
-    MENULESS.set(view);
     // the class right below WebKit's (what watches a view's properties may have put another over it)
     let mut class = view.class();
     while let Some(up) = class.superclass() {
@@ -194,12 +199,18 @@ fn no_menu(view: &WKWebView) -> Result<()> {
             let asked = sel!(willOpenMenu:withEvent:);
             // SAFETY: a method that returns nothing and is given two objects, as its types say. With one
             // there already (from the view before) this does nothing.
-            unsafe {
+            let open = unsafe {
                 let open = std::mem::transmute::<Open, Imp>(open);
                 let class: *const AnyClass = class;
                 objc2::ffi::class_addMethod(class.cast_mut(), asked, open, c"v@:@@".as_ptr());
-            }
-            return Ok(());
+                open
+            };
+            // (should wry answer it some day, ours isn't there: then no view, rather than one with a menu)
+            let there = class.instance_method(asked).map(|m| m.implementation());
+            return match there {
+                Some(there) if std::ptr::fn_addr_eq(there, open) => Ok(()),
+                _ => Err("another answers for the menu of the view".into()),
+            };
         }
         class = up;
     }
@@ -207,10 +218,13 @@ fn no_menu(view: &WKWebView) -> Result<()> {
 }
 
 /// Compiles the rules, puts them in place, then loads the page: compiling is asynchronous.
+            } else {
+                let _: () = msg_send![menu, removeAllItems]; // (one without items isn't opened)
 pub fn load(server: &Arc<Server>, id: &str, url: String) -> Result<()> {
     let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
     let (server, id) = (server.clone(), id.to_owned());
     let done = block2::RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
+    window.with_webview(|main| MAIN.set(main.inner().cast_const().cast()))?;
         // SAFETY: WebKit hands over a list or an error, valid during the call
         let list = unsafe { list.as_ref() };
         let Some(list) = list else {
@@ -286,20 +300,6 @@ pub fn picture(view: &wry::WebView, then: impl FnOnce(String) + 'static) {
     unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &done) };
 }
 
-fn process(shown: &Shown) -> i32 {
-    // SAFETY: can_isolate found the method; it returns a pid_t
-    unsafe { msg_send![&*shown.view.webview(), _webProcessIdentifier] }
-}
-
-pub fn end_process(shown: &Shown) {
-    let pid = process(shown);
-    if pid > 1 {
-        // SAFETY: a signal to the view's own web process
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-    }
-}
-
-thread_local! {
     picture_of(&view.webview(), then);
 }
 
@@ -315,6 +315,20 @@ pub fn draw(main: tauri::webview::PlatformWebview, then: impl FnOnce(String) + '
 }
 
 fn picture_of(view: &WKWebView, then: impl FnOnce(String) + 'static) {
+fn process(shown: &Shown) -> i32 {
+    // SAFETY: can_isolate found the method; it returns a pid_t
+    unsafe { msg_send![&*shown.view.webview(), _webProcessIdentifier] }
+}
+
+pub fn end_process(shown: &Shown) {
+    let pid = process(shown);
+    if pid > 1 {
+        // SAFETY: a signal to the view's own web process
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+}
+
+thread_local! {
     /// The process below, and what it took when the open view was made.
     static BEFORE: std::cell::Cell<(i32, u64)> = const { std::cell::Cell::new((0, 0)) };
 }
@@ -333,9 +347,12 @@ fn network(view: &WKWebView) -> i32 {
 pub fn memory(shown: &Shown) -> u64 {
     let (pid, before) = BEFORE.get();
     let now = network(&shown.view.webview());
-    // (another one than then: WebKit started it anew, and all of it is since)
-    let before = if now == pid { before } else { 0 };
-    footprint(process(shown)) + footprint(now).saturating_sub(before)
+    let taken = footprint(now);
+    // The least it was: what the view before had left goes only now and then. (Another process than then:
+    // WebKit started it anew, and all of it is since)
+    let before = if now == pid { before.min(taken) } else { 0 };
+    BEFORE.set((now, before));
+    footprint(process(shown)) + (taken - before)
 }
 
 fn footprint(pid: i32) -> u64 {

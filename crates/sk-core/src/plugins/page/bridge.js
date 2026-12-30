@@ -50,12 +50,13 @@
   }
 
   // What the system does for a page, past the page's own walls: its menu for sharing; voices, some of
-  // which are somebody's server; a picture that floats over other programs, or on another screen; the
-  // color of any point of the screen
+  // which are somebody's server; a picture that floats over other programs, or on another screen; all of
+  // the screen (each web view has it switched off as well); the color of any point of it
   for (const [of, names] of [
     [window, ["speechSynthesis", "SpeechSynthesisUtterance", "SpeechRecognition", "webkitSpeechRecognition", "documentPictureInPicture", "EyeDropper"]],
     [window.Navigator?.prototype, ["share", "canShare"]],
     [window.SpeechSynthesis?.prototype, ["speak"]],
+    [window.Element?.prototype, ["requestFullscreen", "webkitRequestFullscreen", "webkitRequestFullScreen"]],
     [window.HTMLVideoElement?.prototype, ["requestPictureInPicture", "webkitSetPresentationMode", "webkitEnterFullscreen", "webkitEnterFullScreen"]],
     [window.HTMLMediaElement?.prototype, ["remote", "webkitShowPlaybackTargetPicker"]],
   ]) {
