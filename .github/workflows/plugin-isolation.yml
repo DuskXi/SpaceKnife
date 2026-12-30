@@ -124,7 +124,9 @@ jobs:
           fi
         env:
           SKP_LAN: "1"
-          # the runners have no graphics card: without this there is no WebGL, and no picture
+          # the runners have no graphics card: without this there is no WebGL, and no picture. For these
+          # tests only, on the command line of the shell as it is built here: no release has it, neither
+          # for its window nor for a plugin's page
           SKP_ELECTRON_ARGS: --enable-unsafe-swiftshader
 
       - uses: actions/upload-artifact@v7

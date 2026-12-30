@@ -35,7 +35,9 @@ fi
 tcpdump -i sk0 -n -l > /out/outside.txt 2>/dev/null &
 echo "nameserver 127.0.0.1" > /etc/resolv.conf
 export SKP_DNS_PORT=53 SKP_LAN=1 SKP_ELECTRON=/opt/electron/node_modules/electron/dist/electron
-# 容器里没有显卡：不加这个参数，Electron 拿不到 WebGL，主图是空白的
+# 容器里没有显卡：不加这个参数，Electron 拿不到 WebGL，主图是空白的。只在测试里加，从命令行给没打包的外壳；
+# 正式版的主界面和插件页面都不带。它是整个程序的开关，所以测试里插件的页面也用得到处理器画图
+# （SwiftShader，在浏览器的显卡进程里跑），比正式版多出这一面
 export SKP_ELECTRON_ARGS="--enable-unsafe-swiftshader $SKP_ELECTRON_ARGS"
 [ -n "$SKP_USER" ] || SKP_ELECTRON_ARGS="--no-sandbox $SKP_ELECTRON_ARGS"
 [ -z "$SKP_NO_BWRAP" ] || mv /usr/bin/bwrap /usr/bin/bwrap.away
