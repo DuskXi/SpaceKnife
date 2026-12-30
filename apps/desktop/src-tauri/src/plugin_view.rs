@@ -361,7 +361,9 @@ pub fn plugin_place(window: WebviewWindow, place: Place, visible: bool) {
             platform::place(&v.view, place);
             #[cfg(windows)]
             platform::show(&window, &v.view, visible);
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
+            platform::show(&v.view, visible);
+            #[cfg(target_os = "macos")]
             let _ = v.view.set_visible(visible);
         }
     });

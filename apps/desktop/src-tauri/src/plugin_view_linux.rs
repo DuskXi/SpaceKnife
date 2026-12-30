@@ -369,6 +369,15 @@ pub fn place(view: &wry::WebView, place: Place) {
     });
 }
 
+/// Shows or hides it. A size it was given while it was hidden (from the menu that says where it goes, or
+/// with the window) is forgotten by GTK when it is shown again: it has to be asked for once more.
+pub fn show(view: &wry::WebView, visible: bool) {
+    let _ = view.set_visible(visible);
+    if visible {
+        view.webview().queue_resize();
+    }
+}
+
 pub fn focus_main(main: tauri::webview::PlatformWebview) {
     main.inner().grab_focus();
 }
