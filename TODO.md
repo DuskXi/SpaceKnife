@@ -269,6 +269,12 @@ Rust 后端合进来时还没补上的（原来记在 `crates/PORTING-BACKEND.md
 - [ ] 在 Google Search Console / Bing Webmaster Tools 提交 sitemap（需要账号所有者操作）；在 GitHub 账号设置里验证 `kaltsit.dev`（防止子域名被接管）
 - [x] 英文界面排版：悬停卡的时间标签、对比图例、对比模式工具栏在 1440 px 下不再截断
 
+- [ ] 插件和工具写的大小，跟「大小单位」设置走（2026-12-30 查出，0.3.8 冻结时没有放进去）。现在有三套说法：界面按设置（`SettingsStore::unit_base()`，没改过时 macOS 和 Linux 的 GNOME 按 1000，其他按 1024）；工具答的 `size_on_disk_text` 和命令行编译时写死，只有 macOS 是 1000（`crates/sk-core/src/fmt.rs` 的 `UNIT_BASE`）；插件 SDK 的 `size()` 只看是不是 Mac，开发者清理 0.4.6 一律按 1024。所以 Mac、Ubuntu 上，或者改过设置时，同一个文件夹插件写 2.9 MB、树图写 3.0 MB，到 GB 差约 7%
+  - [ ] 给插件的上下文（`language`、`theme` 旁边）加 `unit_base`（1000 或 1024），设置变了照样通知；SDK 的 `size()` 用它，没有这一项的旧程序照旧猜
+  - [ ] 工具答的大小文字也跟设置走。要和上一条进同一版，不然 AI 助手核对数字时会把对的标成「?」
+  - [ ] 两个官方插件改用它（开发者清理：`web/core/i18n.js` 的 `size()`、筛选的几档和图上的刻度，共七处）
+- [ ] 清理提示看不出便携程序：规则只看路径，便携程序自带的 `node_modules`、`venv` 和自己项目里的分不开，所以两条都答 `review`（0.3.8）。以后规则能看旁边有什么（同时有 `.exe` 和 `.dll`、`icudtl.dat`、`AppRun` 等），就能写明「可能是某某自带的」；判法照开发者清理插件的 `kinds.js`（PROGRAM）和 `look.js`
+
 - [ ] MFT 快扫：卷根目录下若真有名为「$NTFS 元数据」/「$孤立文件」的文件，会和伪文件夹同名并排显示（合计正确，只是名字重复）；给伪文件夹加后缀避让（Hypothesis 找到的边界情况）
 
 - [ ] 浅色主题（0.3.4 暂定稿，起因是 AppImage 目录审核 AppImage/appimage.github.io#10482）：A2 的浅色模式，默认跟随系统；外框、树图、火焰图、火焰-极坐标图、分支色（`visual.branch.*`）和环形色（`visual.ring.*`）都有浅色值（`design/tokens/themes/light.tokens.json`），类别颜色按主题保存。实现已完成，已随 0.3.4 发布（默认跟随系统）；色值经用户评审之前这一项不算完成
