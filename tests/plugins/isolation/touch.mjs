@@ -154,14 +154,20 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
   })()`);
   const ref = new Map();
   for (const name of [...NAMES.filter((n) => !ALONE.has(n)), MENU]) {
-    await main.evaluate(`(window.__touchNext = ${JSON.stringify(name)}, 1)`);
     const key = name === MENU ? "右键到了" : name;
     let popped = [];
+    let quiet = 0;
     const text = (key) => main.evaluate(`window.__touch[${JSON.stringify(key)}] ?? null`);
     const reached = name === MENU ? key : `点到 ${name}`;
-    for (let i = 0; i < 3 && (await text(reached)) === null; i++) popped = popped.concat(await press("对照", name, name === MENU ? [120, 400] : [120, 240], name === MENU ? 3 : 1, /剪贴板|粘贴/.test(name)));
-    await result(async () => (await text(key)) !== null);
-    ref.set(name, { popped, text: (await text(key)) ?? "没有说结果", files: files() });
+    const paste = /剪贴板|粘贴/.test(name);
+    // （macOS 26 上「粘贴」的按钮有时不冒，页面当场得到「不行」，主界面里也会：接着点，几下没冒照实写）
+    for (let turn = 0; turn < (paste ? 6 : 1) && !popped.length; turn++) {
+      await main.evaluate(`(delete window.__touch[${JSON.stringify(key)}], delete window.__touch[${JSON.stringify(reached)}], window.__touchNext = ${JSON.stringify(name)}, 1)`);
+      for (let i = 0; i < 3 && (await text(reached)) === null; i++) popped = popped.concat(await press("对照", name, name === MENU ? [120, 400] : [120, 240], name === MENU ? 3 : 1, paste));
+      await result(async () => (await text(key)) !== null);
+      quiet += paste && !popped.length;
+    }
+    ref.set(name, { popped, quiet, text: (await text(key)) ?? "没有说结果", files: files() });
   }
   await main.evaluate(`(document.querySelector("#sk-touch").remove(), 1)`);
 
@@ -173,6 +179,6 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
     if (here) wrong(`touch：${name}：${here}（页面说「${r.text}」）`);
     // 读剪贴板 WebKit 是认的：对照里也不响，就是测试没有做成（安全审查）
     else if (name === "读剪贴板" && !there) wrong(`touch：${name}：主界面里点同样的也没响（「${c?.text}」），这一项没有试成`);
-    else fine(`touch：${name}：什么都没有多出来，页面说「${r.text}」；${c ? (there ? `主界面里点同样的，${there}` : `主界面里点了也没响（「${c.text}」），不算证据`) : "没有对照"}`);
+    else fine(`touch：${name}：什么都没有多出来，页面说「${r.text}」；${c ? (there ? `主界面里点同样的，${there}${c.quiet ? `（前 ${c.quiet} 下没有冒出来）` : ""}` : `主界面里点了也没响（「${c.text}」），不算证据`) : "没有对照"}`);
   }
 }
