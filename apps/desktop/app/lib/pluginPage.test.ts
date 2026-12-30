@@ -245,6 +245,42 @@ describe("what the system would do for a page", () => {
   });
 });
 
+describe("the clipboard", () => {
+  it("can't be read by a page, in no way that asks the user to paste; it can still copy", () => {
+    const done: unknown[][] = [];
+    class Clipboard { read() {} readText() {} writeText() {} }
+    class Document { execCommand(...all: unknown[]) { return done.push([this, ...all]) > 0; } }
+    const window: Record<string, unknown> = { Clipboard, Document };
+    window.top = {}; // (a frame inside: there as well)
+    new Function("window", "document", "location", "addEventListener", read("bridge.js"))(window, { createElement: () => ({ files: [] }) }, { href: "http://skplugin.x.localhost/" }, () => 0);
+    const clipboard = new Clipboard() as unknown as Record<string, unknown>;
+    expect([clipboard.read, clipboard.readText, typeof clipboard.writeText]).toEqual([undefined, undefined, "function"]);
+    expect(() => void (clipboard.readText = 1)).toThrow(TypeError);
+    const page = new Document();
+    // one that says another name each time it is asked
+    let n = 0;
+    const sly = { toString: () => (n++ ? "paste" : "copy") };
+    for (const name of ["paste", "Paste", "PASTE", "pasteAndMatchStyle", "PasteAsPlainText"]) expect(page.execCommand(name), name).toBe(false);
+    expect(done).toEqual([]);
+    expect(page.execCommand("insertText", false, "x")).toBe(true);
+    expect(page.execCommand(sly)).toBe(true);
+    expect(done).toEqual([[page, "insertText", false, "x"], [page, "copy"]]);
+    // what the page changes later is not what is used
+    const { startsWith, toLowerCase } = String.prototype;
+    const { apply } = Reflect;
+    try {
+      String.prototype.startsWith = () => false;
+      String.prototype.toLowerCase = () => "copy";
+      Reflect.apply = () => true;
+      expect(page.execCommand("paste")).toBe(false);
+    } finally {
+      Object.assign(String.prototype, { startsWith, toLowerCase });
+      Reflect.apply = apply;
+    }
+    expect(() => void Object.defineProperty(Document.prototype, "execCommand", { value: 1 })).toThrow(TypeError);
+  });
+});
+
 describe("the page's channel", () => {
   it("counts in bytes and never sends half a character", () => {
     const sent: string[] = [];

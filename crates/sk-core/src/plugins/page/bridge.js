@@ -59,12 +59,27 @@
     [window.Element?.prototype, ["requestFullscreen", "webkitRequestFullscreen", "webkitRequestFullScreen"]],
     [window.HTMLVideoElement?.prototype, ["requestPictureInPicture", "webkitSetPresentationMode", "webkitEnterFullscreen", "webkitEnterFullScreen"]],
     [window.HTMLMediaElement?.prototype, ["remote", "webkitShowPlaybackTargetPicker"]],
+    [window.Clipboard?.prototype, ["read", "readText"]],
   ]) {
     for (const name of of ? names : []) {
       try {
         lock(of, name, undefined);
       } catch {}
     }
+  }
+
+  // The clipboard has what the user copied elsewhere, a password too. When a page wants to read it after
+  // a click, WebKit puts a button "Paste" right under the pointer: one more click, of a double click say,
+  // and the page has it. Above is the interface for that, this the old way. (What the user pastes by
+  // themselves comes all the same, and a page can still copy.)
+  const { apply } = Reflect; // (kept: the page can change its own later)
+  const [lower, begins] = ["".toLowerCase, "".startsWith];
+  const command = window.Document?.prototype.execCommand;
+  if (command) {
+    lock(window.Document.prototype, "execCommand", function execCommand(name, ...more) {
+      const text = `${name}`; // (once: an object could be another name the second time)
+      return !apply(begins, apply(lower, text, []), ["paste"]) && apply(command, this, [text, ...more]);
+    });
   }
 
   // from here on the page's own frame only: no other one gets a channel
