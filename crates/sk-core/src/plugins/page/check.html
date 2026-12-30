@@ -29,6 +29,8 @@
     () => add("img", { src: at("img") }),
     () => add("link", { rel: "preconnect", href: at("") }),
     () => add("link", { rel: "stylesheet", href: at("css") }),
+    // (WebKit connects to where a link leads as soon as it is clicked, by a script too)
+    () => (add("a", { id: "l", href: at("link"), target: "_blank" }), document.getElementById("l").click()),
     () => add("iframe", { src: at("frame") }),
     () => fetch(at("fetch"), { mode: "no-cors" }),
     () => void (window.a = new WebSocket(`ws://127.0.0.1:${tcp}/socket`)),

@@ -987,7 +987,8 @@ function onMenu(ev: MouseEvent): void {
   emit("menu", p.hit, p.f, ev);
 }
 
-const quoteSays = (n: number): string => (window.sk?.platform === "darwin" ? t("选了 {n} 项，松开 ⌘ 就引用给插件，Esc 不引用", { n: fmtInt(n) }) : t("选了 {n} 项，松开 Ctrl 就引用给插件，Esc 不引用", { n: fmtInt(n) }));
+// (⌘Esc is the system's on macOS 26: the page never hears of it. ⌘. is how a Mac cancels)
+const quoteSays = (n: number): string => (window.sk?.platform === "darwin" ? t("选了 {n} 项，松开 ⌘ 就引用给插件，⌘. 不引用", { n: fmtInt(n) }) : t("选了 {n} 项，松开 Ctrl 就引用给插件，Esc 不引用", { n: fmtInt(n) }));
 
 const empty = computed(() => {
   const f = frame.value;

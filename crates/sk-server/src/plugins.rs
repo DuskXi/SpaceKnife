@@ -1252,6 +1252,10 @@ impl PluginHost {
         }
         if m.ready.is_some() {
             self.work(server, &v, None); // (a page that was loaded again)
+            // What was asked before went to a page that wasn't there yet, or is gone: nobody will ever
+            // answer that, and this one isn't deaf. (Ready says so to the interface)
+            *v.asked.lock() = None;
+            v.hung.store(false, Ordering::Release);
             v.send(&look::message(server));
             self.tell(server, &v, PluginViewNews::Ready, "");
         }

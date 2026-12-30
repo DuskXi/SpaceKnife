@@ -1,0 +1,20 @@
+# 用手试隔离：点一下试一件不该成的事，页面上写成没成（docs/plugins.md 第 12 节 A 组）。给没有工具能替人点的地方
+# 用，先是 macOS。后面还有几步是该好用的：和图、和键盘一起用。它只看扫描结果，不联网，读到的东西也只写在自己的页面上。
+manifest = 1
+id = "lenny.by-hand"
+version = "1.2.0"
+name = "用手试隔离"
+license = "MIT"
+
+[requires]
+api = 1
+host = ">=0.3.8"
+
+[page]
+opens = ["right"]
+entry = "index.html"
+takes = ["quote"]
+
+[[permissions]]
+use = "scan.read"
+why = "后面几步要让图上的东西亮起来，也要收你从图上指给它的。"

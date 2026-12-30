@@ -65,12 +65,12 @@ function light(viewId: string, what: Hint, again: boolean): void {
   });
 }
 
-/** WebKitGTK says nothing when the pointer goes over to the plugin's page, which is a view of its own: the
- *  last that the window hears of it is a move to a point where that page lies, and that up to a frame later
- *  than the plugin. Elsewhere the pointer leaves the window's page (`pointerleave`), and nothing of this
- *  applies. */
-const saysNothing = (): boolean => window.sk?.platform === "linux";
-/** That last move. Where it was is what counts, not what of the window's is there: the edge that makes the
+/** WebKit says nothing when the pointer goes over to the plugin's page, which is a view of its own. On Linux
+ *  the last that the window hears of it is a move to a point where that page lies, and that up to a frame
+ *  later than the plugin; on macOS it hears of every move there. Elsewhere the pointer leaves the window's
+ *  page (`pointerleave`), and nothing of this applies. */
+const saysNothing = (): boolean => ["linux", "darwin"].includes(window.sk?.platform ?? "");
+/** Such a move. Where it was is what counts, not what of the window's is there: the edge that makes the
  *  column wider lies over the first pixels. Not while the page is covered or put away: its place is the
  *  window's own then. Nor with a button held: what is dragged is the window's, till it is let go. */
 function wentOver(e: Event): boolean {

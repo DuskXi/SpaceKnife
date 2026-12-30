@@ -2,10 +2,11 @@
 //   node tests/plugins/isolation/inspectable.mjs <放到哪> [给 cargo 的参数…]
 //   node tests/plugins/isolation/inspectable.mjs --back   上一次编到一半被强行停掉了：只还原源码
 //
-// 平时的程序不让人看插件的页面：WebKit 的检查器关着，WebView2 没有调试口。这里在编的时候改几行源码，编完（编不过
+// Windows 上平时的程序不让人看插件的页面，WebView2 没有调试口。这里在编的时候改几行源码，编完（编不过
 // 也一样）马上还原，不进提交；别的各组照旧用原样的程序。被强行停掉时来不及还原：原来的先存一份，下次运行时先还原；
 // 留在源码里的，tools/tests/plugin_isolation.test.mjs 认得出来（安全审查 53-01）。
-//   Linux    插件的视图开着检查器；程序带着 WEBKIT_INSPECTOR_HTTP_SERVER 起来，才有人听
+//   Linux    插件的视图开着检查器；程序带着 WEBKIT_INSPECTOR_HTTP_SERVER 起来，才有人听。WebKitGTK 2.52 其实不看
+//            with_devtools，原样的程序带着这个变量也看得见（安全审查第 62 节）；Ubuntu 22.04 上没有试过，试过了可以不另编
 //   Windows  两个视图的启动参数后面接上 SK_TEST_WEBVIEW_ARGS、SK_TEST_PLUGIN_ARGS（WebView2 不理会提了权的程序的
 //            环境变量，所以要改源码），调试口写在那里
 //   macOS    WKWebView 的检查器只有 Safari 连得上，脚本看不了，没有这一份

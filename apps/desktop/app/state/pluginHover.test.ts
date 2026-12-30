@@ -82,19 +82,31 @@ describe("what the pointer is on in a plugin", () => {
 
   it("waits for nothing where the pointer leaves the window's page: there a move onto the plugin's place is one here", async () => {
     setPage();
-    for (const platform of ["win32", "darwin"] as const) {
-      window.sk = { platform } as never;
-      move(PICTURE);
-      said.length = 0;
-      await ask({ nodes: [5] }); // (no timer runs here)
-      expect(said).toEqual([{ lit: false }]);
+    window.sk = { platform: "win32" } as never;
+    move(PICTURE);
+    said.length = 0;
+    await ask({ nodes: [5] }); // (no timer runs here)
+    expect(said).toEqual([{ lit: false }]);
+    move(PLUGIN);
+    await ask({ nodes: [5] });
+    expect(said).toEqual([{ lit: false }, { lit: false }]);
+    pointerAway();
+    expect((await hover({ nodes: [5] }))!.lit).toBe(true);
+    endHover();
+  });
+
+  it("stays lit while the window hears of every move over the plugin's page (macOS)", async () => {
+    setPage();
+    window.sk = { platform: "darwin" } as never;
+    move(PICTURE);
+    expect((await hover({ nodes: [5] }))!.lit).toBe(false);
+    for (let i = 0; i < 5; i++) {
       move(PLUGIN);
-      await ask({ nodes: [5] });
-      expect(said).toEqual([{ lit: false }, { lit: false }]);
-      pointerAway();
       expect((await hover({ nodes: [5] }))!.lit).toBe(true);
-      endHover();
     }
+    move(PICTURE); // and is theirs again in the picture
+    expect(hint()).toBeUndefined();
+    expect((await hover({ nodes: [5] }))!.lit).toBe(false);
   });
 
   it("is lit when the pointer came over from the picture without a word (WebKitGTK)", async () => {

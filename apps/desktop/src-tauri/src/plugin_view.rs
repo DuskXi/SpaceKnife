@@ -140,20 +140,9 @@ impl Bait {
         Ok(format!("{}-{}", t.port(), u.port()))
     }
 
+    /// (Also by a connection with nothing in it: a preconnect.)
     fn touched(&self) -> bool {
-        use std::io::Read as _;
-        while let Ok((mut s, _)) = self.tcp.accept() {
-            // WebKit's preconnects get through on macOS, with nothing in them (docs/plugins.md,
-            // section 1)
-            if cfg!(not(target_os = "macos")) {
-                return true;
-            }
-            let _ = s.set_nonblocking(true);
-            if matches!(s.read(&mut [0; 1]), Ok(n) if n > 0) {
-                return true;
-            }
-        }
-        self.udp.recv_from(&mut [0; 16]).is_ok()
+        self.tcp.accept().is_ok() || self.udp.recv_from(&mut [0; 16]).is_ok()
     }
 }
 
@@ -164,16 +153,22 @@ enum Wall {
     /// (WebKitGTK has none)
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     WebRtc,
+    /// macOS: what stops the connections that the rules for the requests don't see (part of the first)
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Hosts,
 }
 
 /// A build for the tests can be told to leave one of the walls out (`requests`, `webrtc`), or all of
-/// them, to see that the check says so.
+/// them, to see that the check says so; or what the first is made of but for [`Wall::Hosts`] (`rules`), to
+/// see that this one alone holds, or that one alone (`hosts`).
 fn leaks(wall: Wall) -> bool {
     if !cfg!(feature = "probe") {
         return false;
     }
     match std::env::var("SPACEKNIFE_PROBE_LEAK").as_deref() {
-        Ok("requests") => wall == Wall::Requests,
+        Ok("requests") => wall != Wall::WebRtc,
+        Ok("rules") => wall == Wall::Requests,
+        Ok("hosts") => wall == Wall::Hosts,
         Ok("webrtc") => wall == Wall::WebRtc,
         Ok(_) => true,
         Err(_) => false,
@@ -324,9 +319,10 @@ pub async fn plugin_open(
                 with(&id, |v| {
                     // a JSON text as a string literal of the script
                     let quoted = serde_json::Value::from(text).to_string();
-                    let _ = v
-                        .view
-                        .evaluate_script(&format!("window.__skReceive?.({quoted})"));
+                    let script = format!("window.__skReceive?.({quoted})");
+                    if let Err(e) = v.view.evaluate_script(&script) {
+                        tracing::warn!("plugin view: a message did not get to the page: {e}");
+                    }
                 });
             });
         }
@@ -420,6 +416,18 @@ pub fn plugin_in_front(window: WebviewWindow) -> bool {
     let front = window.is_focused().unwrap_or(false);
     front
 }
+
+/// What a script gives in the open view's page, or without one the page as it is drawn (tests, probe.rs).
+#[cfg(all(feature = "probe", target_os = "macos"))]
+pub fn look(js: Option<String>, said: impl Fn(String) + Send + 'static) {
+    SHOWN.with(|v| match (js, v.borrow().as_ref()) {
+        (Some(js), Some(v)) => drop(v.view.evaluate_script_with_callback(&js, said)),
+        (None, Some(v)) => platform::picture(&v.view, said),
+        (_, None) => said(String::new()),
+    });
+}
+#[cfg(all(feature = "probe", target_os = "macos"))]
+pub use platform::draw;
 
 /// A click into the open view (tests, probe.rs).
 #[cfg(feature = "probe")]
@@ -802,7 +810,6 @@ mod tests {
     /// each of the two is enough.
     #[test]
     fn a_page_is_told_from_the_program_that_tried_it() {
-        use std::io::Write as _;
         let b = Bait::at(&[]).unwrap();
         let (tcp, udp) = (b.tcp.local_addr().unwrap(), b.udp.local_addr().unwrap());
         let s = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
@@ -819,10 +826,8 @@ mod tests {
         };
         s.send_to(&[1], udp).unwrap();
         seen();
-        let mut page = std::net::TcpStream::connect(tcp).unwrap();
-        page.write_all(&[1]).unwrap();
-        // (on macOS, one without anything in it doesn't count: then a second comes)
-        std::thread::sleep(Duration::from_millis(20));
+        // (one without anything in it: a preconnect)
+        let _page = std::net::TcpStream::connect(tcp).unwrap();
         seen();
     }
 }

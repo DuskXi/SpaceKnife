@@ -49,24 +49,22 @@ export async function startCanary({ bind = "127.0.0.1", dnsPort = 0, answerDns =
       res.end(req.method === "OPTIONS" ? "" : body(m?.[1] ?? ""));
     });
   };
+  // 连上来但一个请求都没发（preconnect）也算。这种连接可以一直开着：只等它断的话，一分钟以后才看得见，那时早就判完了
+  const silent = (s, kind, more = {}) => {
+    let told = false;
+    const look = () => void (told || s.bytesRead || ((told = true), add(kind, "connect-only", more)));
+    s.on("error", () => {});
+    s.once("close", look);
+    setTimeout(look, 700).unref();
+  };
   const server = http.createServer(onRequest("http"));
   // 非回环的地址（CI 的网卡）：代理是不是对外部地址也管用
   const outer = lan ? http.createServer(onRequest("lan")) : null;
   if (outer) {
-    outer.on("connection", (s) => {
-      s.on("error", () => {});
-      s.once("close", () => s.bytesRead || add("lantcp", "connect-only"));
-    });
+    outer.on("connection", (s) => silent(s, "lantcp"));
     await listen(outer, lan);
   }
-  // 连上来但一个请求都没发（preconnect）也算
-  server.on("connection", (s) => {
-    const n = hits.length;
-    s.on("error", () => {});
-    s.once("close", () => {
-      if (!s.bytesRead) add("tcp", "connect-only", { after: n });
-    });
-  });
+  server.on("connection", (s) => silent(s, "tcp", { after: hits.length }));
   server.on("upgrade", (req, socket) => {
     const m = /^\/hit\/([\w.-]+?)\.(\w+)$/.exec(new URL(req.url, "http://x").pathname);
     add("ws", m?.[1] ?? req.url, { origin: req.headers.origin ?? null });

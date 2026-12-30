@@ -6,7 +6,7 @@ import { createSocket, Socket } from "node:dgram";
 import { EventEmitter } from "node:events";
 import { connect, createServer } from "node:net";
 
-import { Bait, httpOf, Keys, keptIn, mayRequest, placeOf, resolverRules } from "./pluginView";
+import { Bait, grownBy, httpOf, Keys, keptIn, leastOf, mayRequest, placeOf, resolverRules } from "./pluginView";
 import { picked, REFUSED } from "../shared/ports";
 import { Rate } from "../shared/rate";
 
@@ -185,6 +185,16 @@ async function spare(): Promise<number> {
   }
   throw new Error("no port that is free for TCP and UDP");
 }
+
+describe("what other processes hold for a page", () => {
+  it("counts since the least it was, and all of a process that was started anew", () => {
+    const at = (main: number, kb: number, pid = 7) => ({ main, gpu: { pid, kb } });
+    const seen = [at(100, 300), at(90, 250), at(95, 900), at(400, 260), at(400, 80, 8), at(400, 500, 8)];
+    let was = seen[0]!;
+    const grown = seen.map((now) => ((was = leastOf(was, now)), grownBy(was, now)));
+    expect(grown).toEqual([0, 0, 655, 320, 390, 810]);
+  });
+});
 
 describe("what the walls are tried with", () => {
   it("isn't at a port that Chromium refuses by itself", async () => {

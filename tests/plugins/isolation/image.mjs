@@ -34,6 +34,12 @@ export class Picture {
     return all.length ? Math.round(all.reduce((sum, p) => sum + Math.max(...p) - Math.min(...p), 0) / all.length) : 0;
   }
 
+  /** 一块平均是什么颜色。 */
+  mean(rect) {
+    const all = [...this.points(rect)];
+    return [0, 1, 2].map((k) => all.reduce((sum, p) => sum + p[k], 0) / (all.length || 1));
+  }
+
   png() {
     const rows = Buffer.alloc((this.width * 4 + 1) * this.height);
     for (let y = 0; y < this.height; y++) this.data.copy(rows, y * (this.width * 4 + 1) + 1, y * this.width * 4, (y + 1) * this.width * 4);
