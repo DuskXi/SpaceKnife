@@ -142,6 +142,33 @@ async fn a_view_and_what_its_page_says() {
     end(srv, c).await;
 }
 
+/// Where a view takes long to come up, the first question whether its page answers goes to nobody: the page
+/// that comes after it is asked anew, and not taken for one that doesn't answer.
+#[tokio::test]
+async fn a_page_that_comes_late_is_asked_anew() {
+    let _g = LOCK.lock().await;
+    let (srv, c, _tmp) = start().await;
+    let s = &srv.server;
+    let mut o = open(s).unwrap();
+    for _ in 0..2 {
+        // (one is asked every five seconds, and none while one is open)
+        let asked = async {
+            loop {
+                let m: Value = serde_json::from_str(&o.inbox.recv().await.unwrap()).unwrap();
+                if m["ping"].is_u64() {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(8), asked)
+            .await
+            .expect("it is asked whether it answers");
+        s.plugin_host.receive(s, &o.view.id, r#"{"ready":1}"#);
+    }
+    let _ = o.inbox.try_recv();
+    end(srv, c).await;
+}
+
 #[tokio::test]
 async fn a_page_that_says_too_much_is_not_heard() {
     let _g = LOCK.lock().await;

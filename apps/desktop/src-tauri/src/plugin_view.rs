@@ -319,9 +319,10 @@ pub async fn plugin_open(
                 with(&id, |v| {
                     // a JSON text as a string literal of the script
                     let quoted = serde_json::Value::from(text).to_string();
-                    let _ = v
-                        .view
-                        .evaluate_script(&format!("window.__skReceive?.({quoted})"));
+                    let script = format!("window.__skReceive?.({quoted})");
+                    if let Err(e) = v.view.evaluate_script(&script) {
+                        tracing::warn!("plugin view: a message did not get to the page: {e}");
+                    }
                 });
             });
         }
@@ -416,7 +417,6 @@ pub fn plugin_in_front(window: WebviewWindow) -> bool {
     front
 }
 
-/// A click into the open view (tests, probe.rs).
 /// What a script gives in the open view's page, or without one the page as it is drawn (tests, probe.rs).
 #[cfg(all(feature = "probe", target_os = "macos"))]
 pub fn look(js: Option<String>, said: impl Fn(String) + Send + 'static) {
@@ -429,6 +429,7 @@ pub fn look(js: Option<String>, said: impl Fn(String) + Send + 'static) {
 #[cfg(all(feature = "probe", target_os = "macos"))]
 pub use platform::draw;
 
+/// A click into the open view (tests, probe.rs).
 #[cfg(feature = "probe")]
 pub fn click() {
     SHOWN.with(|v| {
