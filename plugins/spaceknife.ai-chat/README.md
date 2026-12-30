@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Ask a model of your choice where your disk space went. It looks things up in your SpaceKnife scan, answers in plain words with charts, and shows on the map what it talks about.
 
-![The map on the left, the conversation with a chart on the right](../../docs/images/plugins/ai-chat-main-en.png)
+![The map on the left, the conversation with a chart on the right](../../docs/images/plugins/ai-chat-en.png)
 
 - **Every place is a link.** Click a path in the answer to go there. Point at a bar in a chart, and it lights up on the map.
 - **Numbers are checked.** Sizes in an answer are compared with what SpaceKnife found, and marked when they don't match.
@@ -25,7 +25,7 @@ The model can still be wrong. Look before you delete.
 
 ## Services
 
-Ollama, Claude, Gemini, and any service with an OpenAI-compatible interface. Online services usually need your own API key and bill you for its use; the panel shows an estimate. So far only Claude has been tried with the real service. The others were tested against stand-ins written from their documentation.
+Ollama, Claude, Gemini, and any service with an OpenAI-compatible interface. Online services usually need your own API key and bill you for its use; the panel shows an estimate. Claude has been tried with the real service. Ollama was tried with a real local model in an earlier version; changes since then, and Gemini and OpenAI-compatible services altogether, have only been tested against stand-ins written from their documentation.
 
 ## Install
 
