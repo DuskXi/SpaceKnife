@@ -16,7 +16,7 @@
     "@types/node": "24.19.2",
     "happy-dom": "21.0.4",
     "typescript": "6.0.3",
-    "vite": "8.3.5",
+    "vite": "8.3.7",
     "vitest": "5.1.2"
   }
 }

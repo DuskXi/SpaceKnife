@@ -153,7 +153,7 @@ fn listing(l: RawListing, official: bool) -> Option<Listing> {
         i18n: l
             .i18n
             .iter()
-            .filter_map(|(lang, w)| Some((lang.to_lowercase(), some(of(w).as_ref()?, most))))
+            .filter_map(|(lang, w)| Some((crate::i18n::tag(lang), some(of(w).as_ref()?, most))))
             .collect(),
     };
     let mut releases: Vec<Release> = l.versions.into_iter().map(release).collect::<Option<_>>()?;

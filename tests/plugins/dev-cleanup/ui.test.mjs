@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, test as run } from "node:test";
 
-import { closeBrowser, closing, findBrowser, openPage } from "./review-page.mjs";
+import { closeBrowser, closing, eventually, findBrowser, openPage } from "./review-page.mjs";
 import { startTools } from "./tools.mjs";
 import { cloudIn, workFolder, writer } from "./tree.mjs";
 
@@ -164,8 +164,9 @@ test("写着盘还剩多少：勾着的删掉以后约剩多少；回到窗口�
       return name === "list_scans" ? { scans: r.scans.map((s) => ({ ...s, ...more })) } : r;
     } });
     await other.ready();
-    await new Promise((r) => setTimeout(r, 300));
-    assert.match(await text(other, ".of-room"), /占这次扫描的 [^]*这次扫描里别的/);
+    const said = /占这次扫描的 [^]*这次扫描里别的/;
+    await eventually(async () => said.test(await text(other, ".of-room")));
+    assert.match(await text(other, ".of-room"), said);
     others.push(...other.errors);
   }
   assert.deepEqual([...page.errors, ...unknown.errors, ...others], []);
@@ -192,11 +193,11 @@ test("查的时候是骨架，进度由程序画；查完一次列全；按了�
   const page = await start({ heard: (m) => m.call?.startsWith("busy.") && told.push([m.call, m.args]), change: async (name, _args, go) => (name === "survey" && (await hold), go()) });
   await page.until(`document.querySelectorAll(".rows .skeleton").length === 8`);
   assert.equal(await page.eval(`document.querySelectorAll(".project").length`), 0, "没有查完，没有什么可勾的");
-  await new Promise((r) => setTimeout(r, 200));
+  await eventually(() => told.at(-1)?.[1]?.text);
   assert.deepEqual([told.at(-1)[0], told.at(-1)[1].text, told.at(-1)[1].stop, told.at(-1)[1].bar], ["busy.set", "正在看这次扫描里有什么…", true, true]);
   answer();
   await page.ready();
-  await new Promise((r) => setTimeout(r, 200));
+  await eventually(() => told.at(-1)[0] === "busy.done");
   assert.equal(told.at(-1)[0], "busy.done", "查完说一声");
   assert.deepEqual((await listed(page)).sort(), ["app", "notes"]);
   assert.equal(await page.eval(`[...document.querySelectorAll(".skeleton")].filter((e) => e.getClientRects().length).length`), 0);
@@ -206,7 +207,7 @@ test("查的时候是骨架，进度由程序画；查完一次列全；按了�
   assert.equal(await page.eval("atOnce"), "0,8,true", "点下去马上清空，不等程序答复");
   await page.tell("stop");
   await page.until(`document.querySelector(".news").innerText.includes("停下来了")`);
-  await new Promise((r) => setTimeout(r, 200));
+  await eventually(() => told.at(-1)[0] === "busy.done");
   assert.equal(told.at(-1)[0], "busy.done", "停下也说一声");
   assert.match(await text(page, ".news"), /没有查完，不等于没有东西/);
   assert.match(await text(page, ".list"), /没有查完，这里没有结果/);
@@ -306,7 +307,7 @@ test("存成 CSV：存的是现在这一栏，日期都有；「存好了」不�
   await page.press("共用缓存");
   await page.press("存成 CSV");
   await page.until(`!!document.querySelector(".news")`);
-  for (let i = 0; i < 50 && page.saved.length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+  await eventually(() => page.saved.length >= 2);
   const [projects, caches] = page.saved.map((x) => x.text.trim().split("\r\n"));
   assert.equal(projects.length, 3);
   const at = projects[0].split(",").indexOf("源码上次改动");
@@ -349,7 +350,8 @@ test("一秒里连着点几个路径：程序一秒只定位一次，过后定�
   } } });
   await page.ready();
   const paths = await page.eval(`(() => { const all = [...document.querySelectorAll(".project .path")].slice(0, 2); const click = (i) => all[i].click(); click(0); setTimeout(() => (click(1), click(1)), 100); return all.map((e) => e.title.split("\\n")[0]).join("|"); })()`);
-  await new Promise((r) => setTimeout(r, 2500));
+  await eventually(() => shown.length >= 2);
+  await new Promise((r) => setTimeout(r, 1500)); // （再等等，看有没有多定位一次）
   assert.deepEqual(shown, paths.split("|"), "第二个没有丢，也没有多定位一次");
   assert.equal(await text(page, ".news"), "");
   assert.deepEqual(page.errors, []);

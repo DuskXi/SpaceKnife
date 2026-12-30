@@ -125,6 +125,10 @@ pub struct Record {
     /// what the user was told of it and has put away ([`super::advisories::Told::mark`])
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub seen: BTreeSet<String>,
+    /// Of a version that is kept: the user went back from it, so the installed one doesn't go on from
+    /// its data. What they did in it last is nowhere else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
     /// what a later version wrote
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -385,6 +389,7 @@ mod tests {
             settings: BTreeMap::new(),
             seen: BTreeSet::new(),
             addresses: BTreeMap::new(),
+            apart: false,
             extra: Map::new(),
         }
     }

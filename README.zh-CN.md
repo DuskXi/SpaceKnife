@@ -72,6 +72,7 @@ SpaceKnife 用嵌套树图实时展示每个文件夹、每个文件占了多少
 - **快照与对比**：扫描后自动保存快照；任意两次对比，或与「现在」对比，只看增长或减少。
 - **安全的清理**：右键菜单与删除篮，默认移到回收站，可以撤销；系统和程序目录受保护。
 - **导出与命令行**：CSV / JSON / HTML 等模板导出；`spaceknife-cli scan / run / snapshot` 可在终端里用，`spaceknife-cli headless` 可以在浏览器里使用 SpaceKnife。
+- **插件**：用你自己的模型的 AI 助手、给开发者用的清理助手，也可以[自己写一个](https://spaceknife.kaltsit.dev/zh/docs/write-a-plugin/)。每项权限单独一个开关；插件都删除不了任何东西，也读不到文件内容（[插件](https://spaceknife.kaltsit.dev/zh/docs/plugins/)）。
 - **AI 助手（MCP）**：支持 MCP 的 AI 助手（Claude、Cursor、VS Code 等）可以扫描、查看空间去了哪里、找出能清理的东西；连到应用时还能替你把项放进删除篮，但删除不了任何东西（[AI 助手](https://spaceknife.kaltsit.dev/zh/docs/ai-assistants/)）。
 - **双语界面**：简体中文与英文，默认跟随系统语言，设置里即时切换。
 

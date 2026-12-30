@@ -205,23 +205,31 @@ kind = "build"
 title = "node_modules 依赖目录"
 app = "Node.js"
 note = "依赖安装"
-cleanup = "safe"
-reason = "项目通过 npm / pnpm / yarn 安装的依赖包。删掉以后，在项目里重新运行 npm install（或 pnpm / yarn install）一般能装回来，要重新下载；自己改过里面文件的，改动会丢。"
+# not "safe": a program that carries its own stops working without it, and by the path alone it can't
+# always be told from a project's (a portable program in D:/Apps, a game's tools)
+cleanup = "review"
+reason = "项目通过 npm / pnpm / yarn 安装的依赖包。先确认它在自己的项目里：有些程序自带 node_modules，删了那个程序就用不了。是项目里的，删掉以后重新运行 npm install（或 pnpm / yarn install）一般能装回来，要重新下载；自己改过里面文件的，改动会丢。"
 node = "dir"
 names = ["node_modules"]
 exclude = [
-  "?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/Local/Programs/**",
-  "AppData/{Local,Roaming}/{npm,nvm}/**", "{.nvm,.npm-global,.volta,.fnm}/**", "pnpm/global/**",
-  "{.npm,npm-cache}/**",
-  # installed apps that carry their own: Electron's unpacked resources, Squirrel installs
-  # (AppData/Local/<app>/app-<version>)
-  "*.asar.unpacked/**", "resources/app/**", "AppData/Local/*/app-*/**",
+  "?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/**",
+  "{.nvm,.npm-global,.volta,.fnm}/**", "pnpm/global/**", "{.npm,npm-cache}/**",
+  # Node.js itself, unpacked or kept by a version manager: its own npm. (A project can be called
+  # `node-v2-api` or `nodejs`, as in a layer for AWS Lambda)
+  "node-v[0-9]*-{win,linux,darwin}-*/**", "{nvm,nvm4w}/**",
+  "?:/nodejs/node_modules", "?:/nodejs/node_modules/**",
+  # installed apps that carry their own: Electron's unpacked resources, NW.js, bundles, unpacked
+  # AppImages, what is installed for one user
+  "*.asar.unpacked/**", "resources/app/**", "{package,app}.nw/**",
+  "*.app/Contents/**", "squashfs-root/**", ".local/**", ".var/app/**", ".linuxbrew/**",
+  "Library/{Application Support,Containers,Group Containers}/**",
+  "scoop/{apps,persist}/**", "PortableApps/**", "data/extensions/**",
   "/{usr,opt,snap,Applications,System,Library}/**",
 ]
 priority = 1
 i18n.en.title = "node_modules dependencies"
 i18n.en.note = "Dependency install"
-i18n.en.reason = "Packages a project installed with npm / pnpm / yarn. Once deleted, running npm install (or pnpm / yarn install) in the project usually brings them back, by downloading them again; files you changed in there are lost."
+i18n.en.reason = "Packages a project installed with npm / pnpm / yarn. Make sure first that it is in a project of your own: some programs carry their own node_modules and stop working without it. In a project, running npm install (or pnpm / yarn install) usually brings it back once it is deleted, by downloading it again; files you changed in there are lost."
 
 [[rule]]
 id = "python-venv"
@@ -229,19 +237,23 @@ kind = "build"
 title = "Python 虚拟环境"
 app = "Python"
 note = "虚拟环境"
-cleanup = "safe"
-reason = "项目的 Python 虚拟环境：安装的依赖包和一份解释器。可以删除，之后按项目的依赖文件重建（uv sync、pip install -r requirements.txt 等）；删除前确认没有手工装进去、又无处可查的包。"
+cleanup = "review"  # as node_modules
+reason = "项目的 Python 虚拟环境：安装的依赖包和一份解释器。先确认它在自己的项目里：有些程序和整合包自带一个，删了就用不了。是项目里的，删掉以后可以按项目的依赖文件重建（uv sync、pip install -r requirements.txt 等）；删除前确认没有手工装进去、又无处可查的包。"
 node = "dir"
 names = [".venv", "venv", ".tox", ".nox"]
 exclude = [
-  "?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/Local/Programs/**",
+  "?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/**",
+  "*.asar.unpacked/**", "resources/app/**",
+  "*.app/Contents/**", "squashfs-root/**", ".local/**", ".var/app/**", ".linuxbrew/**",
+  "Library/{Application Support,Containers,Group Containers}/**",
+  "scoop/{apps,persist}/**", "PortableApps/**", "data/extensions/**",
   "/{usr,opt,snap,Applications,System,Library}/**",
   "{Lib,lib}/venv", "{lib,lib64}/python*/venv",  # the standard library's own venv package
 ]
 priority = 1
 i18n.en.title = "Python virtual environment"
 i18n.en.note = "Virtual environment"
-i18n.en.reason = "A project's Python virtual environment: installed packages and a copy of the interpreter. It can be deleted and rebuilt from the project's dependency files (uv sync, pip install -r requirements.txt …); make sure nothing was installed into it by hand without a record."
+i18n.en.reason = "A project's Python virtual environment: installed packages and a copy of the interpreter. Make sure first that it is in a project of your own: some programs and ready-made packages carry one and stop working without it. In a project it can be deleted and rebuilt from the dependency files (uv sync, pip install -r requirements.txt …); make sure nothing was installed into it by hand without a record."
 
 [[rule]]
 id = "conda-env"
@@ -282,6 +294,7 @@ cleanup = "safe"
 reason = "Python 自动生成的 .pyc 字节码缓存。删掉以后，下次运行时一般会重新生成。"
 node = "dir"
 names = ["__pycache__"]
+exclude = ["*.app/Contents/**"]  # a signed bundle's seal covers every file in it
 priority = -5
 i18n.en.title = "Python bytecode cache"
 i18n.en.note = "Bytecode cache"
@@ -304,13 +317,21 @@ id = "js-framework-build"
 kind = "build"
 title = "前端框架构建输出"
 note = "构建输出"
-cleanup = "safe"
-reason = "Next.js、Nuxt、SvelteKit、Vite、Docusaurus、Angular 等前端框架生成的构建产物与缓存。删掉以后，下次 dev / build 时一般会重新生成。"
+cleanup = "review"  # what a finished program or a running site is made of has the same names
+reason = "Next.js、Nuxt、SvelteKit、Vite、Docusaurus、Angular 等前端框架生成的构建产物与缓存。先确认它在自己的项目里：正在运行的网站和有些打包好的程序也靠它，删了就用不了。是项目里的，下次 dev / build 时一般会重新生成。"
 node = "dir"
 names = [".next", ".nuxt", ".svelte-kit", ".vite", ".docusaurus", ".angular"]
+exclude = [
+  "?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/**",
+  "*.asar.unpacked/**", "resources/app/**",
+  "*.app/Contents/**", "squashfs-root/**", ".local/**", ".var/app/**",
+  "Library/{Application Support,Containers,Group Containers}/**",
+  "scoop/{apps,persist}/**", "PortableApps/**",
+  "/{usr,opt,snap,Applications,System,Library}/**",
+]
 i18n.en.title = "Front-end framework build output"
 i18n.en.note = "Build output"
-i18n.en.reason = "Build output and caches of front-end frameworks (Next.js, Nuxt, SvelteKit, Vite, Docusaurus, Angular). Once deleted, the next dev or build run usually regenerates it."
+i18n.en.reason = "Build output and caches of front-end frameworks (Next.js, Nuxt, SvelteKit, Vite, Docusaurus, Angular). Make sure first that it is in a project of your own: a site that is running and some finished programs need it and stop working without it. In a project, the next dev or build run usually regenerates it."
 
 [[rule]]
 id = "visual-studio-cache"
@@ -336,7 +357,7 @@ command = "cargo clean"
 reason = "通常是 Rust（cargo）或 Maven 的构建输出：编译产物和增量缓存，常有几 GB。确认是构建目录后可以删除（cargo clean / mvn clean），下次构建时会重新生成；这个名字比较通用，删除前请确认。"
 node = "dir"
 names = ["target"]
-exclude = ["?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/Local/Programs/**", "/{usr,opt,snap,Applications,System,Library,etc,proc,sys}/**"]
+exclude = ["*.app/Contents/**", "?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/Local/Programs/**", "/{usr,opt,snap,Applications,System,Library,etc,proc,sys}/**"]
 priority = -10
 i18n.en.title = "Build output (target)"
 i18n.en.note = "Build output"
@@ -351,7 +372,7 @@ cleanup = "review"
 reason = "名称表明这里可能是构建工具（CMake、Gradle、webpack、setuptools 等）生成的产物，通常可以删除后重新构建。这个名字比较通用，删除前请确认它确实是构建目录，而不是源文件或安装好的程序。"
 node = "dir"
 names = ["build", "dist", "cmake-build-*"]
-exclude = ["?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/Local/Programs/**", "/{usr,opt,snap,Applications,System,Library,etc,proc,sys,boot}/**"]
+exclude = ["*.app/Contents/**", "?:/{Program Files,Program Files (x86),ProgramData,Windows}/**", "AppData/Local/Programs/**", "/{usr,opt,snap,Applications,System,Library,etc,proc,sys,boot}/**"]
 priority = -10
 i18n.en.title = "Build output"
 i18n.en.note = "Build output"
@@ -696,7 +717,9 @@ app = "JetBrains"
 note = "IDE 缓存"
 cleanup = "safe"
 reason = "JetBrains IDE（IntelliJ IDEA、PyCharm 等）的索引、日志和本地历史，按 IDE 版本分目录。旧版本的目录可以直接删除；当前版本用 IDE 的「文件 › 清除缓存」重建。"
-paths = ["AppData/Local/JetBrains", ".cache/JetBrains", "Library/Caches/JetBrains"]
+# on Windows the Toolbox app, and with it installed IDEs, lies beside the caches: only the folders named
+# after a version
+paths = ["AppData/Local/JetBrains/*20[0-9][0-9].[0-9]*", ".cache/JetBrains", "Library/Caches/JetBrains"]
 i18n.en.title = "JetBrains IDE caches"
 i18n.en.note = "IDE cache"
 i18n.en.reason = "Indexes, logs and local history of JetBrains IDEs (IntelliJ IDEA, PyCharm …), one folder per IDE version. Folders of old versions can be deleted; for the current one use File › Invalidate Caches in the IDE."
@@ -1540,14 +1563,14 @@ id = "driver-installers"
 kind = "cache"
 title = "显卡驱动安装包"
 note = "驱动安装包"
-cleanup = "safe"
-reason = "显卡驱动安装程序解压或下载的安装包。驱动装好后不再需要，可以删除。"
+cleanup = "review"  # a folder of this name can also be where somebody installs programs
+reason = "一般是显卡驱动安装程序解压或下载的安装包，驱动装好后不再需要。先看一眼里面：有没有装在这里的程序，有的话删了就用不了；只有安装包的，可以删除。"
 platforms = "windows"
 node = "dir"
 paths = ["?:/{AMD,NVIDIA}", "?:/ProgramData/NVIDIA Corporation/Downloader"]
 i18n.en.title = "Graphics driver installers"
 i18n.en.note = "Driver installers"
-i18n.en.reason = "Packages graphics driver installers extracted or downloaded. They are not needed once the driver is installed and can be deleted."
+i18n.en.reason = "Usually packages graphics driver installers extracted or downloaded, not needed once the driver is installed. Look inside first: a program installed there stops working without it; if there are only packages, they can be deleted."
 
 [[rule]]
 id = "gpu-shader-cache"

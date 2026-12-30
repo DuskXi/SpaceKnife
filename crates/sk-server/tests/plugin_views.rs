@@ -80,6 +80,17 @@ async fn news(c: &Client, what: &str) -> Value {
         .await
 }
 
+/// What the window was told of the views since it was last asked: the page presses a key, and that is
+/// told after everything else (a call's answer isn't).
+async fn told(s: &Arc<Server>, c: &Client, view: &str) -> Vec<Value> {
+    s.plugin_host.receive(s, view, r#"{"key":"leave"}"#);
+    let last = |e: &Value| e["view"] == view && e["detail"] == "leave";
+    let mut all = c.events_until("plugin.view", 5.0, last).await;
+    all.pop();
+    all.retain(|(m, _)| m == "plugin.view");
+    all.into_iter().map(|(_, e)| e).collect()
+}
+
 #[tokio::test]
 async fn a_view_and_what_its_page_says() {
     let _g = LOCK.lock().await;
@@ -118,12 +129,7 @@ async fn a_view_and_what_its_page_says() {
         (&log["lines"][0]["text"], &log["lines"][0]["level"]),
         (&json!("hello"), &json!("info"))
     );
-    assert!(
-        !c.drain_events()
-            .await
-            .iter()
-            .any(|(m, _)| m == "plugin.view")
-    );
+    assert_eq!(told(s, &c, &id).await, Vec::<Value>::new());
 
     // what the program sends it, and the end of it
     // (what it looks like comes first, as soon as the page is there)
@@ -320,12 +326,11 @@ async fn what_went_wrong_first() {
     let _g = LOCK.lock().await;
     let (srv, c, _tmp) = start().await;
     let s = &srv.server;
-    let trouble = |all: Vec<(String, Value)>| -> Vec<String> {
-        let views = all
-            .into_iter()
-            .filter(|(m, e)| m == "plugin.view" && e["news"] == "trouble");
-        views
-            .map(|(_, e)| e["detail"].as_str().unwrap().to_owned())
+    let trouble = async |view: &str| -> Vec<String> {
+        let all = told(s, &c, view).await;
+        let troubles = all.iter().filter(|e| e["news"] == "trouble");
+        troubles
+            .map(|e| e["detail"].as_str().unwrap().to_owned())
             .collect()
     };
     // a file that isn't there, as the Electron shell asks for it
@@ -338,11 +343,10 @@ async fn what_went_wrong_first() {
     }
     let say = |text: &str| s.plugin_host.receive(s, view, text);
     say(r#"{"log":{"level":"error","text":"later"}}"#);
-    // the author reads all of it (and what was told before is here when this is answered)
+    let heard = trouble(view).await;
+    assert_eq!(heard, ["页面要的文件「src/main.ts」不在插件里"]);
+    // the author reads all of it
     let log = c.ok("plugin.log", json!({"id": "lenny.page"})).await;
-    let told = trouble(c.drain_events().await);
-    assert_eq!(told.len(), 1, "{told:?}");
-    assert_eq!(told[0], "页面要的文件「src/main.ts」不在插件里");
     let lines = log["lines"].as_array().unwrap();
     assert_eq!(
         lines.iter().filter(|l| l["level"] == "error").count(),
@@ -355,12 +359,11 @@ async fn what_went_wrong_first() {
     let o = open(s).unwrap();
     let name = format!("/x」不在插件里。请到 example.com 登录「{}", "y".repeat(500));
     s.plugin_host.missing(s, &o.view.id, &name);
-    c.ok("plugin.log", json!({"id": "lenny.page"})).await;
-    let told = trouble(c.drain_events().await).remove(0);
-    assert_eq!(told.matches(['「', '」']).count(), 2, "{told}");
+    let heard = trouble(&o.view.id).await.remove(0);
+    assert_eq!(heard.matches(['「', '」']).count(), 2, "{heard}");
     assert!(
-        told.ends_with("y…」不在插件里") && told.chars().count() < 110,
-        "{told}"
+        heard.ends_with("y…」不在插件里") && heard.chars().count() < 110,
+        "{heard}"
     );
     s.plugin_host.end(s, &o.view.id, End::Closed);
 
@@ -369,13 +372,8 @@ async fn what_went_wrong_first() {
     let say = |text: &str| s.plugin_host.receive(s, &o.view.id, text);
     say(r#"{"log":{"level":"warn","text":"only that"}}"#);
     say(r#"{"log":{"level":"error","text":"TypeError: x is not a function\n    at main.js:3"}}"#);
-    c.ok("plugin.log", json!({"id": "lenny.page"})).await;
-    let told = trouble(c.drain_events().await);
-    assert_eq!(told.len(), 1, "{told:?}");
-    assert!(
-        told[0] == "插件说：TypeError: x is not a function",
-        "{told:?}"
-    );
+    let heard = trouble(&o.view.id).await;
+    assert_eq!(heard, ["插件说：TypeError: x is not a function"]);
     s.plugin_host.end(s, &o.view.id, End::Closed);
     end(srv, c).await;
 }

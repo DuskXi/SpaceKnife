@@ -54,6 +54,8 @@ watch(
   { immediate: true },
 );
 onScopeDispose(onPluginsChanged(load));
+// (the backend says it all in the interface language, the plugins' own words too)
+watch(useApp((s) => s.lang), load);
 
 const plugins = computed(() => list.value?.plugins ?? []);
 
@@ -473,7 +475,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
                 :disabled="busy"
                 @yes="pickFollowed(p)"
               />
-              <ConfirmButton v-if="p.code" :label="t('卸载，留着数据…')" :ask="t('删掉插件，留着它存的数据？')" :disabled="busy" @yes="uninstall(p, true)" />
+              <ConfirmButton v-if="p.code" :label="t('卸载，留着数据…')" :ask="p.previous_apart ? t('删掉插件，留着它存的数据？上次用 {version} 时存的不留。', { version: p.previous }) : t('删掉插件，留着它存的数据？')" :disabled="busy" @yes="uninstall(p, true)" />
               <ConfirmButton :label="t('卸载…')" :ask="p.code ? t('删掉插件和它存的数据、密钥？') : t('删掉这个扩展包？')" :disabled="busy" @yes="uninstall(p, false)" />
             </div>
           </div>

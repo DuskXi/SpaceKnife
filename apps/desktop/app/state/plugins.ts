@@ -26,6 +26,8 @@ export interface OpenPlugin {
   /** opening: no page yet; silent: it doesn't answer; ended: `message` says how */
   phase: "opening" | "ready" | "silent" | "ended";
   message: string;
+  /** the word that `message` is for (`crashed` …), to say it again in another language */
+  how?: string;
   /** its page isn't to be seen yet: the program shows in its place what goes on (section 5.7) */
   loading?: boolean;
   /** the page itself says when there is something to see */
@@ -249,7 +251,7 @@ export async function makeView(place: { x: number; y: number; width: number; hei
   } catch (err) {
     if (get().plugin?.id === p.id) {
       const why = String(err instanceof Error ? err.message : err);
-      patch({ view: "", phase: "ended", message: ending(why) || why, loading: false, busy: null });
+      patch({ view: "", phase: "ended", message: ending(why) || why, how: why, loading: false, busy: null });
     }
   } finally {
     if (making === p.id) making = null;
@@ -265,7 +267,7 @@ export function closePlugin(hung = false): void {
   dropPluginTab();
 }
 
-export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", save: null, question: null, declined: false, loading: true, busy: null, trouble: undefined });
+export const reopenPlugin = (): void => patch({ view: "", phase: "opening", message: "", how: "", save: null, question: null, declined: false, loading: true, busy: null, trouble: undefined });
 
 /** A place below the page for what it says it is at; or no more. */
 export function keepFoot(foot = true): void {
@@ -354,7 +356,7 @@ export function onPluginView(ev: PluginViewEvent): void {
       set({ plugin: null });
       return dropPluginTab();
     }
-    patch({ view: "", phase: "ended", message, question: null, save: null, loading: false, busy: null });
+    patch({ view: "", phase: "ended", message, how: ev.detail, question: null, save: null, loading: false, busy: null });
     if (!pluginInSight()) toast(t("插件「{name}」：{message}", { name: p.name, message }));
   }
 }
@@ -405,7 +407,12 @@ export async function loadPluginCommands(): Promise<void> {
   // what became known of the open one meanwhile
   const open = l.plugins.find((p) => p.id === get().plugin?.id);
   // (its name says whether it is being written: docs/plugins.md, section 8.9)
-  if (open) patch({ advisories: open.advisories, name: open.name, developing: !!open.following });
+  if (open) {
+    const { name } = open;
+    patch({ advisories: open.advisories, name, developing: !!open.following });
+    if (get().tabs.some((x) => x.kind === "plugin" && x.title !== name)) set((s) => ({ tabs: s.tabs.map((x) => (x.kind === "plugin" ? { ...x, title: name } : x)) }));
+    if (get().looking && get().looking!.name !== name) set((s) => ({ looking: { ...s.looking!, name } }));
+  }
   const on = l.enabled ? l.plugins.filter((p) => p.code && works(p)) : [];
   set({
     pluginOffers: on.map((p) => ({
@@ -420,6 +427,13 @@ export async function loadPluginCommands(): Promise<void> {
     })),
   });
   if (on.length) warmWhenQuiet();
+}
+
+/** The interface language is another one now: what was said of the plugins, once more in that. */
+export function sayPluginsAgain(): void {
+  const message = ending(get().plugin?.how ?? "");
+  if (message) patch({ message });
+  void loadPluginCommands();
 }
 
 /** The user has read what the panel says of its plugin; or they rather switch it off. */

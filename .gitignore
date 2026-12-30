@@ -27,6 +27,14 @@ Thumbs.db
 .idea/
 .vscode/
 
+# Wrangler's working files (workers/)
+.wrangler/
+
+# Local secrets (tokens for release chores); an example file may be committed
+.env
+.env.*
+!.env.example
+
 # Local tooling
 .claude/settings.local.json
 
@@ -36,3 +44,6 @@ Thumbs.db
 # Profiler output
 /prof*.out
 *.pdb
+
+# examples/plugins: what npm install writes there; the versions are in package.json
+/examples/plugins/*/package-lock.json

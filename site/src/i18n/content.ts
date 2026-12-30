@@ -85,7 +85,7 @@ export interface Content {
     copied: string;
     allReleases: string;
     checksums: string;
-    github: string; // under a file the download mirror serves: the same file on GitHub
+    github: string; // under a file linked through Cloudflare: the same file on GitHub
     prerelease: string;
     mac: string; // once a release has the dmgs
     macNone: string;

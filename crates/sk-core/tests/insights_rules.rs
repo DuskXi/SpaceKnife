@@ -131,6 +131,48 @@ fn builtin_rules_are_translated_and_explained() {
     }
 }
 
+/// "Can be deleted as it is" can't rest on a folder's name alone where programs carry folders of that
+/// name too: `node_modules` and `venv` beside a portable program look like a project's.
+#[test]
+fn a_name_alone_is_not_enough_for_safe() {
+    for id in [
+        "node-modules",
+        "python-venv",
+        "js-framework-build",
+        "driver-installers",
+    ] {
+        let r = win().get(id).unwrap();
+        assert_eq!(r.cleanup, Cleanup::Review, "{id}");
+        assert!(r.text.reason.contains('先'), "{id}: says to look first");
+        let en = r.i18n["en"]["reason"].to_lowercase();
+        assert!(en.contains(" first"), "{id}: says to look first");
+        assert!(en.contains("stop"), "{id}: says what breaks");
+    }
+    // the ones that do go by a name: what a tool writes again by itself, wherever it lies
+    let again = [
+        "pycache",
+        "dev-tool-caches",
+        "visual-studio-cache",
+        "unreal-ddc",
+        "npm-cache",
+        "compiler-cache",
+    ];
+    for set in [win(), lin(), mac()] {
+        for r in set.rules().filter(|r| r.cleanup == Cleanup::Safe) {
+            let bare = r.patterns.iter().find(|p| {
+                !p.trim_start_matches("**/")
+                    .trim_start_matches("?:/")
+                    .contains('/')
+            });
+            assert!(
+                bare.is_none() || again.contains(&r.id.as_str()),
+                "{}: safe by the name alone: {bare:?}",
+                r.id
+            );
+        }
+    }
+}
+
 #[test]
 fn builtin_rules_are_documented() {
     let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/insights.md");
@@ -583,6 +625,158 @@ const CASES: &[(&str, &str, &str, Option<&str>)] = &[
         r"D:\work\site\node_modules",
         "dir",
         Some("node-modules"),
+    ),
+    // Node.js itself: its own npm, and what that npm carries
+    (
+        "windows",
+        r"D:\Apps\node-v22.12.0-win-x64\node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"D:\Apps\node-v22.12.0-win-x64\node_modules\npm\node_modules",
+        "dir",
+        None,
+    ),
+    ("windows", r"D:\nodejs\node_modules", "dir", None),
+    (
+        "windows",
+        r"D:\nodejs\node_modules\npm\node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "linux",
+        "/home/a/node-v22.12.0-linux-x64/lib/node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "macos",
+        "/Users/a/node-v22.12.0-darwin-arm64/lib/node_modules",
+        "dir",
+        None,
+    ),
+    // projects that are called nearly so
+    (
+        "windows",
+        r"D:\nodejs\shop\node_modules",
+        "dir",
+        Some("node-modules"),
+    ),
+    (
+        "windows",
+        r"D:\code\layer\nodejs\node_modules",
+        "dir",
+        Some("node-modules"),
+    ),
+    (
+        "windows",
+        r"D:\code\node-v2-api\node_modules",
+        "dir",
+        Some("node-modules"),
+    ),
+    // programs that carry node_modules or a Python environment, where the place says so
+    (
+        "macos",
+        "/Users/a/Apps/Helper.app/Contents/Resources/server/node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "macos",
+        "/Volumes/Tools/Helper.app/Contents/Resources/venv",
+        "dir",
+        None,
+    ),
+    (
+        "macos",
+        "/Users/a/Apps/Helper.app/Contents/Resources/lib/__pycache__",
+        "dir",
+        None,
+    ),
+    (
+        "macos",
+        "/Users/a/Library/Application Support/Helper/server/node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "macos",
+        "/Users/a/code/app/node_modules",
+        "dir",
+        Some("node-modules"),
+    ),
+    (
+        "linux",
+        "/home/a/.local/share/helper/server/node_modules",
+        "dir",
+        None,
+    ),
+    ("linux", "/home/a/.local/share/helper/venv", "dir", None),
+    (
+        "linux",
+        "/home/a/squashfs-root/usr/lib/helper/server/node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"D:\Apps\Player\package.nw\node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"D:\Apps\VSCode\data\extensions\a.b-1.0.0\node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\Helper\server\node_modules",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"C:\Users\a\AppData\Roaming\Helper\venv",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"C:\Users\a\scoop\apps\helper\current\venv",
+        "dir",
+        None,
+    ),
+    ("windows", r"D:\Apps\Notes\resources\app\.vite", "dir", None),
+    // in the temporary folder it is a temporary file
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\Temp\x\node_modules",
+        "dir",
+        Some("windows-temp"),
+    ),
+    // the Toolbox app and the IDEs it installed lie beside the IDEs' caches
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\JetBrains",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\JetBrains\Toolbox\apps\PyCharm-P\ch-0\243.1",
+        "dir",
+        None,
+    ),
+    (
+        "windows",
+        r"C:\Users\a\AppData\Local\JetBrains\IntelliJIdea2025.1\caches",
+        "dir",
+        Some("jetbrains-cache"),
     ),
     // graphics shader caches
     (

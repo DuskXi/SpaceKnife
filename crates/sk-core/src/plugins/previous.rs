@@ -4,6 +4,10 @@
 //! `plugin-previous/<id>/<the start of its fingerprint>/{files,data}`; its record is in the
 //! registry. The folder's name says which record it belongs to: after a power cut one without the
 //! other is found out and not used.
+//!
+//! There is one place only. An update goes on from the data, so nothing is lost when the one before
+//! that goes. But after the user went back, what is kept has data of its own: before that goes they
+//! are told ([`Plugins::loses`]).
 
 use std::cell::Cell;
 use std::io;
@@ -17,6 +21,14 @@ use super::{
     Aside, Dirs, Error, Plugins, error, io_error, not_installed, remove, rename, rename_if_there,
 };
 use crate::tr;
+
+/// The dialog is of something that isn't so any more.
+pub(super) fn changed_since() -> Error {
+    Error {
+        code: "changed",
+        message: tr!("它刚被别的窗口改过"),
+    }
+}
 
 impl Dirs {
     fn previous_of(&self, id: &str) -> PathBuf {
@@ -136,6 +148,21 @@ impl Plugins {
         }
     }
 
+    /// The version whose data is gone for good when a plugin with this fingerprint takes the place of
+    /// `now`: `kept`, when the user went back from it. "": none.
+    pub(super) fn loses(
+        &self,
+        id: &str,
+        (now, kept): (&Record, Option<&Record>),
+        fingerprint: &str,
+    ) -> String {
+        let there = |k: &&Record| self.dirs.previous(id, k).join("files").is_dir();
+        // (the same files once more change nothing about it)
+        let k = kept.filter(|k| k.apart && now.fingerprint != fingerprint);
+        k.filter(there)
+            .map_or_else(String::new, |k| k.version.clone())
+    }
+
     /// The version there is to go back to.
     pub fn previous(&self, id: &str) -> Option<Record> {
         let r = self.inner.lock().previous.get(id).cloned()?;
@@ -169,7 +196,7 @@ impl Plugins {
         let swap = |r: &mut Registry| -> io::Result<Vec<String>> {
             self.sweep(r);
             let (is, was) = (r.plugins.get(id).cloned(), r.previous.get(id).cloned());
-            let (Some(is), Some(was)) = (is, was) else {
+            let (Some(mut is), Some(was)) = (is, was) else {
                 return Err(io::ErrorKind::Interrupted.into());
             };
             if is.fingerprint != now.record.fingerprint || was.fingerprint != to.fingerprint {
@@ -186,7 +213,8 @@ impl Plugins {
                 &self.dirs.digests(id),
                 &serde_json::to_string(&files.digests())?,
             )?;
-            let back = again(was, &m, &is, now.manifest.as_deref());
+            let mut back = again(was, &m, &is, now.manifest.as_deref());
+            (back.apart, is.apart) = (false, true);
             let gone = is.secrets.iter();
             let gone = gone.filter(|(k, _)| !back.secrets.contains_key(*k));
             let gone = gone.map(|(k, b)| name_of(id, k, b)).collect();
@@ -207,10 +235,7 @@ impl Plugins {
         };
         let done = registry::change_or(&self.dirs.registry, swap, undo);
         let (gone, _) = done.map_err(|e| match e.kind() {
-            io::ErrorKind::Interrupted => Error {
-                code: "changed",
-                message: tr!("它刚被别的窗口改过"),
-            },
+            io::ErrorKind::Interrupted => changed_since(),
             _ => io_error(&e),
         })?;
         // written: the newer one's files and data are now what is kept

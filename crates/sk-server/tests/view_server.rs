@@ -806,14 +806,15 @@ async fn new_views_take_the_settings_and_follow_live_geometry() {
     .await;
     assert_eq!(update["state"]["detail"], 3);
     assert_eq!(update["state"]["visual"], "flame");
-    c.drain_events().await;
     c.ok(
         "settings.update",
         json!({"values": {"treemap.sort_by_size": false}}),
     )
     .await;
-    let ev = c.event("settings.changed", 5.0).await;
-    assert_eq!(ev["state"]["values"]["treemap.sort_by_size"], false);
+    c.event_where("settings.changed", 5.0, |e| {
+        e["state"]["values"]["treemap.sort_by_size"] == false
+    })
+    .await;
     let (info, _) = pushed(&c).await;
     assert_eq!(info["reason"], "settings");
     let e = c
@@ -1022,11 +1023,13 @@ async fn the_basket_says_what_is_hidden_in_its_items() {
     };
 
     // nothing is hidden; then it is, and the basket says it anew by itself
+    // (what adding it said may still be on its way)
     assert_eq!(add("outer").await, 0);
-    c.drain_events().await;
     hide(&films.to_string_lossy()).await;
-    let ev = c.event("basket.changed", 10.0).await;
-    assert_eq!(ev["state"]["items"][0]["hidden"], 1);
+    c.event_where("basket.changed", 10.0, |e| {
+        e["state"]["items"][0]["hidden"] == 1
+    })
+    .await;
     // the hidden folder itself was chosen as such, and nothing hidden is in the others
     assert_eq!(add("outer/films").await, 0);
     assert_eq!(add("plain").await, 0);
@@ -1132,7 +1135,6 @@ async fn a_folder_is_hidden_and_shown_again_from_the_view() {
     assert_eq!(e.message, "扫描的根不能隐藏");
 
     // hide it: the setting has it, every client hears of it, the view redraws without it
-    c.drain_events().await;
     let st = c
         .ok(
             "view.hide_folder",
@@ -1140,11 +1142,10 @@ async fn a_folder_is_hidden_and_shown_again_from_the_view() {
         )
         .await;
     assert_eq!(st["values"]["treemap.hidden_folders"], path.as_str());
-    let ev = c.event("settings.changed", 5.0).await;
-    assert_eq!(
-        ev["state"]["values"]["treemap.hidden_folders"],
-        path.as_str()
-    );
+    c.event_where("settings.changed", 5.0, |e| {
+        e["state"]["values"]["treemap.hidden_folders"] == path.as_str()
+    })
+    .await;
     let (info, frame) = pushed(&c).await;
     assert_eq!(info["hidden_folders"], 1);
     assert!(!frame.names.iter().any(|n| n == "a"), "{:?}", frame.names);

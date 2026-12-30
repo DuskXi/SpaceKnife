@@ -301,67 +301,114 @@ pub fn stats() -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::time::Instant;
 
     use super::*;
 
+    /// How long a busy computer may take for anything here.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    /// Waits for what the others have to get to first, however long that takes them.
+    async fn until(what: &str, is: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !is() {
+            assert!(t.elapsed() < PATIENCE, "{what}");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// Who is at it.
+    #[derive(Default)]
+    struct At {
+        begun: AtomicUsize,
+        now: AtomicUsize,
+        most: AtomicUsize,
+        /// processor time of the last one, ns
+        used: AtomicU64,
+    }
+
     /// Computes till it is stopped.
-    fn forever(at: Arc<AtomicUsize>) {
-        struct Out(Arc<AtomicUsize>);
-        impl Drop for Out {
+    fn forever(at: &At) {
+        struct Out<'a>(&'a At);
+        impl Drop for Out<'_> {
             fn drop(&mut self) {
-                self.0.fetch_sub(1, Relaxed);
+                self.0.now.fetch_sub(1, Relaxed);
             }
         }
-        at.fetch_add(1, Relaxed);
+        at.most.fetch_max(at.now.fetch_add(1, Relaxed) + 1, Relaxed);
         let _out = Out(at);
+        at.begun.fetch_add(1, Relaxed);
         let (stop, t) = (aside::here(), Instant::now());
-        while t.elapsed() < Duration::from_secs(20) {
+        let used = sk_native::threads::used_ns();
+        while t.elapsed() < 5 * PATIENCE {
             stop.check();
+            at.used.store(sk_native::threads::used_ns() - used, Relaxed);
         }
         panic!("nobody stopped it");
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn what_is_given_up_ends_before_the_next_begins() {
-        let (callers, at) = (Callers::default(), Arc::new(AtomicUsize::new(0)));
-        let a = callers.get("a");
-        let t = Instant::now();
-        // asked for and given up again and again: never two at once
-        for _ in 0..20 {
-            let (a, at2) = (a.clone(), at.clone());
-            let asked = tokio::spawn(on_behalf(a, true, compute(move || forever(at2))));
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            assert!(at.load(Relaxed) <= 1);
+        let (callers, at) = (Callers::default(), Arc::new(At::default()));
+        // (there is one turn for the whole program: somebody else has it first)
+        let has = || std::thread::sleep(Duration::from_millis(100));
+        let other = tokio::spawn(on_behalf(callers.get("c"), false, compute(has)));
+        let ask = || {
+            let (a, at) = (callers.get("a"), at.clone());
+            tokio::spawn(on_behalf(a, true, compute(move || forever(&at))))
+        };
+        // asked for and given up again and again, each when it is really at it: never two at once
+        for n in 1..=20 {
+            let asked = ask();
+            until("it has its turn", || at.begun.load(Relaxed) == n).await;
             asked.abort();
         }
-        // the user waits for none of that, nor does somebody else for all of it
+        // the user doesn't wait for one that is still wanted, nor somebody else for one that isn't;
+        // and it is paid for by whom it was for (more than the ticks that some systems count in)
+        let (asked, t) = (ask(), Instant::now());
+        until("it has its turn", || at.begun.load(Relaxed) == 21).await;
         assert_eq!(compute(|| aside::here().check()).await.ok(), Some(()));
+        assert_eq!(at.now.load(Relaxed), 1);
+        until("it computes", || at.used.load(Relaxed) > 60_000_000).await;
+        asked.abort();
         let b = callers.get("b");
         assert_eq!(on_behalf(b, true, compute(|| 5)).await.ok(), Some(5));
-        assert_eq!(at.load(Relaxed), 0);
-        assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
-        assert!(callers.get("a").spent() >= callers.get("b").spent());
+        assert!(t.elapsed() < 3 * PATIENCE, "{:?}", t.elapsed());
+        assert_eq!((at.now.load(Relaxed), at.most.load(Relaxed)), (0, 1));
+        assert!(callers.get("a").spent() > callers.get("b").spent());
+        assert!(other.await.unwrap().is_ok());
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn askers_take_turns() {
         let (callers, order) = (Callers::default(), Arc::new(Mutex::new(Vec::new())));
+        let (asked, all_asked) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
         let ask = |name: &'static str| {
             let (caller, order) = (callers.get(name), order.clone());
+            let (asked, all_asked) = (asked.clone(), all_asked.clone());
             tokio::spawn(on_behalf(caller, false, async move {
+                asked.fetch_add(1, Relaxed);
                 compute(move || {
                     order.lock().push(name);
-                    std::thread::sleep(Duration::from_millis(40));
+                    // the first is at it until all of them stand in line
+                    while !all_asked.load(Relaxed) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                 })
                 .await
                 .unwrap();
             }))
         };
         let mut all: Vec<_> = (0..6).map(|_| ask("greedy")).collect();
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        until("one of them is at it", || !order.lock().is_empty()).await;
         all.push(ask("other"));
+        until("all have asked", || asked.load(Relaxed) == 7).await;
+        tokio::time::sleep(Duration::from_millis(50)).await; // (from there to standing in line)
+        all_asked.store(true, Relaxed);
         for t in all {
             t.await.unwrap();
         }
@@ -373,19 +420,25 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_newest_is_the_one_that_came_in_last() {
         let latest: Arc<Latest<&str>> = Arc::default();
+        let asked = Arc::new(AtomicUsize::new(0));
         let ask = |place| {
-            let latest = latest.clone();
+            let (latest, asked) = (latest.clone(), asked.clone());
             tokio::spawn(in_order(place, async move {
+                asked.fetch_add(1, Relaxed);
                 latest.run("k", move || place).await
             }))
         };
-        let a_while = || tokio::time::sleep(Duration::from_millis(30));
+        // so many have asked, and wait (it is one step from there)
+        let wait = async |n: usize| {
+            until("they have asked", || asked.load(Relaxed) == n).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
         let (older, newer) = (next_in_line(), next_in_line());
         let busy = PERMITS.acquire_many(workers() as u32).await.unwrap();
         let second = ask(newer);
-        a_while().await;
+        wait(1).await;
         let first = ask(older);
-        a_while().await;
+        wait(2).await;
         drop(busy);
         assert_eq!(second.await.unwrap().ok(), Some(newer));
         assert_eq!(first.await.unwrap().unwrap_err().code, -32800);
@@ -394,16 +447,16 @@ mod tests {
         // one that is given up late takes nothing with it that isn't its own
         let busy = PERMITS.acquire_many(workers() as u32).await.unwrap();
         let (old, gone) = (ask(next_in_line()), next_in_line());
-        a_while().await;
+        wait(3).await;
         let gone = ask(gone);
-        a_while().await;
+        wait(4).await;
         gone.abort();
-        a_while().await;
+        until("it is given up", || gone.is_finished()).await;
         let last = next_in_line();
         let wanted = ask(last);
-        a_while().await;
+        wait(5).await;
         old.abort();
-        a_while().await;
+        until("it is given up", || old.is_finished()).await;
         drop(busy);
         assert_eq!(wanted.await.unwrap().ok(), Some(last));
         assert!(latest.is_empty());

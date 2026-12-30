@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { after, before, test as run } from "node:test";
 
-import { asHome, closeBrowser, closing, findBrowser, openPage } from "./review-page.mjs";
+import { asHome, closeBrowser, closing, eventually, findBrowser, openPage } from "./review-page.mjs";
 import { findCli, startTools } from "./tools.mjs";
 import { workFolder, writer } from "./tree.mjs";
 
@@ -226,7 +226,7 @@ test("DC-45 导出的清单：没有滚到过的行，源码上次改动也要�
   const page = await open({ scan: busy, size: "500,420" });
   await later(1500); // 看得到的那几行都问完
   await page.eval(`document.querySelector('[title="把现在的列表存成 CSV"]').click()`);
-  for (let i = 0; i < 300 && !page.saved.length; i++) await later(100);
+  await eventually(() => page.saved.length, 30);
   const [head, ...lines] = page.saved[0].text.trim().split("\r\n").map((l) => l.split(","));
   const at = head.findIndex((x) => x.includes("源码上次改动"));
   assert.equal(lines.length, 14);
@@ -239,7 +239,7 @@ test("DC-46 窄的页面：展开得快，后来问到的源码日期也要写�
   await page.eval(`(() => { const r = document.querySelector(".project"); r.querySelector(".head").click(); })()`);
   await page.until(`document.querySelector(".project .parts li")`);
   await page.until(`!document.querySelector(".project .when").innerText.includes("正在看")`);
-  await later(300);
+  await eventually(async () => /源码上次改动/.test(await page.eval(`document.querySelector(".project dl.about").innerText`)));
   assert.match(await page.eval(`document.querySelector(".project dl.about").innerText`), /源码上次改动/, "行上有了日期，展开的详情里没有");
 });
 
@@ -265,6 +265,7 @@ test("DC-48 宽的页面：删除篮里拿出一项、又放进一项，回来�
   await back(other);
   assert.equal(await page.eval(inDetail), false, "对照：放进去的是另一个项目");
   await back(shown);
+  await eventually(() => page.eval(inDetail));
   assert.equal(await page.eval(inDetail), true, "个数没变，详情里写的还是原来的");
 });
 
@@ -299,6 +300,7 @@ test("DC-54 一次扫了 8 个以上的地方，后面的在另一块盘上：�
     if (name === "describe" && args.path === few.roots[0]) return { ...(await go()), drive: drive("G:") };
     return go();
   } });
+  await page.until(`!!document.querySelector(".of-room")`);
   await later(1000);
   assert.doesNotMatch(await page.eval(`document.querySelector(".of-room").innerText`), /还剩/, "第 9 个在 D 盘");
 });
@@ -311,6 +313,7 @@ test("DC-55 真的快照：里面存着拍的那时候盘还剩多少，不能�
   const old = (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id);
   assert.equal(old.source, "snapshot");
   const page = await open({ scan: old, size: "1900,1000" });
+  await page.until(`!!document.querySelector(".of-room")`);
   await later(1000);
   const said = await page.eval(`document.querySelector(".of-room").innerText`);
   await tools.call("close_scan", { scan_id });
@@ -406,7 +409,7 @@ test("DC-69 东西太多时：最大的十几样都是文件，也要给得出�
   await withScan(["films"], async (scan) => {
     const page = await start({ scan, change: tooMany });
     await page.until(`document.querySelector(".news").innerText.includes("太多")`);
-    await later(800);
+    await eventually(async () => (await offered(page)).some(([text]) => text.includes("code")));
     const said = await page.eval(`document.querySelector(".news").innerText`);
     assert.ok((await offered(page)).some(([text]) => text.includes("code")), `冒号后面什么都没有：${said}`);
   });
@@ -460,7 +463,7 @@ test("DC-38 换到别的扫描以后，「整个扫描：甲」看的还是甲",
   const label = await page.eval(`document.querySelector(".top select").options[0].innerText`);
   assert.ok(label.includes("few"), label);
   await page.eval(`(() => { const s = document.querySelector(".top select"); s.selectedIndex = 0; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-  await later(300);
+  await eventually(async () => (await names(page)).join() === "data,tool");
   await page.ready();
   assert.deepEqual(await names(page), ["data", "tool"], `选的是「${label}」`);
 });
@@ -507,8 +510,9 @@ test("DC-34 在开始页点它的卡片，别的标签里有扫描时，不能�
 
 test("DC-35 选中的东西刚刚没了：要说一声，不能一片空白", { skip }, async () => {
   const page = await start({ look: { selected: join(disk, "few", "没有了") }, command: "selected" });
-  await later(2500);
-  assert.notEqual((await page.eval(`document.querySelector(".news").innerText + document.querySelector(".list").innerText`)).trim(), "");
+  const all = async () => (await page.eval(`document.querySelector(".news").innerText + document.querySelector(".list").innerText`)).trim();
+  await eventually(all);
+  assert.notEqual(await all(), "");
 });
 
 test("DC-11 快捷按钮勾上了列表里还没画出来的，要写明有多少看不见；DC-20 超过 200 项时有办法先放一部分", { skip }, async (t) => {

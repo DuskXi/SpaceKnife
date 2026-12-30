@@ -1077,6 +1077,8 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .plugin-notice { font-size: 12px; line-height: 1.6; color: var(--sk-color-text-primary); }
 .plugin-notice.risk, .plugin-notice.source { color: var(--sk-color-text-secondary); }
 .plugin-notice strong { color: var(--sk-color-status-warning); font-weight: 600; }
+/* what the user loses by going on: before everything else that the dialog says of the version */
+.plugin-loses { margin: 8px 0 4px; padding: 10px 12px; border-radius: var(--sk-radius-md); background: color-mix(in srgb, var(--sk-color-status-warning-fill) 14%, transparent); font-size: 12px; line-height: 1.6; }
 .plugin-follow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .plugin-follow > span { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .plugin-permission { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--sk-color-text-primary); }
@@ -1154,6 +1156,8 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .plugin-question-group { margin-top: 10px; }
 .plugin-question-group summary { cursor: pointer; }
 .plugin-question-group ul { margin-top: 8px; padding-left: 14px; }
+.plugin-question-why { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; padding-left: 14px; font-size: 12px; overflow-wrap: anywhere; }
+.plugin-question-group[open] + .plugin-question-why { display: none; }
 .plugin-question h3 { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
 .plugin-question h3 .icon { flex: none; margin-top: 2px; }
 .plugin-question p { margin: 8px 0 0; }

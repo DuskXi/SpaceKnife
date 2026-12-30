@@ -221,24 +221,42 @@ CI：「Portable build」（[portable.yml](../.github/workflows/portable.yml)）
 
 **发布**（从 0.3.4 起由 CI 发布，文件不经过任何人的电脑）：
 
-1. dev 上改版本号（根目录 `Cargo.toml` 的工作区版本和 `Cargo.lock` 里六个工作区包（sk-core、sk-native、sk-protocol、sk-server、sk-store、spaceknife-desktop；CI 用 `--locked`）、`apps/desktop/package.json`、`apps/electron-shell/package.json`、`apps/desktop/src-tauri/tauri.conf.json`、`app/shim.ts` 的网页版版本、问题模板的占位符），把 `UNRELEASED.md` 压成 `release-notes/<版本>.md`：先英文后中文，下载表的大小写成 `{{size:文件名}}`，构建运行写成 `{{build_runs}}`，也可以用 `{{version}}`；工作流填进去，写错的占位符或不属于这个发布的文件名会让发布失败（`tools/tests/release.test.mjs` 也按 `expected` 核对仓库里的发布说明，并核对问题模板的占位符和 `app/shim.ts` 的网页版版本号）。
-2. PR dev → main，等「CI passed」再合并。合并到 main 会触发网站部署（`pages.yml`，`site/**` 变了时）：网站从这时起就写新版本的用法，下载按钮却仍指向最新的已发布版本，所以合并后尽快打 tag、发布草稿（发布会再触发一次网站构建）。
+1. dev 上改版本号（根目录 `Cargo.toml` 的工作区版本和 `Cargo.lock` 里七个工作区包（sk-core、sk-identify、sk-native、sk-protocol、sk-server、sk-store、spaceknife-desktop；CI 用 `--locked`）、`apps/desktop/package.json`、`apps/electron-shell/package.json`、`apps/desktop/src-tauri/tauri.conf.json`、`app/shim.ts` 的网页版版本、问题模板的占位符），把 `UNRELEASED.md` 压成 `release-notes/<版本>.md`：先英文后中文，下载表的大小写成 `{{size:文件名}}`，构建运行写成 `{{build_runs}}`，也可以用 `{{version}}`；工作流填进去，写错的占位符或不属于这个发布的文件名会让发布失败（`tools/tests/release.test.mjs` 也按 `expected` 核对仓库里的发布说明，并核对问题模板的占位符和 `app/shim.ts` 的网页版版本号）。
+2. PR dev → main，等「CI passed」再合并。**合并不会动网站**：网站（`pages.yml`）只在发布出来、编辑或删除一个发布时，和手动运行时，从 main 构建并部署，所以合并以后不用赶着打 tag，网站仍是上一版的内容。用「发布出来」而不是「推 tag」触发，是因为 tag 刚推上去时安装包还没编好，下载按钮会指错。平时网站坏没坏由 CI 看（`ci.yml` 的 `site`：动了 `site/`、`docs/images/` 就构建一遍、查站内链接，不部署）。两次发布之间要改网站，手动更新：
+
+   ```bash
+   gh workflow run pages.yml --ref main
+   ```
+
+   放上去的是 main 上的内容：新版本已经合进 main、还没发布时手动运行，新版本的帮助会提前上线，用户却还下载不到；这段时间编辑以前的发布也一样。仓库首页的 README 不经过网站，合并后马上就是新的。
 3. 在 main 的合并提交上本地签名打 tag（`git tag -s v<版本> <提交> -m "SpaceKnife <版本>"`）并推送。CI 不持有签名的私钥。
 4. tag 推上去就触发 **Release** 工作流（`.github/workflows/release.yml`）：检查 tag 是带签名的附注 tag 且 GitHub 认可签名、文件和 main 完全相同、应用的版本号就是 tag 的版本、`release-notes/<版本>.md` 存在、同名的发布还没有；用 `Portable build`（带 deb）、`macOS build`、`Windows installer build` 和 `Electron shell build` 从 tag 构建全部文件，四者都给每个文件生成构建来源证明（`actions/attest-build-provenance`，可以用 `gh attestation verify <文件> --repo DuskXi/SpaceKnife` 核对），并各自测从真实的 0.3.4 文件更新上来（第 11 节）；`node tools/release.mjs assemble` 核对每份校验和文件、确认正好是这个发布该有的文件、合并 `SHA256SUMS.txt`、填好发布说明（汇总结果也作为运行的产物 `release-<版本>` 留 14 天）；`node tools/compat034.mjs --dir release` 用 0.3.4 自己的更新代码读汇总好的文件；建成预发布的草稿（0.x 和带预发布段的版本都是预发布）。
 5. 在 GitHub 上看一眼草稿，点发布。**Release check** 工作流（`release-check.yml`）在发布时用 `cargo run -p sk-core --example release_check -- <版本>` 按已安装的 SpaceKnife 的方式读这个发布（每种安装方式都按确切的名字找到文件，`--download` 时下载并核对校验和），再用 `tools/compat034.mjs --github` 按已安装的 0.3.4 的方式读一遍；v0.3.5 有了 tag 以后，`compat035` 作业还把 v0.3.5 检出到单独的 worktree，用它自己的 `cargo run -p sk-core --example release_check -- <版本> --download` 按已安装的 0.3.5 的方式读一遍（还没有这个 tag、或发布的就是 0.3.5 及更早的版本时，只留一条 notice，不算失败）。
 
 手动运行 Release（Actions › Release › Run workflow）给已经在 GitHub 上的 tag 发布：可以填同一份文件树的四个构建运行号，直接用它们的文件，不再构建（工作流核对四个运行成功、构建的提交和 tag 的文件完全相同；这时没有构建来源证明）。`dry_run` 只核对和汇总，不建发布；`publish` 不留草稿，直接发布并立刻读回检查（由 Release 自己的 read-back 作业：`release_check` 和 `compat034`，没有 `compat035`；用工作流的令牌建的发布不会触发 Release check，要按 0.3.5 的方式读，手动运行一次 Release check）。两者在本机也能跑：`node tools/release.mjs assemble` 接 `gh run download` 下载的产物；`cargo run -p sk-core --example release_check -- <版本> [--sums DIR] [--download]` 读真实的发布列表。
 
-**下载镜像**（网站的下载按钮用，`.github/workflows/download-mirror.yml`）：发布或编辑一个版本时，Download mirror 工作流把它的全部文件下载下来，按 GitHub 给每个文件记的 SHA-256 和发布里的 `SHA256SUMS*.txt` 核对，传到 Cloudflare R2 存储桶的 `<R2_PREFIX><tag>/` 下，最后写 `manifest.json`（每个文件的名字、大小和 SHA-256）；再从 `DOWNLOAD_BASE_URL` 读回清单和一个文件，确认下载域名真的能访问，然后重建网站。网站构建时（`site/src/data/release.ts`）读这个版本的清单：大小和 SHA-256 都和 GitHub 上一致的文件链接到镜像，下面另有「也可从 GitHub 下载」；其余的文件、还没镜像完的版本、没设 `DOWNLOAD_BASE_URL` 时都链接 GitHub。这样中国大陆等从 GitHub 下载很慢的地方也能经 Cloudflare 下载。网站取清单时带着这次构建的编号，下载链接带着文件 SHA-256 的前 16 位，Cloudflare 和浏览器的缓存都不会给出旧的清单或换掉的旧文件。桶里只留最新的两个版本（`KEEP`：新版本发布后，网站重新部署好之前的页面、浏览器缓存里的旧页面仍链接着上一个版本），更早的删掉，旧版本去 GitHub 上找；不是 `v<版本>/` 形式的文件夹不动。应用里的更新检查和下载照旧走 GitHub。
+**下载域名**（网站的下载按钮用，`workers/download/`）：`https://dl.spaceknife.kaltsit.dev/<tag>/<文件名>` 由一个 Cloudflare Worker 去 GitHub 取同一个文件，再经 Cloudflare 的网络传给用户，这样中国大陆等从 GitHub 下载很慢的地方也能用。发布时**什么都不用上传**，发布完就能下。
 
-没有下面的 secrets 和 variables 时，工作流只留一条 notice，什么也不传。Release 以 `publish` 自己发布的版本不会触发它（用工作流的令牌建的发布不触发别的工作流），要手动运行一次。设置一次（Cloudflare 和仓库设置，都由账号的主人来做）：
+- 只取本仓库发布的文件，和 `plugin-catalog` 分支上的插件目录（`/plugins/…`），别的地址一律 404，不是公开代理。GitHub 答不上来时把用户转去 GitHub 的同一个文件。
+- **两段**：每个请求先到默认入口（`worker.js`），它记数，再转给 `Files`（`files.js`）；Cloudflare 的缓存只在这两段之间，所以命中缓存的下载也数得到。
+- **缓存**：（`wrangler.jsonc` 的 `cache`）断点续传也由它切。发布的文件名带版本号，内容不再变，缓存一年；新版本就是新的链接，不用清。插件目录缓存 5 分钟，404 不缓存。网站的链接还带着文件 SHA-256 的前 16 位，同名的文件真换了内容，链接也跟着变。要整个清掉就重新部署一次（新部署从空的缓存开始），在 Cloudflare 后台清不到它。缓存不保证存满一年，被清掉的下次再去 GitHub 取。
+- **费用**：Workers 免费版每天 10 万次请求（命中缓存的也算），超了答错误 1027，不收费；账号换成付费版就不是这样，要另设上限。**额度是整个账号共用的**：同一账号里别的 Worker 也算在内，下载被人狂刷时会连累它们一起停到第二天（UTC 零点）。一次下载平均 44 MB，10 万次约 4.4 TB。
+- **计数**（`counts.js`，存在一个 Durable Object 里，`/counts.json` 公开）：
+  - 每次下载记哪天、哪个文件、从哪个网站来；分段下载只算开头那一段，`HEAD` 和 Download check 不算。不记地址、浏览器和 Cookie。
+  - GitHub 看不到缓存命中的下载，却会数到 Worker 自己去取的那几次，所以另记取了几次：**一个文件的总下载数 = GitHub 的数 − Worker 取的 + 这里的下载**。[spaceknife-stats](https://github.com/DuskXi/spaceknife-stats) 每天按这个合并，README 的下载徽章用它给出的总数（一天更新一次）；`/counts.json` 不答时沿用前一天的。
+  - 来源由网页带上（`site/public/from.js`，全站每一页都有）：在访客进站的那一页认出来，之后点站内的链接就一路带着（`?from=`，到了下一页马上从地址栏里去掉，免得别人复制链接时带走），最后点下载时附在链接上。依次看：地址里的 `?from=xhs`、`?utm_source=…`、`?ref=…`；引荐页的主机名（就是浏览器发的 `Referer` 头，别的网站只给到域名）；在哪个 App 里打开的（微信、微博等内置浏览器会说自己是谁）。别处直接链接到文件、不经官网的，Worker 看 `Referer` 头。都不存 Cookie，也不用第三方脚本。复制链接再打开的没有引荐，发帖时用带 `?from=xhs` 的官网链接。这里记的是原样的名字，`old.reddit.com` 和 Reddit 的 App 算同一处，由 spaceknife-stats 显示时归并。每天最多分 200 个来源，再多的归到 `other`。
+- **不通时**：网站构建时（`site/src/data/release.ts`）逐个文件问一遍，大小和 GitHub 上一致的才链接到这里；用户点下载时网页再问一次（`Landing.astro`），不通就直接去 GitHub。每个按钮下面另有「也可从 GitHub 下载」。
+- **Download check** 工作流（`download-check.yml`）在发布时把每个文件经这里取一遍，和 GitHub 记的 SHA-256 核对，顺便把它们留在缓存里。Release 以 `publish` 自己发布的版本不会触发它（用工作流的令牌建的发布不触发别的工作流），手动运行一次。
+- 应用里的更新检查和下载照旧走 GitHub。
+- Cloudflare 的条款要求用付费服务来分发大文件，免费的 Worker 算不算没有写清。量大了或被限制时，在 Worker 后面接 R2，域名和链接都不用变。
 
-1. Cloudflare R2 建一个存储桶，在桶的设置里连接一个自定义域名（`kaltsit.dev` 下的子域）作为下载域名；公开访问只开这个域名，不开 `r2.dev`。
-2. 建一个 R2 API 令牌：权限 Object Read & Write，只给这个桶。
-3. 仓库 Settings › Secrets and variables › Actions：secrets `R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`；variables `R2_BUCKET`、`DOWNLOAD_BASE_URL`（https 的下载域名，加上 `R2_PREFIX` 对应的路径，例如 `https://<下载域名>/spaceknife`），可选 `R2_PREFIX`（桶里的文件夹，例如 `spaceknife`，不设就放在桶的根上）。
-4. 可选：Cloudflare 默认按扩展名决定缓存哪些文件，`.AppImage`、`.deb`、`.rpm` 这类不一定在内；给下载域名加一条缓存规则（Cache Rules，Eligible for cache），让文件都在边缘缓存（清单和下载链接都带着随内容变化的查询串，缓存不会让它们过时）。
-5. Actions › Download mirror › Run workflow，tag 留空（最新的版本），把已经发布的版本放上去；它结束时会重建网站。
-6. 删掉安装页（`site/src/content/docs/docs/install.md`、`zh/docs/install.md`）和两份 README 里镜像上线前写的「（暂未上线，近期将会上线）」「(not live yet, coming soon)」。
+设置一次（Cloudflare 和仓库设置，由账号的主人来做或同意）：
+
+1. API 令牌：Account › Workers Scripts：Edit；Zone（只选这个域名）› Workers Routes：Edit、DNS：Edit（加下面的 CAA）、Zone：Read。只在本机部署时用，放在仓库根目录的 `.env`（已忽略），不放进 GitHub。它管得到账号里所有的 Worker，用完就删。
+2. 部署：在 `workers/download/` 里 `pnpm dlx wrangler@4 deploy`。域名是 Worker 的自定义域名，DNS 记录和证书由 Cloudflare 一起建好（免费的通用证书只管一级子域名，`dl.spaceknife` 是两级）。**证书签得下来要靠一条 CAA 记录**：上一级 `spaceknife` 是到 github.io 的 CNAME，不给 `dl.spaceknife` 单独设 CAA 时，签发机构会照 github.io 的 CAA 拒签。给它设三条 `issue`：`pki.goog`、`letsencrypt.org`、`ssl.com`（令牌要 DNS：Edit）。代码改了才要再部署，发新版不用。
+3. 仓库 Settings › Secrets and variables › Actions › Variables：`DOWNLOAD_BASE_URL` 设成 `https://dl.spaceknife.kaltsit.dev`，重新构建网站。删掉这个变量再构建，按钮就都回到 GitHub。
+
+测试：`node --test tools/tests/download-worker.test.mjs`；在本机跑起来用 `pnpm dlx wrangler@4 dev`（没有前面那层缓存）。
 
 ## 10. 数据位置
 

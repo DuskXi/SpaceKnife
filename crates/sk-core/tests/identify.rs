@@ -373,7 +373,7 @@ fn links_and_pipes() {
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
     assert_eq!(ask(&pipe).state, IdentifyState::NotFile);
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
     // SAFETY: no arguments.
     if unsafe { libc::geteuid() } != 0 {
         assert_eq!(ask(&path).state, IdentifyState::Denied);

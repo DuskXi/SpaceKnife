@@ -58,6 +58,8 @@ const INSTALLED = new RegExp(
   [
     String.raw`^[A-Za-z]:\\(?:Program Files(?: \(x86\))?|ProgramData|Windows)\\`,
     String.raw`^\/(?:usr|opt|snap|nix|Applications|System|Library)\/`,
+    // a program of macOS is a folder, X.app with Contents in it, and works wherever it was put
+    String.raw`[^\\/]\.app[\\/]Contents[\\/]`,
     // where programs keep what is theirs, their plugins with it, for each user
     String.raw`[\\/](?:AppData|Library[\\/]Application Support|\.local[\\/]share|\.config)[\\/]`,
     String.raw`[\\/]\.[^\\/]+[\\/]extensions[\\/]`,

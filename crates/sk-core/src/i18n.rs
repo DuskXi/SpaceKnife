@@ -16,7 +16,7 @@
 //! macOS `AppleLanguages`, then `LANGUAGE` / `LC_ALL` / `LC_MESSAGES` / `LANG`. Any Chinese locale
 //! gives Simplified Chinese, everything else English. Nothing here changes the environment.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -172,6 +172,10 @@ pub fn resolve(setting: Option<&str>) -> Language {
 
 /// The current interface language.
 pub fn language() -> Language {
+    #[cfg(test)]
+    if let Some(l) = SPOKEN.get() {
+        return l;
+    }
     if LANGUAGE.load(Ordering::Relaxed) == 1 {
         Language::En
     } else {
@@ -236,6 +240,47 @@ pub fn t_in(lang: Language, text: &str) -> &str {
             text
         }
     }
+}
+
+/// A language tag as [`pick`] looks for it: `en-us`, `zh-hans`.
+pub fn tag(lang: &str) -> String {
+    lang.trim().replace('_', "-").to_lowercase()
+}
+
+/// Which of an author's translations (of a plugin, a rule; by [`tag`]) is for `lang`: that very
+/// tag, the bare language, else another one of the same language; of several always the same one
+/// (the usual forms first, then by the alphabet). None: `own`, the text as the author wrote it,
+/// whose language nobody says. Traditional characters are not put in place of one that is in
+/// Chinese already.
+pub fn pick<'a, V>(all: &'a BTreeMap<String, V>, lang: &str, own: &str) -> Option<&'a V> {
+    /// The usual forms of the two interface languages.
+    const FIRST: [&str; 4] = ["zh-hans", "zh-sg", "en-us", "en-gb"];
+    let lang = tag(lang);
+    let bare = lang.split('-').next().unwrap_or("");
+    if let Some(v) = all.get(&lang).or_else(|| all.get(bare)) {
+        return Some(v);
+    }
+    let rank = |t: &str| {
+        let mut first = FIRST.iter();
+        let is = |f: &&str| {
+            t.strip_prefix(*f)
+                .is_some_and(|r| r.is_empty() || r.starts_with('-'))
+        };
+        first.position(is).unwrap_or(FIRST.len())
+    };
+    let same = all
+        .iter()
+        .filter(|(t, _)| t.split('-').next() == Some(bare));
+    let (t, v) = same.min_by_key(|(t, _)| (rank(t), *t))?;
+    let traditional = bare == "zh" && rank(t) == FIRST.len();
+    (!traditional || !in_chinese(own)).then_some(v)
+}
+
+/// Han characters, and none of the letters that Japanese and Korean have beside them.
+fn in_chinese(text: &str) -> bool {
+    let has = |of: fn(char) -> bool| text.chars().any(of);
+    has(|c| matches!(c, '\u{3400}'..='\u{9fff}'))
+        && !has(|c| matches!(c, '\u{3041}'..='\u{30ff}' | '\u{ac00}'..='\u{d7a3}'))
 }
 
 /// A value for a `{name}` placeholder.
@@ -471,9 +516,29 @@ macro_rules! tr {
     };
 }
 
-/// Serialises tests that switch the process-wide language.
+/// For the tests that switch the process-wide language, and for those beside them in the same
+/// binary that go by it. This crate's unit tests never switch it: they have [`speaking`].
 #[doc(hidden)]
 pub static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+thread_local! {
+    static SPOKEN: std::cell::Cell<Option<Language>> = const { std::cell::Cell::new(None) };
+}
+
+/// Another language for a unit test, on its own thread and while it holds this: the tests that
+/// run at the same time go on in theirs.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn speaking(lang: Language) -> impl Drop {
+    struct Before(Option<Language>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            SPOKEN.set(self.0);
+        }
+    }
+    Before(SPOKEN.replace(Some(lang)))
+}
 
 #[cfg(test)]
 mod tests {
@@ -535,9 +600,8 @@ mod tests {
 
     #[test]
     fn translation_helpers() {
-        let _g = TEST_LOCK.lock();
         assert_eq!(t("未知空间"), "未知空间");
-        set_language(Language::En);
+        let english = speaking(Language::En);
         assert!(
             !catalog(Language::En).is_empty(),
             "the English catalog is empty"
@@ -550,7 +614,55 @@ mod tests {
         assert_eq!(tr!("{count} 个快照", count = 1), "1 snapshot");
         assert_eq!(tr!("{count} 个快照", count = 0), "0 snapshots");
         assert_eq!(tr!("{count} 个快照", count = "1,204"), "1,204 snapshots");
-        set_language(Language::ZhCn);
+        drop(english);
         assert_eq!(tr!("{count} 个快照", count = 1), "1 个快照");
+    }
+
+    /// An author writes any tag there is: which one is for each of the two languages.
+    #[test]
+    fn the_translation_for_a_language() {
+        let chosen = |lang: &str, own: &str, tags: &[&str]| {
+            let all = tags.iter().map(|t| (tag(t), (*t).to_owned())).collect();
+            pick(&all, lang, own).cloned().unwrap_or_default()
+        };
+        for (lang, own, tags, want) in [
+            // as before: that very tag, then the bare language
+            ("en", "空间", &["en", "en-US"][..], "en"),
+            ("zh-CN", "Space", &["zh", "zh-CN", "zh-Hans"], "zh-CN"),
+            ("zh-CN", "Space", &["zh", "zh-Hans", "zh-TW"], "zh"),
+            // only another one of the same language
+            ("en", "空间", &["en-US"], "en-US"),
+            ("en", "空间", &["en_GB", "de"], "en_GB"),
+            ("zh-CN", "Space", &["zh-Hans"], "zh-Hans"),
+            ("zh-CN", "Space", &["zh-TW"], "zh-TW"),
+            ("zh-CN", "Speicher", &["ja", "zh-Hant-HK"], "zh-Hant-HK"),
+            // of several always the same one, in whatever order they are written
+            ("en", "空间", &["en-AU", "en-GB", "en-US"], "en-US"),
+            ("en", "空间", &["en-GB", "en-AU"], "en-GB"),
+            ("en", "空间", &["en-NZ", "en-AU"], "en-AU"),
+            (
+                "zh-CN",
+                "Space",
+                &["zh-HK", "zh-Hans-CN", "zh-SG"],
+                "zh-Hans-CN",
+            ),
+            ("zh-CN", "Space", &["zh-Hant", "zh-SG"], "zh-SG"),
+            ("zh-CN", "Space", &["zh-TW", "zh-HK"], "zh-HK"),
+            // the author's own is in Chinese already: not in traditional characters instead
+            ("zh-CN", "空间报告", &["zh-TW", "en"], ""),
+            ("zh-CN", "空间报告", &["zh-TW", "zh-Hans"], "zh-Hans"),
+            ("zh-CN", "容量の報告", &["zh-TW"], "zh-TW"),
+            // one language only, or others: the author's own
+            ("en", "空间", &[], ""),
+            ("en", "空间", &["de", "fr-CA"], ""),
+            ("en", "空间", &["eng", "enm-x"], ""),
+            ("zh-CN", "Space", &["en"], ""),
+        ] {
+            assert_eq!(
+                chosen(lang, own, tags),
+                want,
+                "{lang} of {tags:?} for {own}"
+            );
+        }
     }
 }

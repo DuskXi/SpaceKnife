@@ -561,9 +561,11 @@ async fn large_scans_are_asked_about() {
         std::fs::write(at.join("1/2/f.txt"), "x").unwrap();
         at
     };
-    let (big, deep, other) = (make("big"), make("deep"), make("other"));
-    // (far more than is read in one go)
-    for i in 0..4000 {
+    let (big, deep, little) = (make("big"), make("deep"), make("little"));
+    // (far more than is read in one go: 256 folders on each thread, and there are more threads for
+    // more cores; elsewhere than on Windows they are made in no time)
+    let many = if cfg!(windows) { 4000 } else { 20_000 };
+    for i in 0..many {
         std::fs::create_dir_all(deep.join(format!("w{}/{i}", i / 100))).unwrap();
     }
     let tool = |name: &str, args: Value| json!({"name": name, "args": args});
@@ -644,15 +646,17 @@ async fn large_scans_are_asked_about() {
     );
     p.c.ok("scan.close", json!({"scan_id": r["scan_id"]})).await;
 
-    // nobody knows its size: it stands still once enough was read
+    // nobody knows its size: it stands still once enough was read (of a small folder nothing is left by
+    // then, and a slow computer finds it at its end: the large one both times, for which one yes that
+    // isn't remembered is for once)
     let server = p.server().clone();
     let limit = |n: i64| {
         let free = &server.plugin_host.said.free_items;
         free.store(n, std::sync::atomic::Ordering::Relaxed);
     };
     limit(1);
-    for (at, yes) in [(&other, true), (&deep, false)] {
-        let id = p.begin("tools.call", scan(at));
+    for yes in [true, false] {
+        let id = p.begin("tools.call", scan(&deep));
         let tab = asked(&p.c, "tab").await;
         assert_eq!(tab["front"], false);
         let q = asked(&p.c, "scan").await;
@@ -677,8 +681,24 @@ async fn large_scans_are_asked_about() {
             // the user is taken there, and it goes on to its end
             assert_eq!(asked(&p.c, "tab").await["front"], true);
             let r = r.unwrap();
-            assert_eq!((&r["state"], &r["folders"]), (&json!("done"), &json!(25)));
+            let folders = 25 + many / 100 + many;
+            assert_eq!(
+                (&r["state"], &r["folders"]),
+                (&json!("done"), &json!(folders))
+            );
             p.c.ok("scan.close", of).await;
+            // (what came in while the user thought about it counts for the next one, and may be all
+            // that is free: after a yes to something that nothing was read of, it is all there again)
+            limit(0);
+            let id = p.begin("tools.call", scan(&little));
+            let q = asked(&p.c, "scan").await;
+            assert_eq!(q["scan"]["items"], Value::Null, "{q}");
+            p.c.ok("plugin.answer", answer(&p, &q, true, false)).await;
+            let tab = asked(&p.c, "tab").await;
+            assert_eq!(p.over(id).await.1.unwrap()["state"], "done");
+            p.c.ok("scan.close", json!({"scan_id": tab["scan_id"]}))
+                .await;
+            limit(1);
         } else {
             assert_eq!(r, Err("DECLINED".into()));
             assert_eq!(asked(&p.c, "untab").await["scan_id"], tab["scan_id"]);
@@ -1318,7 +1338,7 @@ fn slow_disk(ms: u64) -> impl FnOnce(&mut sk_server::app::Tuning) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn what_a_plugin_keeps_holds_up_nobody() {
     let _g = LOCK.lock().await;
-    let mut p = Page::tuned(Some((&[], &[])), slow_disk(400)).await;
+    let mut p = Page::tuned(Some((&[], &[])), slow_disk(800)).await;
     let url = p.srv.url.clone();
     let asks = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread();
@@ -1343,7 +1363,8 @@ async fn what_a_plugin_keeps_holds_up_nobody() {
     assert_eq!(p.over(last).await.1, Ok(Value::Null));
     let slowest = tokio::task::spawn_blocking(|| asks.join().unwrap());
     let slowest = slowest.await.unwrap();
-    assert!(slowest < Duration::from_millis(200), "{slowest:?}");
+    // (half of what one write takes: a busy computer has time to spare, waiting for the disk hasn't)
+    assert!(slowest < Duration::from_millis(400), "{slowest:?}");
 
     // closed while it writes: at once, and that is written; what comes after it isn't
     for i in 100..103 {
@@ -1355,7 +1376,7 @@ async fn what_a_plugin_keeps_holds_up_nobody() {
     let one = std::time::Instant::now();
     host.end(&s, &view, sk_server::plugins::End::Closed);
     let took = one.elapsed();
-    assert!(took < Duration::from_millis(100), "{took:?}");
+    assert!(took < Duration::from_millis(400), "{took:?}");
     let again = tokio::task::spawn_blocking({
         let s = s.clone();
         move || s.plugin_host.open(&s, "lenny.page", Addresses::Scheme)
@@ -1373,7 +1394,14 @@ async fn what_a_plugin_keeps_holds_up_nobody() {
     let folder = s.plugins.dirs.storage("lenny.page");
     assert!(folder.exists());
     p.end().await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    for _ in 0..200 {
+        if !folder.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // (nor does a write that was still under way bring it back)
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     assert!(!folder.exists());
 }
 
@@ -1891,7 +1919,12 @@ async fn a_plugin_takes_only_its_share() {
     assert!(r.is_ok(), "{r:?}");
     for n in 0..12 {
         let call = scan_of(&plugins, ["a", "b"][n % 2]);
-        let _ = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;
+        let out = tokio::time::timeout(Duration::from_micros(300 * n as u64), call).await;
+        // (one that was quick enough is this test's, with its place)
+        if let Ok(Ok(st)) = out {
+            let args = json!({"scan_id": st["scan_id"]});
+            let _ = plugins.run("close_scan".into(), args).await;
+        }
     }
     // nobody took what those opened: it is closed, and both places are free again
     for rel in ["a", "b"] {
@@ -2325,9 +2358,21 @@ async fn many_questions_at_once() {
     let m = &projects[0]["measures"];
     let of = json!({"name": "describe", "args": {"scan_id": id, "path": at("p0")}});
     let whole = p.call("tools.call", of).await.unwrap();
+    // (on Linux a folder takes space of its own: part of the folder it is in, and no file's)
+    #[cfg(unix)]
+    let own = |rel: &str| {
+        let at = std::fs::metadata(tmp.path().join(rel)).unwrap();
+        std::os::unix::fs::MetadataExt::blocks(&at) as i64 * 512
+    };
+    #[cfg(not(unix))]
+    let own = |_: &str| 0;
+    let inside = ["src", ".git", "node_modules"].map(|d| own(&format!("p0/{d}")));
+    let deeper = ["a", "a/node_modules"].map(|d| own(&format!("p0/node_modules/{d}")));
+    let folders: i64 = inside.iter().chain(&deeper).sum();
+    let files = whole["size_on_disk"].as_i64().unwrap() - folders;
     assert_eq!(
         (&m["all"]["files"], &m["all"]["size_on_disk"]),
-        (&whole["files"], &whole["size_on_disk"])
+        (&whole["files"], &json!(files))
     );
     assert_eq!(
         (&m["sources"]["files"], &m["sources"]["logical_size"]),

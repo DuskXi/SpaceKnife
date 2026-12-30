@@ -1,6 +1,7 @@
 <!-- What plugins want in the Delete basket, or put there (docs/plugins.md, section 5.4): what the
      user has to look at first and one by one, whatever order the plugin gave; what SpaceKnife knows
-     and finds nothing odd about folded together by what it is. -->
+     and finds nothing odd about folded together by what it is, with what the rule says of it once: how
+     many are folded is the plugin's doing, and some rules say "make sure first". -->
 <script setup lang="ts">
 import { computed } from "vue";
 
@@ -20,8 +21,8 @@ interface Item {
 }
 const props = defineProps<{ items: readonly Item[] }>();
 
-/** Seen just now, the rule for it says that it can simply go, and all of it is in the picture: nothing
- *  the user has to read. */
+/** Seen just now, the rule for it says that nothing is lost for good, and all of it is in the picture:
+ *  nothing the user has to read of each one. */
 const now = Date.now() / 1000;
 const fine = ({ facts: f, hidden }: Item) => !hidden && !!f?.known && !f.known.keep && !f.known.care && !f.known.doubtful && now - f.as_of < 600;
 const rank = ({ facts: f }: Item): number => (f?.known?.keep ? 0 : !f?.known && f?.personal ? 1 : f?.known?.care ? 2 : f?.known?.doubtful ? 3 : f?.known ? 5 : 4);
@@ -29,7 +30,11 @@ const doubtful = computed(() => props.items.filter((i) => !fine(i)).sort((a, b) 
 const groups = computed(() => {
   const by = new Map<string, Item[]>();
   for (const i of props.items.filter(fine)) by.set(i.facts!.known!.title, [...(by.get(i.facts!.known!.title) ?? []), i]);
-  return [...by].map(([title, items]) => ({ title, items, alloc: items.reduce((n, i) => n + i.alloc, 0) }));
+  return [...by].map(([title, items]) => ({
+    title, items, alloc: items.reduce((n, i) => n + i.alloc, 0),
+    // (two rules can have the same title)
+    reasons: [...new Set(items.map((i) => i.facts!.known!.reason))].filter(Boolean),
+  }));
 });
 const summary = computed(() => {
   const keep = props.items.filter((i) => i.facts?.known?.keep).length;
@@ -58,17 +63,23 @@ const summary = computed(() => {
       <ItemFacts v-if="i.facts" :facts="i.facts" of-plugin />
     </li>
   </ul>
-  <details v-for="g in groups" :key="g.title" class="plugin-question-group" :open="items.length <= 3">
-    <summary>{{ t("{n} 项是「{title}」（{size}）", { n: g.items.length, title: g.title, size: fmtSize(g.alloc) }) }}</summary>
-    <ul class="plugin-question-list">
-      <li v-for="i in g.items" :key="i.path">
-        <span class="plugin-question-item">
-          <span class="mono">{{ i.path }}</span>
-          <span class="mono">{{ fmtSize(i.alloc) }}</span>
-        </span>
-        <slot :item="i" />
-        <ItemFacts :facts="i.facts!" of-plugin />
-      </li>
-    </ul>
-  </details>
+  <template v-for="g in groups" :key="g.title">
+    <details class="plugin-question-group" :open="items.length <= 3">
+      <summary>{{ t("{n} 项是「{title}」（{size}）", { n: g.items.length, title: g.title, size: fmtSize(g.alloc) }) }}</summary>
+      <ul class="plugin-question-list">
+        <li v-for="i in g.items" :key="i.path">
+          <span class="plugin-question-item">
+            <span class="mono">{{ i.path }}</span>
+            <span class="mono">{{ fmtSize(i.alloc) }}</span>
+          </span>
+          <slot :item="i" />
+          <ItemFacts :facts="i.facts!" of-plugin />
+        </li>
+      </ul>
+    </details>
+    <!-- while it is folded (app.css): unfolded, every item says it -->
+    <div v-if="g.reasons.length" class="plugin-question-why muted">
+      <span v-for="r in g.reasons" :key="r">{{ r }}</span>
+    </div>
+  </template>
 </template>

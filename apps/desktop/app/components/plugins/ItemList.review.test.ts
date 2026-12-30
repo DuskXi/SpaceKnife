@@ -49,4 +49,26 @@ describe("review: what must be looked at is not folded away", () => {
     console.log("C 聊天记录排在第几个:", at + 1, "｜一共:", w.findAll("li").length, "｜顶上:", w.find("p.warn-text").text());
     expect(at).toBeLessThan(3);
   });
+
+  /** What is there to be read without opening anything: of a folded group its line, not its list. */
+  const plain = (items: InstanceType<typeof ItemList>["$props"]["items"]) => {
+    const e = document.createElement("div");
+    mount(ItemList, { props: { items }, attachTo: e });
+    for (const d of e.querySelectorAll("details:not([open])")) for (const c of [...d.children]) if (c.tagName !== "SUMMARY") c.remove();
+    return e.textContent ?? "";
+  };
+  // The rule `node-modules` says "look first" since 0.3.8 (a program's own look like a project's); its kind is
+  // "build", so the items are folded all the same, from four on. The plugin chooses how many it asks for
+  const WHY = "先确认它在自己的项目里：有些程序自带 node_modules，删了那个程序就用不了。";
+  const ask = (n: number) => {
+    const at = (path: string) => ({ path, alloc: 1e8, facts: facts("node_modules 依赖目录", WHY, { personal: false }) });
+    return plain([...Array.from({ length: n - 1 }, (_, i) => at(`/w/${i}/node_modules`)), at("/apps/player/server/node_modules")]);
+  };
+  it("D what to look at first is said of a few, unfolded", () => {
+    expect(ask(3)).toContain(WHY);
+  });
+  it("D and of many, folded: once for all of them", () => {
+    expect(ask(20)).toContain("20 项是");
+    expect(ask(20)).toContain(WHY);
+  });
 });

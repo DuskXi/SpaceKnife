@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import * as disk from "./disk.mjs";
 import { D as ROOT, FILTERS, filesDisk, minus, plus, randomly, worth } from "./files.mjs";
+import { growth, SQUARE } from "./growth.mjs";
 
 const core = (f) => import(new URL(`../../../plugins/spaceknife.ai-chat/web/core/${f}`, import.meta.url));
 const { calculate, inWords, parse, pointsTo, work, written } = await core("calc.js");
@@ -274,9 +275,11 @@ test("算式写得怪一点也认得；认不出的说清楚哪里不对", async
 });
 
 test("坏算式卡不死界面，也问不了程序很多次", async () => {
-  const began = performance.now();
-  for (const f of ["(".repeat(600), `${"size('*.a')+".repeat(60)}1`, "-".repeat(500), `'${"\\".repeat(599)}`, "a".repeat(100_000), `${"9".repeat(400)}*${"9".repeat(190)}`, `size('${"a ".repeat(290)}')`]) assert.ok((await one(f)).error, f.slice(0, 30));
-  assert.ok(performance.now() - began < 300, `${Math.round(performance.now() - began)} 毫秒`);
+  // （一条最多 600 字：整条的和四分之一长的比，慢不出平方来）
+  const odd = (k) => ["(".repeat(600 * k), `${"size('*.a')+".repeat(60 * k)}1`, "-".repeat(500 * k), `'${"\\".repeat(598 * k)}`, "a".repeat(100_000 * k), `${"9".repeat(400 * k)}*${"9".repeat(190 * k)}`, `size('${"a ".repeat(290 * k)}')`];
+  const all = async (k) => { for (const f of odd(k)) await one(f); };
+  for (const f of odd(1)) assert.ok((await one(f)).error, f.slice(0, 30));
+  assert.ok((await growth(() => all(0.25), () => all(1))) <= SQUARE);
   asked = [];
   await calculate({ scan_id: "s1", formulas: Array.from({ length: 40 }, (_, i) => ({ name: `n${i}`, formula: Array.from({ length: 9 }, (_, k) => `size('*.x${i * 9 + k}')`).join("+") })) });
   assert.ok(asked.length <= 60, `问了 ${asked.length} 次`);

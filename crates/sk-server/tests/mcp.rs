@@ -199,7 +199,15 @@ fn the_cli_answers_an_assistant_over_stdio() {
         json!({"scan_id": id, "path": nm.to_string_lossy()}),
     )["structuredContent"]["about"]
         .clone();
-    assert_eq!(about["cleanup"], "safe", "node_modules is known: {about}");
+    // node_modules is known, and may be a program's own; on Windows the test's folder is in the
+    // user's temporary folder, and what is in there is known as that
+    let known = [("node-modules", "review"), ("windows-temp", "safe")];
+    assert!(
+        known
+            .iter()
+            .any(|(rule, way)| about["rule"] == *rule && about["cleanup"] == *way),
+        "{about}"
+    );
 
     let kids = m.tool(
         "list_children",

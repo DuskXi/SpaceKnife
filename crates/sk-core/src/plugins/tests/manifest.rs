@@ -143,6 +143,7 @@ fn unknown_fields_and_names_are_errors() {
         PAGE.replace("web/index.html", "icon.svg"),
         format!("i18n.english_long.name = \"x\"\n{PAGE}"),
         format!("i18n.en.title = \"x\"\n{PAGE}"),
+        format!("i18n.en.name = \"x\"\ni18n.EN.name = \"y\"\n{PAGE}"),
         format!("homepage = \"javascript:alert(1)\"\n{PAGE}"),
         format!("homepage = \"http://example.com\"\n{PAGE}"),
     ] {

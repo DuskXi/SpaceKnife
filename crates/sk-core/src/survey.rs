@@ -2078,11 +2078,16 @@ mod tests {
 
     #[test]
     fn what_the_rules_say() {
+        // where installed programs are, by the rules: a folder of its own on each system
+        let (root, programs) = match cfg!(windows) {
+            true => ("C:\\", "Program Files"),
+            false => ("/", "opt"),
+        };
         let (store, at) = scan(
-            "C:\\",
+            root,
             d([
                 (
-                    "Program Files",
+                    programs,
                     d([("tool", d([("node_modules", d([("a", f(1))]))]))]),
                 ),
                 (
@@ -2116,7 +2121,7 @@ mod tests {
         );
         assert_eq!(got[0], [at("Users/lenny/.cargo/registry")]);
         assert_eq!(got[1], [at("code/node_modules")]);
-        assert_eq!(got[2], [at("Program Files/tool/node_modules")]);
+        assert_eq!(got[2], [at(&format!("{programs}/tool/node_modules"))]);
     }
 
     /// What lies in something that a set leaves out, or outside of the folder in question, isn't

@@ -76,6 +76,8 @@ sk.view.reveal({ scan_id, path });
 
 After `sk.tools.call("` your editor lists everything you can ask, and which permission each one needs.
 
+To read a complete one, see [Old large files](https://github.com/DuskXi/SpaceKnife/tree/main/examples/plugins/old-large-files): no framework, comments in English and Chinese, and a README that says what you see when you change what.
+
 ## Ask once, not in a loop
 
 A drive has hundreds of thousands of folders. If you pick a thousand of them and ask about each, the user waits for more than a minute. If you ask once, it takes about a second.
@@ -123,6 +125,25 @@ Each `[[permissions]]` entry in `plugin.toml` has a `why`: what you do with it. 
 There is no permission to delete, to run a program or to read what is in a file. No plugin can do that.
 
 Ask for little. The user can switch off any of them at any time. The call then fails with `error.code` `"PERMISSION_DENIED"`: say what can't be done, and go on with the rest. Switch one off in the preview to try it.
+
+## English and Chinese
+
+SpaceKnife's interface comes in English and Simplified Chinese. Write what the user reads in `plugin.toml` in one of them, and put the other next to it, under `i18n`:
+
+```toml
+name = "Space report"
+description = "Where the space went."
+i18n.zh.name = "空间报告"
+i18n.zh.description = "看空间用在哪里。"
+```
+
+This works for the name, the description, every `why`, and the titles of addresses, keys, settings and commands. If you write in Chinese first, use `i18n.en`.
+
+- The language codes `en` and `zh` are all you need. `en-US`, `en-GB`, `zh-Hans` and `zh-TW` work too. If there are several for one language, `en` or `zh` comes first, then US English or Simplified Chinese.
+- When your own text is in Chinese and the only Chinese translation is in Traditional characters, the Chinese interface shows your own text.
+- One language is fine too: both interfaces then show that one.
+
+What your page says is yours to translate. `context.language` is `"en"` or `"zh-CN"`, and `context` comes again when the user switches.
 
 ## The look
 
@@ -183,10 +204,6 @@ When the user presses **Stop**, `signal` is aborted and SpaceKnife stops working
 - **Some things aren't there:** `localStorage`, pictures and scripts from elsewhere, `alert`. Keep data in `sk.store`, and put everything else into the plugin.
 
 ## Publish it
-
-:::note
-How a built plugin is published for installing from a repository's address isn't final yet. This is how it works now. When 0.3.8 is released, this page will say what counts.
-:::
 
 SpaceKnife installs from a git tag. It only copies files and runs nothing, so the tag has to contain the built plugin. There is a command for that:
 

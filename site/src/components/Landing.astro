@@ -145,7 +145,7 @@ squarify([34, 21, 18, 13, 11, 9, 8, 7, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1], 0
         <p class="sub">{c.hero.sub}</p>
         <div class="cta" data-mac={hasMac ? "yes" : "no"}>
           {win && (
-            <a class="btn primary cta-windows" href={win.url}>
+            <a class="btn primary cta-windows" href={win.url} data-github={win.url !== win.github ? win.github : undefined}>
               <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg>
               {c.hero.ctaWindows}
               <span class="btn-meta mono">{fmtSize(win.size)}</span>
@@ -270,7 +270,7 @@ squarify([34, 21, 18, 13, 11, 9, 8, 7, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1], 0
                 <h3>{text.title}</h3>
               </div>
               <p class="dl-note">{text.note}</p>
-              <a class="btn primary block" href={a.url}>
+              <a class="btn primary block" href={a.url} data-github={a.url !== a.github ? a.github : undefined}>
                 {c.download.button}
                 <span class="btn-meta mono">{fmtSize(a.size)}</span>
               </a>
@@ -291,7 +291,7 @@ squarify([34, 21, 18, 13, 11, 9, 8, 7, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1], 0
         {c.download.prerelease}
         {" "}
         <a href={release.url} rel="noopener">{c.download.allReleases}</a>
-        {release.assets.sums && <> · <a href={release.assets.sums.url}>{c.download.checksums}</a></>}
+        {release.assets.sums && <> · <a href={release.assets.sums.github}>{c.download.checksums}</a></>}
         {" · "}
         {hasMac ? c.download.mac : c.download.macNone}
       </p>
@@ -346,6 +346,25 @@ squarify([34, 21, 18, 13, 11, 9, 8, 7, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1], 0
           for (const c of cards) c.setAttribute("aria-pressed", String(c === card));
         });
       }
+    }
+    // a download through Cloudflare: when it can't be had right now (the Worker's requests for the
+    // day are used up, the address doesn't answer), the same file from GitHub
+    for (const a of document.querySelectorAll<HTMLAnchorElement>("a[data-github]")) {
+      a.addEventListener("click", async (e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // a new tab, "save as"
+        e.preventDefault();
+        const to = new URL(a.href);
+        // the site the visitor came from, for the download counts (public/from.js)
+        const { from } = document.documentElement.dataset;
+        if (from) to.searchParams.set("from", from);
+        let there = false;
+        try {
+          there = (await fetch(to, { method: "HEAD", signal: AbortSignal.timeout(5000) })).ok;
+        } catch {
+          /* no answer, or none in time */
+        }
+        location.href = there ? to.href : (a.dataset.github ?? a.href);
+      });
     }
     for (const b of document.querySelectorAll<HTMLButtonElement>("button.copy")) {
       b.addEventListener("click", async () => {

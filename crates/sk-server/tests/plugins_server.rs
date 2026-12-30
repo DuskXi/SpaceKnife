@@ -155,6 +155,8 @@ async fn an_extension_pack_from_a_folder() {
     assert_eq!(l["plugins"][0]["enabled"], false);
     assert_eq!(known(), None);
     assert_eq!(video(&c.ok("filter.vocab", json!({})).await), "");
+    // (this call's own, or it would be taken for the next one: they say the same)
+    c.event("plugins.changed", 5.0).await;
 
     // another process (the command line, a second window) switches it on again
     let file = common::init().join("config").join("plugins.json");
@@ -164,7 +166,6 @@ async fn an_extension_pack_from_a_folder() {
         text.replace("\"enabled\": false", "\"enabled\": true"),
     )
     .unwrap();
-    c.drain_events().await;
     c.event("plugins.changed", 10.0).await;
     assert!(known().is_some());
 

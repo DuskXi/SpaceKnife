@@ -366,6 +366,7 @@ export const en = {
   "没有看成里面都有什么（读不到，或者刚被改动），不知道有没有别的东西。": "What is in it could not all be looked at (it can't be read, or was just changed), so there may be something else.",
   "里面直接放着的东西太多，没有看全。": "Too much lies directly in it to look at all of it.",
   "东西太多，没有查完里面有没有别人的项目或版本库。只看它所在的文件夹再查一次。": "There is too much to check to the end whether somebody else's project or repository is in it. Look again in just the folder it is in.",
+  "它在一个像是程序的文件夹里（{name}，里面直接放着程序的文件）：可能是那个程序自带的，删了那个程序就不能用了。": "It lies in what looks like the folder of a program ({name}, with the program's files right in it): it may be the program's own, which would not run without it.",
   "里面还有版本库（{name}）：没有提交、没有推送的改动会跟着没有。": "There is a repository in it ({name}): changes that were not committed or not pushed would be gone too.",
   "里面还有一个项目（{name}），看不出是不是工具放的。": "There is a project in it ({name}), and nothing tells whether the tool put it there.",
   "工具会自己重建": "Tool makes it again",

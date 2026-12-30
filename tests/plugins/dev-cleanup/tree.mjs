@@ -179,6 +179,11 @@ export function makeTree(root) {
   big("Users/lenny/AppData/Local/SomeApp/app-1.2.3/resources/app/node_modules/x/x.js");
   f("Users/lenny/.vscode/extensions/ext/package.json");
   big("Users/lenny/.vscode/extensions/ext/node_modules/x/x.js");
+  // Mac 上的程序是一个 .app 文件夹，放在哪都行：里面带着的是它的一部分，删了那个程序就坏了（审查 DC-76）
+  f("Downloads/Helper.app/Contents/Resources/server/package.json");
+  big("Downloads/Helper.app/Contents/Resources/server/node_modules/x/x.js", 300);
+  f("Downloads/Lab.app/Contents/Resources/venv/pyvenv.cfg");
+  big("Downloads/Lab.app/Contents/Resources/venv/Lib/x.py", 300);
 
   // ---------------------------------------------------------------- 共用的缓存
   f("Users/lenny/.cargo/registry/src/x/Cargo.toml");

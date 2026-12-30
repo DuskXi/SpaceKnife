@@ -2,12 +2,11 @@
 // GitHub API once per build. The workflow passes GITHUB_TOKEN; without network the fallback below
 // (a published release: 0.3.4 until 0.3.5 is out, then 0.3.5's real files) keeps the build working.
 //
-// The download buttons link to the download mirror (DOWNLOAD_BASE_URL, the repository variable
-// pages.yml passes: a Cloudflare R2 bucket the Download mirror workflow copies every published
-// release to, so the files come through Cloudflare's network, also where GitHub's file host is
-// slow) for the files its manifest lists with the same size and checksum as on GitHub; every other
-// file, and every file when the variable is unset or the release is not mirrored yet, links to
-// GitHub (docs/packaging.md section 9).
+// The download buttons link to the download address (DOWNLOAD_BASE_URL, the repository variable
+// pages.yml passes: the Worker in workers/download, which fetches the file from GitHub and passes it
+// on through Cloudflare's network, for places where GitHub's file host is slow) for the files it
+// answers with the size GitHub states; every other file, and every file when the variable is unset,
+// links to GitHub (docs/packaging.md section 9). A click asks once more (Landing.astro).
 
 export const REPO = "DuskXi/SpaceKnife";
 export const REPO_URL = `https://github.com/${REPO}`;
@@ -18,7 +17,7 @@ export interface Asset {
   kind: AssetKind;
   name: string;
   size: number;
-  /** where the download buttons link: the mirror's copy, else GitHub's */
+  /** where the download buttons link: through Cloudflare, else GitHub */
   url: string;
   /** the file on GitHub */
   github: string;
@@ -108,7 +107,7 @@ async function fetchLatest(): Promise<Release> {
       assets[kind] = { kind, name: a.name, size: a.size, url: a.browser_download_url, github: a.browser_download_url, sha256: sha };
     }
     const release = { tag: rel.tag_name, version: rel.tag_name.replace(/^v/, ""), url: rel.html_url, date: rel.published_at, prerelease: rel.prerelease, assets };
-    await useMirror(release);
+    await throughCloudflare(release);
     return release;
   } catch (err) {
     console.warn(`[release] using the built-in release info (${String(err)})`);
@@ -116,14 +115,8 @@ async function fetchLatest(): Promise<Release> {
   }
 }
 
-/** The mirror's `<tag>/manifest.json`, written after the release's files (download-mirror.yml). */
-interface Manifest {
-  tag: string;
-  files: { name: string; size: number; sha256: string }[];
-}
-
-/** Points the release's files at the mirror's copies, those it has (the same size and SHA-256). */
-async function useMirror(release: Release): Promise<void> {
+/** Points the release's files at the download address, those it has as GitHub lists them. */
+async function throughCloudflare(release: Release): Promise<void> {
   const base = (process.env.DOWNLOAD_BASE_URL ?? "").trim().replace(/\/+$/, "");
   if (!base) return;
   // https, or this computer's own server for a local check
@@ -131,29 +124,25 @@ async function useMirror(release: Release): Promise<void> {
     console.warn(`[release] DOWNLOAD_BASE_URL is not an https:// URL: linking to GitHub`);
     return;
   }
-  const folder = `${base}/${encodeURIComponent(release.tag)}/`;
-  // past any copy Cloudflare keeps (the query is part of its cache key): a 404 cached before the
-  // mirror had the release would otherwise keep this build on GitHub's files
-  const build = process.env.GITHUB_RUN_ID ?? String(Date.now());
-  try {
-    const res = await fetch(`${folder}manifest.json?build=${encodeURIComponent(build)}`, { headers: { "User-Agent": "spaceknife-site" }, signal: AbortSignal.timeout(15000) });
-    if (!res.ok) throw new Error(`manifest.json: HTTP ${res.status}`);
-    const manifest = (await res.json()) as Manifest;
-    if (manifest.tag !== release.tag) throw new Error(`manifest.json is ${manifest.tag}'s`);
-    const files = new Map(manifest.files.map((f) => [f.name, f]));
-    let linked = 0;
-    for (const a of Object.values(release.assets)) {
-      const f = a && files.get(a.name);
-      if (!a || !f || f.size !== a.size || (a.sha256 && f.sha256 !== a.sha256)) continue;
-      // the query changes with the file: a file replaced under the same name is never served from
-      // a cached copy of the old one (Cloudflare's and the browser's caches key on it)
-      a.url = `${folder}${encodeURIComponent(a.name)}?v=${f.sha256.slice(0, 16)}`;
-      linked++;
-    }
-    console.log(`[release] ${linked} of ${Object.keys(release.assets).length} files of ${release.tag} from the download mirror`);
-  } catch (err) {
-    console.warn(`[release] ${release.tag} not on the download mirror yet, linking to GitHub (${String(err)})`);
-  }
+  const assets = Object.values(release.assets).filter((a) => a !== undefined);
+  const linked = await Promise.all(
+    assets.map(async (a) => {
+      // the query changes with the file: one replaced under the same name is never served from a
+      // cached copy of the old one (Cloudflare's and the browser's caches key on it)
+      const url = `${base}/${encodeURIComponent(release.tag)}/${encodeURIComponent(a.name)}${a.sha256 ? `?v=${a.sha256.slice(0, 16)}` : ""}`;
+      try {
+        const res = await fetch(url, { method: "HEAD", redirect: "manual", headers: { "User-Agent": "spaceknife-site" }, signal: AbortSignal.timeout(30000) });
+        if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+        if (Number(res.headers.get("Content-Length")) !== a.size) throw new Error(`${res.headers.get("Content-Length")} bytes, not ${a.size}`);
+        a.url = url;
+        return true;
+      } catch (err) {
+        console.warn(`[release] ${a.name}: linking to GitHub (${String(err)})`);
+        return false;
+      }
+    }),
+  );
+  console.log(`[release] ${linked.filter(Boolean).length} of ${assets.length} files of ${release.tag} through ${base}`);
 }
 
 let cached: Promise<Release> | undefined;

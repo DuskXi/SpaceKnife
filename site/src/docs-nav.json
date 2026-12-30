@@ -14,7 +14,12 @@
     {
       "id": "advanced",
       "label": { "en": "Advanced", "zh": "进阶" },
-      "items": ["shortcuts", "command-palette", "command-line", "headless", "ai-assistants", "write-a-plugin", "performance", "settings", "data-locations"]
+      "items": ["shortcuts", "command-palette", "command-line", "headless", "ai-assistants", "performance", "settings", "data-locations"]
+    },
+    {
+      "id": "plugins",
+      "label": { "en": "Plugins", "zh": "插件" },
+      "items": ["plugins", "write-a-plugin"]
     },
     {
       "id": "help",

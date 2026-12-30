@@ -175,6 +175,38 @@ pub fn hello_frame(token: &str, protocol: &str, id: u64, caps: &[String]) -> Str
     .to_string()
 }
 
+/// The events as a test gets them, in their order. A call's answer goes out before the events of the
+/// same moment (`session.rs`), so that an answer came says nothing about them, and nothing about those
+/// of the calls before; on a computer with time to spare they are there all the same.
+/// `SK_TEST_LATE_EVENTS=300` finds the tests that count on it: every event comes 300 ms later than it
+/// did, and nothing else does. The suite passes with it.
+#[allow(clippy::type_complexity)]
+fn late_events() -> (
+    mpsc::UnboundedSender<(String, Value)>,
+    mpsc::UnboundedReceiver<(String, Value)>,
+) {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let late = std::env::var("SK_TEST_LATE_EVENTS").ok();
+    let Some(late) = late.and_then(|ms| ms.parse().ok()) else {
+        return (tx, rx);
+    };
+    let (in_tx, mut in_rx) = mpsc::unbounded_channel();
+    let (out, out_rx) = mpsc::unbounded_channel();
+    // when each came, apart from handing them on: many at once are late once
+    tokio::spawn(async move {
+        while let Some(e) = rx.recv().await {
+            let _ = in_tx.send((tokio::time::Instant::now(), e));
+        }
+    });
+    tokio::spawn(async move {
+        while let Some((came, e)) = in_rx.recv().await {
+            tokio::time::sleep_until(came + Duration::from_millis(late)).await;
+            let _ = out.send(e);
+        }
+    });
+    (tx, out_rx)
+}
+
 impl Client {
     pub async fn open(url: &str) -> Client {
         Client::open_with(url, TOKEN, all_caps(), None)
@@ -226,7 +258,7 @@ impl Client {
         let hello = first["result"].clone();
         let (tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
-        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let (ev_tx, ev_rx) = late_events();
         let (bin_tx, bin_rx) = mpsc::unbounded_channel();
         let closed = Arc::new(tokio::sync::Notify::new());
         let close_code = Arc::new(Mutex::new(None));
@@ -350,25 +382,45 @@ impl Client {
         }
     }
 
-    /// The next event named `name` within `secs` (others are skipped).
+    /// The next event named `name` within `secs` (others are skipped). Another call before may have
+    /// made one, too, which is still on its way: then say which with [`Client::event_where`].
     pub async fn event(&self, name: &str, secs: f64) -> Value {
         self.event_where(name, secs, |_| true).await
     }
 
     pub async fn event_where(&self, name: &str, secs: f64, pred: impl Fn(&Value) -> bool) -> Value {
+        let mut all = self.events_until(name, secs, pred).await;
+        all.pop().unwrap().1
+    }
+
+    /// The events up to the first such one, which is the last of them: what else there was before it,
+    /// or that there was nothing.
+    pub async fn events_until(
+        &self,
+        name: &str,
+        secs: f64,
+        pred: impl Fn(&Value) -> bool,
+    ) -> Vec<(String, Value)> {
         let mut rx = self.events.lock().await;
         let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+        let mut all = Vec::new();
         loop {
             match tokio::time::timeout_at(deadline, rx.recv()).await {
-                Ok(Some((m, p))) if m == name && pred(&p) => return p,
-                Ok(Some(_)) => continue,
+                Ok(Some(e)) => {
+                    let found = e.0 == name && pred(&e.1);
+                    all.push(e);
+                    if found {
+                        return all;
+                    }
+                }
                 Ok(None) => panic!("connection closed while waiting for {name}"),
                 Err(_) => panic!("no {name} event within {secs} s"),
             }
         }
     }
 
-    /// Events received so far (drained).
+    /// Events received so far (drained). Those of the calls that were answered need not be among them
+    /// ([`late_events`]).
     pub async fn drain_events(&self) -> Vec<(String, Value)> {
         let mut rx = self.events.lock().await;
         let mut out = Vec::new();
