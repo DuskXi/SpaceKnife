@@ -718,8 +718,17 @@ const tests = {
       // 键盘先交给插件，像用户按 Tab 走到面板上：造出来的点击不带焦点（Linux 上是真的鼠标）
       if (o.shell === "electron") await (await mainPage(app)).evaluate(`document.querySelector(".plugin-place").focus()`);
       await (await clicker(app))?.click();
-      // 面板开着时键盘在主界面，插件关不掉它：用户按 Esc（Tauri 这一组用原样的程序，插件再按一次键就行）
+      // 面板开着时键盘在主界面，插件关不掉它：用户按 Esc（Windows 和 Linux 的 Tauri 上这一组用原样的程序，那里的 `probe`
+      // 特性每 1.7 秒把键盘交给插件一次，插件再按一次键就行）
       await sleep(1500);
+      if (MAC) {
+        // 等插件说过第二次（开面板以后三秒）：这时键盘在主界面，它说的不算
+        await sleep(2700);
+        const open = await (await mainPage(app)).evaluate("!!document.querySelector('.palette')");
+        if (open) fine("floats：键盘在主界面时，插件关不掉命令面板");
+        else wrong("floats：键盘在主界面，插件却关掉了命令面板");
+        execFileSync("xdotool", ["key", "Escape"]);
+      }
       if (o.shell === "electron") await (await mainPage(app)).evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
     }
     const all = await until(app, into, "floats", 25);
@@ -904,7 +913,8 @@ const tests = {
       const own = await mainPage(app);
       const ways = {
         "<link rel=preconnect>": `document.head.append(Object.assign(document.createElement("link"), { rel: "preconnect", href: "http://" + h }))`,
-        点链接: `{ const a = Object.assign(document.createElement("a"), { href: "http://" + h + "/", target: "_blank" }); document.body.append(a); a.click(); }`,
+        // （不写 target：_blank 的点击被主界面里的一段脚本截下，交给系统的浏览器。要跳走的会被拒，可 WebKit 已经先去连了）
+        点链接: `{ const a = Object.assign(document.createElement("a"), { href: "http://" + h + "/" }); document.body.append(a); a.click(); }`,
       };
       const got = [];
       for (const [way, js] of Object.entries(ways)) {
