@@ -225,6 +225,8 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
     finished = true;
     r.end();
   });
+  // （空闲 5 秒就断开的话，机器慢时会正好断在插件要接着用的那一刻：ECONNRESET，写着「连不上」）
+  server.keepAliveTimeout = 0;
   await listen(server);
   fake.port = server.address().port;
   fake.close = () => (server.closeAllConnections(), new Promise((ok) => server.close(ok)));

@@ -1038,10 +1038,10 @@ const CASES = {
     let asks = 0;
     const counted = Object.fromEntries(Object.entries(disk).map(([k, v]) => [k, { run: (a, o) => (asks++, v.run(a, o)) }]));
     let i = 0;
-    fake.answer = ({ turn }) => (turn ? { text: "好了。" } : { calls: Array.from({ length: 50 }, () => ({ name: "calc", args: { scan_id: "s1", formulas: Array.from({ length: 12 }, () => `a${++i} = size('>${i}kb in ${HOME}') + size('>${i}mb in ${HOME}')`) } })) });
+    fake.answer = ({ turn }) => (turn ? { text: "好了。" } : { calls: Array.from({ length: 80 }, () => ({ name: "calc", args: { scan_id: "s1", formulas: Array.from({ length: 12 }, () => `a${++i} = size('>${i}kb in ${HOME}') + size('>${i}mb in ${HOME}')`) } })) });
     const p = await open("claude", { tools: { ...tools(), ...counted } });
     p.ask("算一算");
-    await until(() => fake.chats().length >= 2 && !p.busy(), "答完", 25_000);
+    await until(() => fake.chats().length >= 2 && !p.busy(), "答完", 20_000);
     assert.ok(asks > 100 && asks <= 1000, `一次答复里就问了 ${asks} 次`);
   },
 
