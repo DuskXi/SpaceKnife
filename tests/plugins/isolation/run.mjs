@@ -2559,7 +2559,7 @@ async function clipboard(app, work, test) {
     await sleep(200);
   };
   return clip(app, work, test, {
-    sleep, fine, wrong, skip, keys, open: test === "clipopen",
+    sleep, fine, wrong, skip, keys, open: test === "clipopen", chromium: !GTK && !MAC,
     page: () => pluginPage(app),
     before: () => { if (MAC) had = windows(); },
     popped: async () => {

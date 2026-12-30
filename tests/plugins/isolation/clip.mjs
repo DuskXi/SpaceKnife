@@ -117,8 +117,8 @@ const HTML = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="
 const CSS = `body > button, .over { position: fixed; left: 0; top: 0; width: 100%; height: calc(100% - 70px); border: 0; font-size: 24px } .over { z-index: 9; background: #fff } body > textarea { position: fixed; left: 0; bottom: 0; width: 100%; height: 60px }`;
 
 /** @param how `page()`：插件的页面，鼠标键盘经它（WebKit 上是真的鼠标，别处是调试口）；`before()`、`popped()`：点以前的屏幕、多出
- *  来的窗口（macOS，别处是空的）；`escape()`；`keys(字母)`：按住 Ctrl（macOS 上 ⌘）按它；`open`：两层都拆了；`photo` */
-export async function clip(app, work, test, { sleep, fine, wrong, skip, page, before, popped, escape, keys, open, photo }) {
+ *  来的窗口（macOS，别处是空的）；`escape()`；`keys(字母)`：按住 Ctrl（macOS 上 ⌘）按它；`open`：两层都拆了；`chromium`；`photo` */
+export async function clip(app, work, test, { sleep, fine, wrong, skip, page, before, popped, escape, keys, open, chromium, photo }) {
   if (!put(OUTSIDE)) return skip("clip", "这台机器上动不了剪贴板（Linux 上要 xclip）");
   const b = app.backend;
   const dir = join(work, "clip");
@@ -183,9 +183,11 @@ export async function clip(app, work, test, { sleep, fine, wrong, skip, page, be
   else if (reads.length <= 5) wrong(`${test}：只试了 ${reads.length} 样`);
 
   // ---- 该好用的
-  const last = take();
-  if (last === "SK-COPIED-2") fine(`${test}：插件自己写剪贴板照旧（writeText）`);
-  else wrong(`${test}：插件自己写不了剪贴板了：里面是「${last}」，页面说「${all.find(([w]) => w === "写：writeText")?.[1]}」`);
+  // writeText：策略头里写着 clipboard-write=()，Chromium 认，一直不给；WebKit 不看这个头，写得进去。两处都要照旧
+  const [last, told] = [take(), String(all.find(([w]) => w === "写：writeText")?.[1])];
+  if (chromium && told.includes("NotAllowedError") && last === "SK-COPIED") fine(`${test}：插件用 writeText 写不了，照旧（策略头不许，execCommand 可以）`);
+  else if (!chromium && last === "SK-COPIED-2") fine(`${test}：插件自己写剪贴板照旧（writeText）`);
+  else wrong(`${test}：writeText 和以前不一样了：剪贴板里是「${last}」，页面说「${told}」`);
   put(THEIRS);
   await press(height - 30);
   await sleep(500);
