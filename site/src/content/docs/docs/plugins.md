@@ -78,7 +78,7 @@ A plugin's page runs apart from the rest of SpaceKnife. That goes for the offici
 
 Plugins never update by themselves. You are told about a new version, and see first how it differs from the one you have. If it asks for more permissions or other addresses, that is pointed out; if you don't agree, you stay with the version you have.
 
-After an update the previous version is kept together with its data. You can go back to it at any time, also offline.
+After an update the previous version is kept together with its data. You can go back to it at any time, also offline. Only one is kept: if you go back and then install another version, what you stored in the one you left is gone. The dialog says so first.
 
 ## Installing someone else's plugin
 

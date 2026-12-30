@@ -7060,6 +7060,11 @@
           },
           "type": "array"
         },
+        "previous_apart": {
+          "default": false,
+          "description": "The user went back from it: what it stored is nowhere else, and goes when this is uninstalled,\nalso with `keep_data`",
+          "type": "boolean"
+        },
         "problem": {
           "description": "Why it can't be used; \"\" when it can",
           "type": "string"
@@ -7880,6 +7885,11 @@
           "default": false,
           "description": "It was uninstalled before; only its data is still there",
           "type": "boolean"
+        },
+        "loses": {
+          "default": "",
+          "description": "The user went back from this version; its data as it was then is kept, and gone after this.\nIt can be the very version that is installed. Empty: none",
+          "type": "string"
         },
         "same_files": {
           "default": false,
