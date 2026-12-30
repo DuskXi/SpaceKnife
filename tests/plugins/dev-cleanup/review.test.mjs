@@ -4,15 +4,17 @@
 // 和 core.test.mjs 一样不能把 SK_TEST_WORK 放在系统的临时文件夹里。界面上的在 review-ui.test.mjs。
 
 import assert from "node:assert/strict";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { startTools } from "./tools.mjs";
 import { cloudIn, workFolder, writer } from "./tree.mjs";
 
+const PLUGIN = join(import.meta.dirname, "../../../plugins/spaceknife.dev-cleanup");
 const WEB = "../../../plugins/spaceknife.dev-cleanup/web";
 const { look } = await import(`${WEB}/core/look.js`);
+const { CACHES } = await import(`${WEB}/core/caches.js`);
 const { KINDS } = await import(`${WEB}/core/kinds.js`);
 const { choose, isIdle, NO_FILTER, DAY } = await import(`${WEB}/core/choose.js`);
 const { listAsCsv } = await import(`${WEB}/core/csv.js`);
@@ -534,4 +536,16 @@ test("DC-58 CSV：用分号当分隔符的地区，名字里的分号会把后�
     assert.ok(cells.length > 1, "对照：分号还在");
     assert.ok(!cells.some((c) => /^\s*[=+\-@＝＋－＠]/.test(c)), `${name} 拆成了 ${JSON.stringify(cells.slice(0, 3))}`);
   }
+});
+
+// -------------------------------------------------------------------- README（打进包里，签了名就改不了）
+
+test("DC-73 README 里说会写出清理命令的缓存，真的有命令；种类数和代码一样；两种语言说的是同一些", { skip: !existsSync(join(PLUGIN, "README.md")) && "还没有 README" }, () => {
+  const [en, zh] = ["README.md", "README.zh-CN.md"].map((n) => readFileSync(join(PLUGIN, n), "utf8"));
+  const named = [en.match(/caches that projects share \(([^)]+)\)/)?.[1], zh.match(/共用的缓存（([^）]+)）/)?.[1]].map((s) => s.replace(/[…等]/g, "").split(/[,、]/).map((x) => x.trim()).filter(Boolean));
+  assert.deepEqual(...named);
+  // 稳定版的 cargo 没有清理下载缓存的命令，caches.js 里也写着没有
+  const none = named[0].filter((n) => CACHES.filter((c) => c.title.toLowerCase().startsWith(n.toLowerCase())).every((c) => !c.commands.length));
+  assert.deepEqual(none, [], "这几个没有自己的清理命令");
+  assert.deepEqual([en.match(/: (\d+) kinds/)?.[1], zh.match(/等 (\d+) 种/)?.[1]].map(Number), [KINDS.length, KINDS.length]);
 });
