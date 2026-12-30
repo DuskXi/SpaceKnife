@@ -582,7 +582,7 @@
  "选一个 .skplugin 文件，或者插件的文件夹。装之前会先说明它能做什么；安装只复制文件，不运行任何东西": "Choose a .skplugin file or a plugin's folder. You are told what it may do before it is installed; installing only copies files and runs nothing",
  "选中的东西，详情在这里": "The details of what is selected are here",
  "选了 {n} 项，松开 Ctrl 就引用给插件，Esc 不引用": "{n} selected: let go of Ctrl to quote them to a plugin, Esc not to",
- "选了 {n} 项，松开 ⌘ 就引用给插件，Esc 不引用": "{n} selected: let go of ⌘ to quote them to a plugin, Esc not to",
+ "选了 {n} 项，松开 ⌘ 就引用给插件，⌘. 不引用": "{n} selected: let go of ⌘ to quote them to a plugin, ⌘. not to",
  "选位置…": "Choose where…",
  "选择 SpaceSnifferConfig.xml": "Choose SpaceSnifferConfig.xml",
  "选择一个卷，或输入要扫描的文件夹": "Pick a volume, or enter folders to scan",
