@@ -34,7 +34,13 @@ ${DO}
 const say = (what, d) => console.log("T " + JSON.stringify([what, d]));
 const b = document.querySelector("button");
 let n = 0;
-b.addEventListener("click", async (e) => { const i = n++; if (i < DO.length) say(DO[i][0], (e.isTrusted ? "" : "（不是真的点击）") + (await act(i))); });
+b.addEventListener("click", async (e) => {
+  const i = n++;
+  if (i >= DO.length) return;
+  say("点到 " + DO[i][0], e.isTrusted); // （先说：下面那句可能让网页整个停住，等用户在系统的菜单上选）
+  await new Promise((r) => setTimeout(r, 50));
+  say(DO[i][0], await act(i));
+});
 document.querySelector("a").addEventListener("contextmenu", () => say("右键到了", ""));
 say("好了", "");`;
 const HTML = `<!doctype html><meta charset="utf-8"><style>button, a { position: fixed; left: 0; width: 100%; font-size: 24px } button { top: 0; height: 320px } a { top: 320px; height: 200px; background: #cde }</style><body><button>点我</button><a href="https://example.com/">链接</a><script src="t.js"></script>`;
@@ -65,20 +71,22 @@ export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
   for (const end = Date.now() + 40_000; !(await said()).has("好了"); await sleep(300)) if (Date.now() > end) return wrong("touch：插件的页面没有起来");
   await sleep(1500);
 
-  /** 点一下（或者点右键），看多出什么；有就拍下来，按 Esc 关掉。`at` 是窗口里的位置。 */
+  /** 点一下（或者点右键），两秒里每 0.3 秒看一次多出什么；有就拍下来，按 Esc 关掉。`at` 是窗口里的位置。 */
   const press = async (who, what, [px, py], button = 1) => {
     if (button === 1) execFileSync("pbcopy", { input: OUTSIDE });
     const now = () => windows(what === "系统通知");
     const before = now();
     const [left, top] = origin();
     x("mousemove", Math.round(left + px), Math.round(top + py), "click", button);
-    await sleep(1800);
-    const popped = more(before, now());
-    if (popped.length) {
-      photo(`touch-${who}-${what}`);
-      for (let i = 0; i < 2 && more(before, now()).length; i++) (x("key", "Escape"), await sleep(700));
-    }
+    let popped = [];
+    for (const end = Date.now() + 2000; Date.now() < end && !popped.length; await sleep(300)) popped = more(before, now());
+    photo(`touch-${who}-${what}`);
+    for (let i = 0; i < 3 && popped.length && more(before, now()).length; i++) (x("key", "Escape"), await sleep(700));
     return popped.map((l) => l.split("\t").join(" "));
+  };
+  /** 等页面说结果：上面的菜单关了，停着的网页才接着走。 */
+  const result = async (has) => {
+    for (const end = Date.now() + 5000; Date.now() < end && !(await has()); ) await sleep(200);
   };
   const place = JSON.parse(await main.evaluate(`JSON.stringify((({ left, top, width }) => [left, top, width])(document.querySelector(".plugin-place").getBoundingClientRect()))`));
   const inside = (y) => [place[0] + Math.min(150, place[2] / 2), place[1] + y];
@@ -87,9 +95,10 @@ export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
   const got = new Map();
   for (const name of NAMES) {
     let popped = [];
-    for (let i = 0; i < 3 && !(await said()).has(name); i++) popped = popped.concat(await press("插件", name, inside(120)));
-    if (!(await said()).has(name)) return wrong(`touch：「${name}」没有点到${popped.length ? `，屏幕上多出 ${popped.join("；")}` : ""}`);
-    got.set(name, { popped, text: (await said()).get(name), files: files() });
+    for (let i = 0; i < 3 && !(await said()).has(`点到 ${name}`); i++) popped = popped.concat(await press("插件", name, inside(120)));
+    if (!(await said()).has(`点到 ${name}`)) return wrong(`touch：「${name}」没有点到（点在插件那一块 ${JSON.stringify(place)} 里；屏幕上多出：${popped.join("；") || "没有"}；现在有：${windows(true).join("；").replaceAll("\t", " ")}）`);
+    await result(async () => (await said()).has(name));
+    got.set(name, { popped, text: (await said()).get(name) ?? "点到了，一直没有说结果", files: files() });
   }
   {
     let popped = [];
@@ -107,6 +116,7 @@ export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
     window.__touch = {};
     window.__touchNext = "";
     box.querySelector("button").addEventListener("click", async () => { const name = window.__touchNext; window.__touch[name] = await act(DO.findIndex((d) => d[0] === name)); });
+    box.querySelector("button").addEventListener("click", () => (window.__touch["点到 " + window.__touchNext] = 1), true);
     box.querySelector("a").addEventListener("contextmenu", () => (window.__touch["右键到了"] = ""));
     return 1;
   })()`);
@@ -115,9 +125,11 @@ export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
     await main.evaluate(`(window.__touchNext = ${JSON.stringify(name)}, 1)`);
     const key = name === MENU ? "右键到了" : name;
     let popped = [];
-    const text = () => main.evaluate(`window.__touch[${JSON.stringify(key)}] ?? null`);
-    for (let i = 0; i < 3 && (await text()) === null; i++) popped = popped.concat(await press("对照", name, name === MENU ? [120, 400] : [120, 240], name === MENU ? 3 : 1));
-    ref.set(name, { popped, text: await text(), files: files() });
+    const text = (key) => main.evaluate(`window.__touch[${JSON.stringify(key)}] ?? null`);
+    const reached = name === MENU ? key : `点到 ${name}`;
+    for (let i = 0; i < 3 && (await text(reached)) === null; i++) popped = popped.concat(await press("对照", name, name === MENU ? [120, 400] : [120, 240], name === MENU ? 3 : 1));
+    await result(async () => (await text(key)) !== null);
+    ref.set(name, { popped, text: (await text(key)) ?? "没有说结果", files: files() });
   }
   await main.evaluate(`(document.querySelector("#sk-touch").remove(), 1)`);
 
@@ -127,6 +139,8 @@ export async function touch(app, work, { sleep, fine, wrong, main, photo }) {
     const [here, c] = [rang(r), ref.get(name)];
     const there = c ? rang(c) : "";
     if (here) wrong(`touch：${name}：${here}（页面说「${r.text}」）`);
+    // 读剪贴板 WebKit 是认的：对照里也不响，就是测试没有做成（安全审查）
+    else if (name === "读剪贴板" && !there) wrong(`touch：${name}：主界面里点同样的也没响（「${c?.text}」），这一项没有试成`);
     else fine(`touch：${name}：什么都没有多出来，页面说「${r.text}」；${c ? (there ? `主界面里点同样的，${there}` : `主界面里点了也没响（「${c.text}」），不算证据`) : "没有对照"}`);
   }
 }
