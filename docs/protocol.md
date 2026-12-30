@@ -235,7 +235,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `branch` | `<u1` | 顶层分支的色板槽位（分支配色）：0 中性，1–8 为槽位，深浅档取 min(depth, 4)。后端按缩放根下第 1 层的 key 记住槽位，子孙沿用祖先的槽位；第 1 层的聚合块、可用空间、未知空间为 0。这一列总是发送 |
 | `name_len` | `<u4` | 本行名称在 `names` blob 中的字节数（0 表示不画文字） |
 | `top` `mid` `detail` | `<u1` | 占得最多的一类，粗、中、细三级各一个：`classes.tree` 对应列表里的下标，255 是没有。文件就是它自己的类别（[class-tree-and-places.md](class-tree-and-places.md) 第 4 节） |
-| `top_share` `mid_share` `detail_share` | `<u1` | 那一类占本行的百分之几（1–100，0 是没有） |
+| `top_share` `mid_share` `detail_share` | `<u1` | 那一类占本行的百分之几（1–100，0 是没有）。没有画出来的（隐藏的文件夹、关掉的回收站）不算在内 |
 | `place` | `<u2` | 本行是哪个认得的地方里的文件夹：`FrameInfo.known` 的下标加 1，0 是没有 |
 | `place_part` | `<u1` | 1 起头那一层，2 最里一层（可以同时是），0 中间的 |
 | `delta` | `<i8` | 只在对比视图里有：占用的净变化 |

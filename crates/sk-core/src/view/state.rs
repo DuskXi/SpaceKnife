@@ -1040,7 +1040,7 @@ impl View {
         );
         frame.draw.visual = vis.id.clone();
         self.annotate(&nodes, &mut frame, res.as_deref(), sizes);
-        self.classify(&nodes, &mut frame, res.as_deref().filter(|_| hide));
+        self.classify(&nodes, &mut frame, res.as_deref().filter(|_| hide), &out);
         if self.scanning {
             let (rows, root) = self.scanning_rows(&nodes, &frame.draw);
             for r in rows {
@@ -1359,14 +1359,20 @@ impl View {
 
     /// The class of every row on each level, and the known places drawn. `res`: only what it
     /// matches is in the picture.
-    fn classify(&self, nodes: &Nodes, frame: &mut Frame, res: Option<&FilterResult>) {
+    fn classify(
+        &self,
+        nodes: &Nodes,
+        frame: &mut Frame,
+        res: Option<&FilterResult>,
+        taken: &[NodeId],
+    ) {
         let classes = self.ctx.basis.classes(nodes);
         let cache = if res.is_some() {
             &self.matched_kinds
         } else {
             &self.ctx.kinds
         };
-        cache.columns(nodes, &classes, &frame.draw, res, &mut frame.kinds);
+        cache.columns(nodes, &classes, &frame.draw, res, taken, &mut frame.kinds);
         frame.class_tree = classes.kinds.tree.version;
         let n = frame.draw.len();
         frame.place.clear();

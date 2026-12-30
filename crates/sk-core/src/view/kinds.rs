@@ -110,12 +110,13 @@ fn weigh(nodes: &Nodes, id: NodeId, res: Option<&FilterResult>) -> i64 {
     nodes.alloc(id).max(0)
 }
 
-/// Adds what is below `from` (files themselves) to a tally.
+/// Adds what is below `from` (files themselves) to a tally, without the folders `taken` (sorted).
 fn walk(
     nodes: &Nodes,
     classes: &Classes,
     from: &[NodeId],
     res: Option<&FilterResult>,
+    taken: &[NodeId],
     t: &mut Tally,
 ) {
     let stop = crate::aside::here();
@@ -123,6 +124,9 @@ fn walk(
     let mut seen = 0usize;
     let mut one = |id: NodeId, todo: &mut Vec<(NodeId, NodeId)>| {
         if nodes.is_dir(id) {
+            if taken.binary_search(&id).is_ok() {
+                return;
+            }
             let (a, b) = nodes.child_range(id);
             if b > a {
                 todo.push((a, b));
@@ -186,7 +190,7 @@ impl KindCache {
             };
             known.unwrap_or_else(|| {
                 let mut t = Tally::new();
-                walk(nodes, classes, &[node], None, &mut t);
+                walk(nodes, classes, &[node], None, &[], &mut t);
                 let m = t.most(classes);
                 self.keep(of, [(node, key.0, key.1, m)]);
                 m
@@ -221,16 +225,28 @@ impl KindCache {
         }
     }
 
-    /// Fills the columns of a frame. `res`: only what a filter matches is drawn.
+    /// Fills the columns of a frame. `res`: only what a filter matches is drawn; `taken`: the
+    /// subtrees that aren't (hidden folders, the recycle bins), sorted, none inside another.
     pub fn columns(
         &self,
         nodes: &Nodes,
         classes: &Classes,
         draw: &DrawList,
         res: Option<&FilterResult>,
+        taken: &[NodeId],
         out: &mut KindColumns,
     ) {
         out.resize(draw.len());
+        // a folder with some of it taken out has another answer than as a whole: which is part of
+        // what the answer is kept by
+        let mut less: HashMap<NodeId, i64> = HashMap::new();
+        for &id in taken {
+            let mark = (i64::from(id) + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15_u64 as i64);
+            for a in nodes.ancestors(id) {
+                *less.entry(a).or_default() ^= mark;
+            }
+        }
+        let less = |id: NodeId| less.get(&id).copied().unwrap_or(0);
         let salt = res.map_or(0, |r| std::ptr::from_ref(r) as u64 ^ (r.n as u64) << 48);
         let of = (classes.kinds.tree.version, salt);
         // (row, key, size, files) not known yet
@@ -247,7 +263,9 @@ impl KindCache {
                         out.set(i, of_file(classes, d));
                         continue;
                     }
-                    kind::COLLAPSED => files_in(nodes, classes, node as NodeId),
+                    kind::COLLAPSED => {
+                        files_in(nodes, classes, node as NodeId) ^ less(node as NodeId)
+                    }
                     kind::SMALL | kind::MORE => i64::from(draw.count[i]),
                     _ => continue,
                 };
@@ -266,8 +284,15 @@ impl KindCache {
         let answer = |&(i, key, ..): &(usize, u32, i64, i64)| {
             let mut t = Tally::new();
             match draw.members.get(&key) {
-                Some(m) => walk(nodes, classes, m, res, &mut t),
-                None => walk(nodes, classes, &[draw.node[i] as NodeId], res, &mut t),
+                Some(m) => walk(nodes, classes, m, res, taken, &mut t),
+                None => walk(
+                    nodes,
+                    classes,
+                    &[draw.node[i] as NodeId],
+                    res,
+                    taken,
+                    &mut t,
+                ),
             }
             t.most(classes)
         };

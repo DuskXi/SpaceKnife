@@ -1987,6 +1987,51 @@ fn hidden_folders_are_taken_out_of_the_picture() {
     assert_eq!(v.hidden_folder_count(), 0);
 }
 
+/// What a closed folder is mostly of is said of what is drawn of it: its colour is no hidden
+/// folder's.
+#[test]
+fn a_closed_folder_is_not_what_is_hidden_in_it() {
+    let s = dir([(
+        "Users",
+        dir([
+            // of one size and as many files: only which of them is out tells the two apart
+            ("Films", dir([("a.mp4", S::F(400 * MB))])),
+            ("Tools", dir([("b.exe", S::F(400 * MB))])),
+            ("note.txt", S::F(MB)),
+        ]),
+    )]);
+    let mut v = volume_view(900 * MB, &s, None);
+    v.detail = 1;
+    let class = |v: &View, path: &str| {
+        let r = v.store().read();
+        let classes = Basis::for_scan().classes(&r);
+        let detail = classes.detail_of(&r, find(&r, path));
+        (classes.kinds.tree.top_of(detail) as u8, detail)
+    };
+    let (film, tool) = (
+        class(&v, "Users/Films/a.mp4"),
+        class(&v, "Users/Tools/b.exe"),
+    );
+    assert_ne!(film.0, tool.0);
+    let mostly = |v: &mut View, hidden: &[&str]| {
+        let paths = hidden.iter().map(|p| path_of(v, p)).collect();
+        v.set_hidden_folders(paths);
+        v.render();
+        let i = row_of(v, "Users");
+        let f = v.last.as_ref().unwrap();
+        assert_eq!(f.draw.kind[i], kind::COLLAPSED);
+        let k = &f.kinds;
+        ((k.top[i], k.detail[i]), k.top_share[i])
+    };
+    assert_eq!(mostly(&mut v, &[]).1, 50);
+    assert_eq!(mostly(&mut v, &["Users/Films"]), (tool, 99));
+    assert_eq!(mostly(&mut v, &["Users/Tools"]), (film, 99));
+    assert_eq!(mostly(&mut v, &["Users/Films", "Users/Tools"]).1, 100);
+    // shown again: as a whole
+    v.hide_folders = false;
+    assert_eq!(mostly(&mut v, &["Users/Films"]).1, 50);
+}
+
 #[test]
 fn a_folder_of_the_picture_goes_in_and_out_of_the_hidden_list() {
     use sk_core::view::FolderHide;
