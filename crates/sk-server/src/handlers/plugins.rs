@@ -552,7 +552,7 @@ fn catalog(server: &Arc<Server>, installed: &[Installed]) -> PluginCatalog {
     let tryout = out.local_catalog().and_then(|l| l.folder.as_ref());
     PluginCatalog {
         offers,
-        no_keys: !s.on(),
+        nowhere: server.plugin_host.fetching.nowhere(),
         tryout: tryout.map_or_else(String::new, |f| f.display().to_string()),
         catalog_at,
         advisories_at,

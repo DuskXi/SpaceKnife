@@ -241,7 +241,7 @@ async fn when_it_is_asked_for() {
             &k["due"],
             &k["advisories_at"],
             &k["catalog_at"],
-            &k["no_keys"]
+            &k["nowhere"]
         ),
         (&json!(true), &json!(0), &json!(0), &json!(false))
     );
@@ -342,6 +342,64 @@ async fn when_it_is_asked_for() {
     )
     .await;
     c.ok("plugin.uninstall", json!({"id": ID})).await;
+    srv.shutdown();
+}
+
+/// Before anything was ever published: that is no mistake, and isn't asked again and again.
+#[tokio::test]
+async fn before_there_is_any() {
+    let _g = LOCK.lock().await;
+    let shop = Shop::new().await;
+    let (srv, c) = start(&shop).await;
+    let none = [vec![], Vec::<String>::new()];
+    assert_eq!(shop.log(), none, "nothing at the start");
+    let state = async |force: bool| {
+        let l = c.ok("plugin.catalog", json!({"force": force})).await;
+        let k = &l["catalog"];
+        let offers = k["offers"].as_array().unwrap();
+        let version = offers.iter().find(|o| o["id"] == ID);
+        assert_eq!((&k["old"], &k["due"]), (&json!(false), &json!(false)));
+        (
+            k["nowhere"].as_bool().unwrap(),
+            k["problem"].as_str().unwrap().to_owned(),
+            version.map(|o| o["version"].as_str().unwrap().to_owned()),
+        )
+    };
+    let (nowhere, problem, _) = state(false).await;
+    assert!(nowhere && problem.is_empty(), "{problem}");
+    let both = ["advisories.json", "v1/official.json"];
+    assert_eq!(shop.log(), [both, both]);
+    assert!(state(false).await.0);
+    assert_eq!(shop.log(), none, "not again at once");
+    // one of the places doesn't say: then nobody knows
+    for file in both {
+        *shop.places[1].s.silent.lock() = Some(file.to_owned());
+        let (nowhere, problem, _) = state(true).await;
+        assert!(!nowhere && !problem.is_empty(), "{file}");
+    }
+    *shop.places[1].s.silent.lock() = None;
+    assert!(state(true).await.0);
+    // the catalog is there, in one place at least, and only the advisories are gone
+    shop.catalog(Paper::Official, 1, ID, &["1.0.0"]);
+    for p in &shop.places {
+        let (nowhere, problem, version) = state(true).await;
+        assert!(!nowhere && problem.contains("没有风险提示"), "{problem}");
+        assert_eq!(version, None, "it isn't used");
+        p.s.files.lock().clear();
+    }
+    assert!(state(true).await.0);
+
+    shop.say(1, json!([]));
+    shop.catalog(Paper::Official, 1, ID, &["1.0.0"]);
+    let there = (false, String::new(), Some("1.0.0".to_owned()));
+    assert_eq!(state(true).await, there);
+    // gone from everywhere: there was something, so this is one
+    for p in &shop.places {
+        p.s.files.lock().clear();
+    }
+    let (nowhere, problem, version) = state(true).await;
+    assert!(!nowhere && !problem.is_empty());
+    assert_eq!(version, there.2);
     srv.shutdown();
 }
 

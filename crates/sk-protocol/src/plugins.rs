@@ -413,8 +413,8 @@ pub struct PluginOffer {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginCatalog {
     pub offers: Vec<PluginOffer>,
-    /// This program can't check what is signed: nothing is fetched, and nothing installed from here
-    pub no_keys: bool,
+    /// Every place says that it has none, and none was ever fetched
+    pub nowhere: bool,
     /// For trying out only: the folder the catalog comes from, which anybody could have signed
     pub tryout: String,
     /// When the official plugins' catalog was last fetched, Unix seconds; 0: never

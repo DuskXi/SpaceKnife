@@ -146,7 +146,9 @@ fn paper_of(name: &str, file: &Path, text: bool) -> Result<serde_json::Value, St
         (text, false)
     } else {
         let keys = crate::plugins::tryout::KEYS;
-        let keys = keys.of(paper).ok_or("this program has no keys yet")?;
+        let keys = keys
+            .of(paper)
+            .ok_or("this program has no key for that yet")?;
         let o = open(paper, &bytes, keys)?;
         (o.text, o.spare)
     };

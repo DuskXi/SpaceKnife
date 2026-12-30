@@ -2,6 +2,7 @@
 // workflow and the program mean the same places and the same key.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
@@ -76,19 +77,57 @@ test("an outage is not taken for nothing", async () => {
   await assert.rejects(get([404, 200], true), /not the first time/);
 });
 
+/** Whether 32 bytes are a point of Ed25519's curve, in the part that keys are in (RFC 8032, 5.1.3). */
+function goodPoint(raw) {
+  const p = 2n ** 255n - 19n;
+  const mod = (a) => ((a % p) + p) % p;
+  const pow = (b, e) => {
+    let r = 1n;
+    for (b = mod(b); e; e >>= 1n, b = mod(b * b)) if (e & 1n) r = mod(r * b);
+    return r;
+  };
+  const d = mod(-121665n * pow(121666n, p - 2n));
+  const all = BigInt(`0x${Buffer.from(raw).reverse().toString("hex")}`);
+  const y = all & (2n ** 255n - 1n);
+  const xx = mod((y * y - 1n) * pow(d * y * y + 1n, p - 2n));
+  let x = pow(xx, (p + 3n) / 8n);
+  if (mod(x * x) !== xx) x = mod(x * pow(2n, (p - 1n) / 4n));
+  if (y >= p || mod(x * x) !== xx) return false;
+  if ((x & 1n) !== all >> 255n) x = mod(-x);
+  const add = ([a, b], [c, e]) => {
+    const k = mod(d * a * c * b * e);
+    return [mod((a * e + b * c) * pow(1n + k, p - 2n)), mod((b * e + a * c) * pow(1n - k, p - 2n))];
+  };
+  let [sum, point] = [[0n, 1n], [x, y]];
+  for (let n = 2n ** 252n + 27742317777372353535851937790883648493n; n; n >>= 1n, point = add(point, point)) if (n & 1n) sum = add(sum, point);
+  return y !== 1n && sum[0] === 0n && sum[1] === 1n;
+}
+
+test("a key is told from 32 bytes that are none", () => {
+  const { publicKey } = generateKeyPairSync("ed25519");
+  assert.ok(goodPoint(publicKey.export({ format: "der", type: "spki" }).subarray(12)));
+  for (const y of [0, 1, 2]) assert.ok(!goodPoint(Buffer.from([y, ...Array(31).fill(0)])), String(y)); // of order 4, of order 1, none
+});
+
 test("the workflow and the program mean the same places and the same key", () => {
   const flow = read(".github/workflows/plugins.yml");
   const shelf = read("crates/sk-server/src/plugins/shelf.rs");
   for (const place of PLACES) assert.ok(shelf.includes(`"${place}"`), place);
   assert.equal(/^ {2}PLACES: (.*)$/m.exec(flow)[1], PLACES.join(" "));
   const signed = read("crates/sk-core/src/plugins/signed.rs");
-  const ours = signed.slice(signed.indexOf("pub const OURS"));
+  const keysOf = (text) => [...text.matchAll(/name: "([^"]+)",\s*public: \[([^\]]+)\]/g)].map(([, name, all]) => [name, Buffer.from(all.split(",").map((x) => x.trim()).filter(Boolean).map(Number))]);
+  const from = signed.slice(signed.indexOf("pub const OURS"));
+  const ours = keysOf(from.slice(0, from.indexOf("};")));
   const key = /^ {2}PUBLIC_KEY: "(.*)"$/m.exec(flow)[1];
-  const numbers = /official: Some\(Pair \{\s*used: Key \{\s*name: "([^"]+)",\s*public: \[([^\]]+)\]/.exec(ours.slice(0, ours.indexOf("};")));
-  if (!numbers) return assert.equal(key, "", "the program has no official key yet");
-  assert.equal(/^ {2}KEY_NAME: (.*)$/m.exec(flow)[1], numbers[1]);
-  const raw = Buffer.from(numbers[2].split(",").map((x) => x.trim()).filter(Boolean).map(Number));
-  assert.equal(key, Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), raw]).toString("base64"));
+  assert.deepEqual(ours.map(([name]) => name), ["official-1", "official-2"]);
+  assert.match(from, /^[^;]*official: Some\(Pair \{\s*used: Key \{\s*name: "official-1"[^;]*spare: Key \{\s*name: "official-2"[^;]*listed: None,\s*\};/);
+  assert.equal(/^ {2}KEY_NAME: (.*)$/m.exec(flow)[1], ours[0][0]);
+  assert.equal(key, Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), ours[0][1]]).toString("base64"));
+  // four keys, and nobody can make up the private half of ours: those of the try-out are everybody's
+  const everybodys = keysOf(read("crates/sk-server/src/plugins/tryout.rs"));
+  assert.equal(everybodys.length, 2);
+  assert.equal(new Set([...ours, ...everybodys].map(([, raw]) => raw.toString("hex"))).size, 4);
+  for (const [name, raw] of ours) assert.ok(raw.length === 32 && goodPoint(raw), name);
 });
 
 test("the workflow keeps what it is meant to keep apart", () => {

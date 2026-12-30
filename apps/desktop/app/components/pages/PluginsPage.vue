@@ -152,7 +152,7 @@ watch(catalog, (c) => {
 const advisoriesText = computed(() => {
   const c = catalog.value;
   if (!c) return "";
-  const out = [c.advisories_at ? t("{ago}取到的，是 {date} 的那一份。", { ago: fmtAgo(c.advisories_at), date: c.advisories_made.slice(0, 10) }) : t("还没有取到过。")];
+  const out = [c.advisories_at ? t("{ago}取到的，是 {date} 的那一份。", { ago: fmtAgo(c.advisories_at), date: c.advisories_made.slice(0, 10) }) : c.nowhere ? t("两处都没有找到。") : t("还没有取到过。")];
   if (!updateCheck.value) out.push(t("「检查更新」关着，不会自己去取。"));
   return out.join("");
 });
@@ -291,7 +291,7 @@ const newerOf = (o: PluginOffer): string => (o.installed && mine(o)?.update?.ver
 const stateOf = computed(() => {
   const c = catalog.value;
   if (!c || checking.value) return "";
-  if (c.no_keys) return t("这个版本还不能核对官方插件，所以不能从这里装。下面是它知道的名单");
+  if (c.nowhere) return t("两处都没有找到官方插件的名单。下面是这份程序自带的，取到以后才能装");
   if (list.value?.no_code && offers.value.official.some((o) => o.code)) return list.value.no_code;
   if (c.problem) return t("没有取到：{why}", { why: c.problem });
   if (!c.catalog_at) return updateCheck.value ? t("还没有取到。下面是这份程序自带的名单，取到以后才能装") : t("「检查更新」关着，不会自己去取。下面是这份程序自带的名单，点「现在取」以后才能装");
@@ -301,7 +301,7 @@ const stateOf = computed(() => {
 
 /** What this computer lacks to keep a plugin's page in; "" for nothing. */
 const less = computed(() => (list.value?.no_sandbox ? t("系统的沙箱在这里用不了。插件的页面仍然碰不到网络和你的文件，少的是网页组件自己有漏洞时的最后一层。用不用带代码的插件由你决定") : ""));
-const sideKeys = computed(() => !!list.value?.keys || !!less.value || !!list.value?.no_code || !!(catalog.value && !catalog.value.no_keys));
+const sideKeys = computed(() => !!list.value?.keys || !!less.value || !!list.value?.no_code || !!catalog.value);
 const seesPaths = (p: PluginInfo) => p.permissions.some((x) => x.shows);
 const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), changed: t("改了") }) as Record<string, string>)[c] ?? c;
 </script>
@@ -312,7 +312,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
       <h2>{{ t("官方插件") }}</h2>
       <span v-if="checking" class="muted small" role="status">{{ t("正在取…") }}</span>
       <span v-else-if="catalog.catalog_at" class="muted small">{{ t("{ago}取到的", { ago: fmtAgo(catalog.catalog_at) }) }}</span>
-      <button v-if="!catalog.no_keys" class="ghost small" :disabled="busy || checking" @click="fetchCatalog(true)">{{ catalog.catalog_at ? t("重新取") : t("现在取") }}</button>
+      <button class="ghost small" :disabled="busy || checking" @click="fetchCatalog(true)">{{ catalog.catalog_at ? t("重新取") : t("现在取") }}</button>
     </div>
     <div v-if="catalog.tryout" class="settings-banner warn">{{ t("试用版：官方插件来自 {folder}，用的是谁都有的测试钥匙，只用来试装", { folder: catalog.tryout }) }}</div>
     <p v-if="stateOf" class="plugins-state small" role="status">{{ stateOf }}</p>
@@ -528,7 +528,7 @@ const changeText = (c: string) => (({ added: t("多了"), removed: t("少了"), 
           <h2>{{ t("密钥和风险提示") }}</h2>
         </div>
         <div class="set-card">
-          <SetRow v-if="catalog && !catalog.no_keys" :name="t('风险提示')" :desc="t('SpaceKnife 知道哪个插件有问题，会在它旁边写明原因和建议。程序不会替你停用它，用不用由你决定。{state}', { state: advisoriesText })">
+          <SetRow v-if="catalog" :name="t('风险提示')" :desc="t('SpaceKnife 知道哪个插件有问题，会在它旁边写明原因和建议。程序不会替你停用它，用不用由你决定。{state}', { state: advisoriesText })">
             <span v-if="catalog.old" class="set-error">{{ t("超过 14 天没有取到新的，可能漏掉了什么") }}</span>
             <button class="ghost small" :disabled="busy || checking" @click="fetchCatalog(true)">{{ checking ? t("正在取…") : t("现在核对") }}</button>
           </SetRow>

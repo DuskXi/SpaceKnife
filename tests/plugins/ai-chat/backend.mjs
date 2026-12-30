@@ -49,7 +49,7 @@ export async function openBackend({ cli, work, claude, permissions }) {
   writeFileSync(toml, readFileSync(toml, "utf8").replace('id = "spaceknife.ai-chat"', `id = "${ID}"`).replace('author = "SpaceKnife"', 'author = "Lenny"').replace('host = ">=0.3.8"', 'host = ">=0.3.7"').replace(/^(url|optional) = .*\n/gm, ""));
   const seen = await call("plugin.inspect", { path: dir });
   if (seen.problems.length) throw new Error(seen.problems.join("；"));
-  await call("settings.update", { values: { "plugins.enabled": true } });
+  await call("settings.update", { values: { "plugins.enabled": true, "general.update_check": false } });
   await call("plugin.install", { preview_id: seen.preview_id, permissions: Object.fromEntries(permissions.map((p) => [p, true])), hide_home: true });
   await call("plugin.endpoint", { id: ID, endpoint: "claude", url: claude });
   // 没填密钥插件就不发；真的密钥由转发口换上

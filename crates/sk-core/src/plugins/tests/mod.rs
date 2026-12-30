@@ -19,11 +19,11 @@ fn key_of(p: &Plugins, id: &str) -> Option<String> {
     p.vault.in_the_file(&format!("{id}/key#"))
 }
 
-/// Without keys, as the program is now.
+/// Without keys: nothing is known from elsewhere.
 fn no_shelf(tmp: &Path) -> Shelf {
     let notes = tmp.join("config").join("plugin-catalog.json");
     let dir = tmp.join("data").join("plugin-catalog");
-    Shelf::new(signed::Keys::OURS, notes, dir, false)
+    Shelf::new(signed::Keys::default(), notes, dir, false)
 }
 
 fn plugins(tmp: &Path, version: &str) -> Plugins {

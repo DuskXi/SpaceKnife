@@ -69,10 +69,26 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// The keys built into the program. There are none yet: the repository's owner makes them, and
-    /// until then the program asks for none of the files and shows nothing about them.
+    /// The keys built into the program. The repository's owner made them and has the private halves; the
+    /// first is also in `.github/workflows/plugins.yml` (tools/tests/plugin_catalog.test.mjs). There
+    /// are none for listed plugins yet: their catalog isn't asked for.
     pub const OURS: Keys = Keys {
-        official: None,
+        official: Some(Pair {
+            used: Key {
+                name: "official-1",
+                public: [
+                    232, 195, 181, 202, 70, 115, 175, 215, 233, 109, 79, 245, 90, 227, 183, 158,
+                    15, 111, 92, 209, 18, 148, 249, 137, 106, 143, 61, 161, 196, 57, 138, 81,
+                ],
+            },
+            spare: Key {
+                name: "official-2",
+                public: [
+                    74, 253, 54, 181, 234, 26, 226, 216, 22, 31, 154, 108, 168, 215, 52, 244, 17,
+                    72, 64, 120, 100, 87, 24, 173, 83, 52, 28, 199, 157, 33, 78, 44,
+                ],
+            },
+        }),
         listed: None,
     };
 

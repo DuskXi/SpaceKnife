@@ -144,7 +144,7 @@ token 是这次启动生成的，放在打印出的链接的片段里（`#token=
 | `plugin.list` | 装着的插件（[plugins.md](plugins.md)）：名字、版本、来源、能不能用和原因、变过的文件、权限、按权限生成的说明；总开关；这里不能运行带代码的插件时的原因 |
 | `plugin.inspect` / `plugin.install` | 查看一个插件（`path`：文件夹或 `.skplugin`；`id`：装着的、文件变过的那个；`repository`：仓库的 `https://` 地址，可以带 `#文件夹`；`catalog`：官方或收录目录里的 id；后两种 `version` 空是最新的能用的），不安装。从仓库取要联网，可能很久，可以用 `$/cancel` 停下；答复里另有 `versions`（有哪些版本）和 `skipped`（跳过了哪些、为什么）；`replaces` 说明会换掉哪一个，`changes` 是和它的不同，`more` 的是多要的；安装看过的那一份（`preview_id`），带上用户同意的权限和写死的地址（`addresses`，没有名字的不算同意），并启用。能装的就是看过的那些字节 |
 | `plugin.enable` / `plugin.permission` / `plugin.hide_home` / `plugin.ask_basket` / `plugin.uninstall` | 开关一个插件（打开前重新核对文件）、它的一个权限、路径里的用户文件夹换不换成 `~`、往删除篮里放东西之前问不问用户；卸载（对已经卸载、只剩数据的也能用：删掉 `plugin.list` 的 `left` 里那一份；`keep_data` 留着它存的数据）。都返回新的 `plugin.list`。`plugin.*` 一律不给 MCP 自己的内部会话 |
-| `plugin.catalog` | 取一次 SpaceKnife 签过名的目录和风险提示（`force`，否则只在过了一天时取）；结果在 `plugin.list` 的 `catalog` 里：没装的有哪些（`offers`）、风险提示是什么时候的。插件页打开时才调用。没有编进公钥的版本 `catalog` 是 `null`，什么都不取 |
+| `plugin.catalog` | 取一次 SpaceKnife 签过名的目录和风险提示（`force`，否则只在过了一天时取）；结果在 `plugin.list` 的 `catalog` 里：没装的有哪些（`offers`）、风险提示是什么时候的。插件页打开时才调用。两处都答没有、本机也从来没取到过时 `nowhere` 是 true，不算出错 |
 | `plugin.seen` | 用户看过一个插件的这几条提示（`marks`），以后不再醒目标出，内容变了才再提。提示在每一项的 `advisories` 里，只是给用户看的，插件照常能用 |
 | `plugin.updates` / `plugin.rollback` | 问一遍从仓库装的插件有没有新版本（只列标签，不下载；结果在 `plugin.list` 每一项的 `update` 和 `checked_at` 里；要联网，可能很久）；退回留着的上一版（`previous`），连同它当时的数据，不联网。都返回新的 `plugin.list` |
 | `plugin.endpoint` / `plugin.secret` / `plugin.setting` | 用户给插件填的：地址（作者写死的用 `allowed` 勾上或勾掉；内网的先答 `ask_lan`，带 `lan` 再来一次才算数；不能用时答 `problem`）、密钥（只进不出，`value` 空是忘掉、`null` 是「也发给新地址」）、它自己的设置 |

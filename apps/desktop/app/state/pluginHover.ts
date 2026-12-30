@@ -65,9 +65,26 @@ function light(viewId: string, what: Hint, again: boolean): void {
   });
 }
 
+/** WebKitGTK says nothing when the pointer goes over to the plugin's page, which is a view of its own: the
+ *  last that the window hears of it is a move to a point where that page lies, and that up to a frame later
+ *  than the plugin. Elsewhere the pointer leaves the window's page (`pointerleave`), and nothing of this
+ *  applies. */
+const saysNothing = (): boolean => window.sk?.platform === "linux";
+/** That last move. Where it was is what counts, not what of the window's is there: the edge that makes the
+ *  column wider lies over the first pixels. Not while the page is covered or put away: its place is the
+ *  window's own then. Nor with a button held: what is dragged is the window's, till it is let go. */
+function wentOver(e: Event): boolean {
+  if (!saysNothing() || !get().pluginOnTop || (e.type !== "pointermove" && e.type !== "pointerup")) return false;
+  const { clientX: x, clientY: y, buttons } = e as PointerEvent;
+  const r = document.querySelector(".plugin-place")?.getBoundingClientRect();
+  // (in whole pixels, as the shell was told where to put the view)
+  return !buttons && !!r && x >= Math.round(r.left) && x < Math.round(r.right) && y >= Math.round(r.top) && y < Math.round(r.bottom);
+}
+
 /** Whatever happens in the window's own page; the pointer moving into it is enough. */
 export function noteForHover(e: Event): void {
   if (!e.isTrusted) return;
+  if (wentOver(e)) return pointerAway();
   if (e.type.startsWith("pointer") || e.type === "wheel") pointerHere = true;
   if (e.type === "pointerdown" || e.type === "wheel" || e.type === "keydown") theirs = true;
   if (lit) endHover();
@@ -131,11 +148,25 @@ function outdated(viewId: string): boolean {
   return !!hint && (hint.generation !== info?.generation || hint.nodes.some((k) => frame?.rowOf(k) === -1));
 }
 
+/** So long for word that the pointer isn't here any more, before the plugin is told no. Whatever the no is
+ *  for: from how soon it comes a page could tell what the user has just done here. */
+const LATE_MS = 40;
+/** how often a page asked so far */
+let asked = 0;
+
 /** `sk.view.hover` of a plugin's page. What is lit stays through a file change: an answer for the
  *  numbering before is drawn where that picture had it (components/visual/Host.vue), and while the
  *  same is looked for again in the tree numbered anew, it isn't taken back. */
 export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<void> {
   const h = ev.hover;
+  const mine = ++asked;
+  const answer = async (lit: boolean): Promise<void> => {
+    if (!h!.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit } }).catch(() => undefined);
+  };
+  if (h?.view_id && !may(h) && saysNothing()) {
+    await new Promise((r) => setTimeout(r, LATE_MS));
+    if (mine !== asked) return answer(false); // it asked for something else since
+  }
   clearTimeout(after);
   if (!h?.view_id) {
     if (lit && flickers(new Set())) after = setTimeout(endHover, held - Date.now()); // out all the same, later
@@ -150,7 +181,7 @@ export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<
   if (!ok || (lit && lit !== h.view_id)) endHover(); // (or it was another picture)
   if (ok && (h.finding || !flickers(blocks(h)))) light(h.view_id, what, h.again);
   else if (!lit) ok = false; // (it went on and out too often: not again for a moment)
-  if (!h.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit: ok } }).catch(() => undefined);
+  await answer(ok);
 }
 
 // put away, closed, or another tab

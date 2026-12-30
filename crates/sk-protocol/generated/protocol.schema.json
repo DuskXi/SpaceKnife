@@ -6444,8 +6444,8 @@
           "description": "It is time to look again: the plugins page does with `plugin.catalog`",
           "type": "boolean"
         },
-        "no_keys": {
-          "description": "This program can't check what is signed: nothing is fetched, and nothing installed from here",
+        "nowhere": {
+          "description": "Every place says that it has none, and none was ever fetched",
           "type": "boolean"
         },
         "offers": {
@@ -6469,7 +6469,7 @@
       },
       "required": [
         "offers",
-        "no_keys",
+        "nowhere",
         "tryout",
         "catalog_at",
         "advisories_at",
