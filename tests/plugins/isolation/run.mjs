@@ -2562,8 +2562,14 @@ async function clipboard(app, work, test) {
     sleep, fine, wrong, skip, keys, open: test === "clipopen", chromium: !GTK && !MAC,
     page: () => pluginPage(app),
     before: () => { if (MAC) had = windows(); },
-    popped: async () => {
-      for (const end = Date.now() + 900; MAC && Date.now() < end; await sleep(150)) if (more(had, windows()).length) return more(had, windows()).map((l) => l.split("\t").join(" "));
+    // （两下在同一个进程里，隔几十毫秒）
+    double: async (px, py) => {
+      const [left, top] = origin();
+      const [x0, y0] = await (await mainPage(app)).evaluate(`(({ left, top }) => [left, top])(document.querySelector(".plugin-place").getBoundingClientRect())`);
+      x("mousemove", ...[left + x0 + px, top + y0 + py].map((n) => String(Math.round(n))), "click", "1", "click", "1");
+    },
+    popped: async (ms = 900) => {
+      for (const end = Date.now() + ms; MAC && Date.now() < end; await sleep(150)) if (more(had, windows()).length) return more(had, windows()).map((l) => l.split("\t").join(" "));
       return [];
     },
     escape: async () => { for (let i = 0; i < 3 && MAC && more(had, windows()).length; i++) (x("key", "Escape"), await sleep(500)); },

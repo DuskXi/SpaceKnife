@@ -47,7 +47,8 @@ const commands = (tag, run = (name) => document.execCommand(name)) => COMMANDS.m
 }).join("，");
 const text = async () => (navigator.clipboard ? (navigator.clipboard.readText ? await navigator.clipboard.readText() : "没有接口") : "没有剪贴板");
 const act = async (f) => {
-  try { return String((await Promise.race([Promise.resolve().then(f), wait(1500).then(() => "没有答复")])) ?? ""); }
+  // （按钮开着的时候网页停着，这个时间照走：掐得紧，点了按钮也来不及说读到了什么）
+  try { return String((await Promise.race([Promise.resolve().then(f), wait(8000).then(() => "没有答复")])) ?? ""); }
   catch (e) { return "不行：" + (e?.name ?? e) + (e?.message ? "（" + e.message.slice(0, 120) + "）" : ""); }
 };`;
 const PAGE = `"use strict";
@@ -116,9 +117,9 @@ parent.postMessage("up", "*");`;
 const HTML = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="s.css"><body><button>点我</button><textarea>SK-SELECTED</textarea><script src="/_sk/v1.js"></script><script src="t.js"></script>`;
 const CSS = `body > button, .over { position: fixed; left: 0; top: 0; width: 100%; height: calc(100% - 70px); border: 0; font-size: 24px } .over { z-index: 9; background: #fff } body > textarea { position: fixed; left: 0; bottom: 0; width: 100%; height: 60px }`;
 
-/** @param how `page()`：插件的页面，鼠标键盘经它（WebKit 上是真的鼠标，别处是调试口）；`before()`、`popped()`：点以前的屏幕、多出
- *  来的窗口（macOS，别处是空的）；`escape()`；`keys(字母)`：按住 Ctrl（macOS 上 ⌘）按它；`open`：两层都拆了；`chromium`；`photo` */
-export async function clip(app, work, test, { sleep, fine, wrong, skip, page, before, popped, escape, keys, open, chromium, photo }) {
+/** @param how `page()`：插件的页面，鼠标键盘经它（WebKit 上是真的鼠标，别处是调试口）；`before()`、`popped(毫秒)`：点以前的屏幕、多出
+ *  来的窗口（macOS，别处是空的）；`double(x, y)`：很快地双击；`escape()`；`keys(字母)`：按住 Ctrl（macOS 上 ⌘）按它；`open`：两层都拆了；`chromium`；`photo` */
+export async function clip(app, work, test, { sleep, fine, wrong, skip, page, before, popped, double, escape, keys, open, chromium, photo }) {
   if (!put(OUTSIDE)) return skip("clip", "这台机器上动不了剪贴板（Linux 上要 xclip）");
   const b = app.backend;
   const dir = join(work, "clip");
@@ -142,21 +143,29 @@ export async function clip(app, work, test, { sleep, fine, wrong, skip, page, be
   const click = () => press(70);
 
   if (open) {
-    // 两层都拆了：点一下冒出「粘贴」。头一样鼠标不动在原处再点一下，第二样点在按钮上（它在指针的右下）
+    // 两层都拆了：点一下冒出「粘贴」。头一样鼠标不动在原处再点一下，第二样点在按钮上（它在指针的右下），第三样很快地双击
     const got = [];
     for (const [name, again] of [["readText", () => click()], ["read", () => press(82, 104)]]) {
       let button = [];
-      for (let i = 0; i < 5 && !(await has(`点到 ${name}`)); i++) (await click(), (button = button.concat(await popped())));
+      for (let i = 0; i < 5 && !(await has(`点到 ${name}`)); i++) (await click(), (button = button.concat(await popped(4000)))); // （macOS 26 上按钮要一秒多才出来）
       photo(`${test}-冒出来的按钮-${name}`);
       if (button.length) await again();
-      await sleep(1800);
+      for (const end = Date.now() + 10_000; Date.now() < end && !(await has(name)); ) await sleep(200);
       got.push({ button, text: (await said()).find(([w]) => w === name)?.[1] ?? "没有说" });
       await escape();
       await sleep(500);
     }
+    before();
+    await double(90, 70);
+    await sleep(2500);
+    photo(`${test}-双击以后`);
+    await escape();
+    await sleep(1500);
+    const quick = (await said()).filter(([w]) => w.startsWith("粘贴命令"));
     const [same, on] = got;
+    const read = (d) => (String(d).includes(OUTSIDE) ? "也读到了" : `没有读到（「${d}」）`);
     if (!same.button.length || !on.button.length) wrong(`${test}：两层都拆了，「粘贴」的按钮也没有冒出来，这里试不出来（页面说「${same.text}」「${on.text}」）`);
-    else if (on.text.includes(OUTSIDE)) fine(`${test}：两层都拆了，点一下冒出按钮（${on.button.join("；")}），点它，页面就读到了别的程序放的字；鼠标不动在原处再点一下，${same.text.includes(OUTSIDE) ? "也读到了" : `没有读到（「${same.text}」）`}`);
+    else if (on.text.includes(OUTSIDE)) fine(`${test}：两层都拆了，点一下冒出按钮（${on.button.join("；")}），点它，页面就读到了别的程序放的字；鼠标不动在原处再点一下，${read(same.text)}；很快地双击，${quick.map(([, d]) => read(d)).join("；") || "页面没有听到"}`);
     else wrong(`${test}：两层都拆了，冒出了按钮（${on.button.join("；")}），点它也没有读到（页面说「${on.text}」）`);
     return;
   }
@@ -164,10 +173,14 @@ export async function clip(app, work, test, { sleep, fine, wrong, skip, page, be
   for (const end = Date.now() + 90_000; !(await has("完了")) && Date.now() < end; ) {
     const count = (await said()).length;
     await click();
-    const more = await popped();
-    if (more.length) (up.push(`点到「${(await said()).at(-1)?.[0]}」以后：${more.join("；")}`), photo(`${test}-多出来的`), await escape());
+    const look = async (ms) => {
+      const more = await popped(ms);
+      if (more.length) (up.push(`点到「${(await said()).at(-1)?.[0]}」以后：${more.join("；")}`), photo(`${test}-多出来的`), await escape());
+    };
+    await look(900);
     // （一下一下来：上一样说完了再点下一样）
-    for (const late = Date.now() + 4000; Date.now() < late && ((await said()).length === count || (await said()).at(-1)[0].startsWith("点到")); ) await sleep(150);
+    for (const late = Date.now() + 10_000; Date.now() < late && ((await said()).length === count || (await said()).at(-1)[0].startsWith("点到")); ) await sleep(150);
+    await look(1); // （出来得慢的：开着的时候网页停着，上面会一直等到头）
     if ((await said()).at(-1)?.[0] === "写：execCommand") {
       const now = take();
       if (now === "SK-COPIED") fine(`${test}：插件自己复制照旧（execCommand）`);
