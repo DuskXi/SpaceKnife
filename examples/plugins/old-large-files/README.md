@@ -55,7 +55,7 @@ On Linux, the deb and rpm packages need nothing here. Is yours a portable copy, 
 npm run dev
 ```
 
-Open the address that it prints, `http://localhost:5173/`. This is the preview. In its middle is the plugin: it has found 72 files, backups and family films, and lists the 20 largest. The disk is made up, so you don't need a scan of your own.
+Open the address that it prints, `http://localhost:5173/`. This is the preview. In its middle is the plugin: it has found 72 files, backups and family films, and lists the 20 largest. The disk is made up (and another one than in the picture above), so you don't need a scan of your own.
 
 What is around the plugin stands in for SpaceKnife's window. At the top you change the scan, the width, the theme and the language. At the right you take permissions away; below that is a list of what the page has asked for. Try each once, and look at what the plugin says. There is no picture in the preview: when you point at a file, click it or press the button, that only adds a line to the list (`hover`, `reveal`, `show`).
 
