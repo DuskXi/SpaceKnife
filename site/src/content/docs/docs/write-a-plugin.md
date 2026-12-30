@@ -76,6 +76,8 @@ sk.view.reveal({ scan_id, path });
 
 After `sk.tools.call("` your editor lists everything you can ask, and which permission each one needs.
 
+To read a complete one, see [Old large files](https://github.com/DuskXi/SpaceKnife/tree/main/examples/plugins/old-large-files): no framework, comments in English and Chinese, and a README that says what you see when you change what.
+
 ## Ask once, not in a loop
 
 A drive has hundreds of thousands of folders. If you pick a thousand of them and ask about each, the user waits for more than a minute. If you ask once, it takes about a second.

@@ -22,5 +22,5 @@
   "dependencies": { "smol-toml": "1.9.1" },
   "peerDependencies": { "vite": ">=7" },
   "peerDependenciesMeta": { "vite": { "optional": true } },
-  "devDependencies": { "@types/node": "24.19.2", "ajv": "8.21.0", "typescript": "6.0.3", "vite": "8.3.5" }
+  "devDependencies": { "@types/node": "24.19.2", "ajv": "8.21.0", "typescript": "6.0.3", "vite": "8.3.7" }
 }

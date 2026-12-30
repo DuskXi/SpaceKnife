@@ -692,6 +692,7 @@ for (let page = r; ; ) { …; if (!page.next) break; page = await sk.tools.call(
 |---|---|
 | 类型、预览、测试替身、打包命令（包 `@spaceknife/plugin`） | `packages/plugin-sdk/` |
 | 三个模板：`vue`、`react`、`vanilla-ts`，共用的在 `shared` | `packages/plugin-templates/` |
+| 给人读的例子「很久没改的大文件」：纯 TypeScript，中英双语，README 里每条命令都在 Windows 上敲过。模板用来开新的，例子用来读；不进官方目录 | `examples/plugins/old-large-files/`，CI 里和模板一起检查（`packages/check.mjs`） |
 | `spaceknife-cli plugin new` | `crates/sk-server/src/cli/new_plugin.rs`；上面两个文件夹编进程序里（`build.rs`） |
 | 预览用的编出来的盘（`plugin sample`） | `crates/sk-server/src/cli/sample.rs` |
 | 每个接口答什么 | `crates/sk-server/src/tools/answers.rs` |

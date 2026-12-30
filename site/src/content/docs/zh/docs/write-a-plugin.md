@@ -76,6 +76,8 @@ sk.view.reveal({ scan_id, path });
 
 编辑器在 `sk.tools.call("` 后面会列出所有能问的，每个都写着需要什么权限。
 
+想读一个写完整的，看[很久没改的大文件](https://github.com/DuskXi/SpaceKnife/tree/main/examples/plugins/old-large-files)：不用框架，注释中英文都有，说明里写着改哪里会看到什么。
+
 ## 一次问完，不要在循环里逐项问
 
 一块盘有几十万个文件夹。挑出其中一千个，每个问一次，用户要等一分多钟；一次问完，一秒左右。

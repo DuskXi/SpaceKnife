@@ -1,0 +1,22 @@
+{
+  "name": "old-large-files",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "npm run check && vite build",
+    "watch": "vite build --watch",
+    "pack": "npm run build && sk-plugin pack"
+  },
+  "devDependencies": {
+    "@spaceknife/plugin": "file:../../../packages/plugin-sdk",
+    "@types/node": "24.19.2",
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3",
+    "vite": "8.3.7",
+    "vitest": "5.1.2"
+  }
+}
