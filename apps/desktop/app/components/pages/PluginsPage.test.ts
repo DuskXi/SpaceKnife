@@ -74,6 +74,7 @@ const plugin = (p: Partial<PluginInfo> = {}): PluginInfo => ({
   installed_at: 0,
   update: null,
   previous: "",
+  previous_apart: false,
   advisories: [],
   previous_advisories: [],
   ...p,
@@ -356,6 +357,17 @@ describe("PluginsPage", () => {
     }
     // (rules only: there is no data)
     expect(await said({ loses: "1.1.0" }, { code: false })).toEqual([]);
+  });
+
+  it("says before the plugin goes and its data stays, what doesn't", async () => {
+    const asked = async (more: Partial<PluginInfo>) => {
+      const w = await page(list([plugin({ previous: "1.2.0", ...more })]));
+      await button(w, "详情").trigger("click");
+      await button(w, "卸载，留着数据…").trigger("click");
+      return w.text();
+    };
+    expect(await asked({})).not.toContain("1.2.0 时存的不留");
+    expect(await asked({ previous_apart: true })).toContain("删掉插件，留着它存的数据？上次用 1.2.0 时存的不留。");
   });
 
   it("says why there is nothing newer to use, and that the author changed a released version", async () => {

@@ -541,6 +541,10 @@ async fn told_from_afar() {
         (&find(&l)["version"], &find(&l)["enabled"]),
         (&json!("1.0.0"), &json!(true))
     );
+    assert_eq!(
+        (&p["previous_apart"], &find(&l)["previous_apart"]),
+        (&json!(false), &json!(true))
+    );
     // to the same version again: its data of then would go
     let p = c.ok("plugin.inspect", json!({"catalog": ID})).await;
     let r = &p["replaces"];

@@ -7060,6 +7060,11 @@
           },
           "type": "array"
         },
+        "previous_apart": {
+          "default": false,
+          "description": "The user went back from it: what it stored is nowhere else, and goes when this is uninstalled,\nalso with `keep_data`",
+          "type": "boolean"
+        },
         "problem": {
           "description": "Why it can't be used; \"\" when it can",
           "type": "string"

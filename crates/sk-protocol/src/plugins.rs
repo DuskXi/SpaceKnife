@@ -358,6 +358,10 @@ pub struct PluginInfo {
     /// The version `plugin.rollback` goes back to; "" for none
     #[serde(default)]
     pub previous: String,
+    /// The user went back from it: what it stored is nowhere else, and goes when this is uninstalled,
+    /// also with `keep_data`
+    #[serde(default)]
+    pub previous_apart: bool,
     /// What the user is told of it: information and advice. It works all the same
     #[serde(default)]
     pub advisories: Vec<PluginAdvisory>,

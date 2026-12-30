@@ -135,6 +135,7 @@
  "删掉它存的数据？": "Delete the data it stored?",
  "删掉插件和它存的数据、密钥？": "Remove the plugin with its data and keys?",
  "删掉插件，留着它存的数据？": "Remove the plugin and keep what it stored?",
+ "删掉插件，留着它存的数据？上次用 {version} 时存的不留。": "Remove the plugin and keep what it stored? What was stored when you last used {version} is not kept.",
  "删掉用这个口令加密的密钥，重新填？": "Delete the keys encrypted with it, and enter them again?",
  "删掉这个扩展包？": "Remove this extension pack?",
  "删掉这台电脑上所有插件的密钥？": "Delete the keys of all plugins on this computer?",
