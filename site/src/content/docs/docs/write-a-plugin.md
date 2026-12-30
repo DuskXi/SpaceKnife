@@ -184,10 +184,6 @@ When the user presses **Stop**, `signal` is aborted and SpaceKnife stops working
 
 ## Publish it
 
-:::note
-How a built plugin is published for installing from a repository's address isn't final yet. This is how it works now. When 0.3.8 is released, this page will say what counts.
-:::
-
 SpaceKnife installs from a git tag. It only copies files and runs nothing, so the tag has to contain the built plugin. There is a command for that:
 
 ```
