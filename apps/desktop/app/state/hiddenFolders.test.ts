@@ -64,7 +64,7 @@ describe("hideFolder", () => {
     expect(mocked).toHaveBeenCalledWith("view.hide_folder", { view_id: "v1", node: 7, generation: 2, hide: true });
     expect(applySettings).toHaveBeenCalledWith(saved);
     expect(setViewSettings).not.toHaveBeenCalled();
-    expect(get().toast).toBe("已隐藏「Music」：工具栏的「隐藏文件夹」（H）可以让它回来");
+    expect(get().toast).toBe("已隐藏「Music」，只是不画出来：列表、插件和 AI 助手照样看得到。工具栏的「隐藏文件夹」（H）可以让它回来");
   });
 
   it("turns the view's 「隐藏文件夹」 on when it was off", async () => {

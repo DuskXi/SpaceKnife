@@ -5,6 +5,7 @@
  "{n} 项在别的程序提供的盘上（{where}）：文件可能不在这台电脑里。": "{n|# item is|# items are} on a drive another program provides ({where}): the files may not be on this computer.",
  "{n} 项在宿主机共享的文件夹里（{where}）：删掉的是宿主机上的文件。": "{n|# item is|# items are} in a folder the host shares ({where}): this deletes the files on the host.",
  "{n} 项由 {service} 同步：删除后，云端和其他设备上也会一起删掉。": "{n|# item is|# items are} synced by {service}: deleting {n|it|them} here also deletes {n|it|them} online and on your other devices.",
+ "{n} 项里有你在画面中隐藏的文件夹：会一起删掉。": "{n|# item holds|# items hold} folders you hid from the picture: they are deleted too.",
  "{n} 项里有 {service} 的整个同步文件夹：删除后，云端和其他设备上的文件也可能一起删掉。": "{n|# item holds|# items hold} the whole folder {service} syncs: deleting it may also delete the files online and on your other devices.",
  "一部分在云端，{size} 不占本机空间": "Partly online, {size} takes no space here",
  "不在这台电脑上": "Not on this computer",
@@ -38,5 +39,6 @@
  "要看里面的内容，单独扫描它": "Scan it on its own to see what is in it",
  "这里的文件和云端、其他设备保持一致：在这里删掉，那边也会删掉": "The files here are kept the same online and on your other devices: what you delete here is deleted there too",
  "进去就会把它下载到这台电脑上": "Going in would download it to this computer",
+ "里面有 {n} 个隐藏的文件夹，会一起删": "{n|# hidden folder in it is|# hidden folders in it are} deleted too",
  "里面有 {service} 同步的文件夹": "Holds a folder synced by {service}"
 }

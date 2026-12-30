@@ -141,7 +141,7 @@ describe("ContextMenu: hiding a folder", () => {
     expect(mocked).toHaveBeenCalledWith("view.hide_folder", { view_id: "v1", node: 3, generation: 4, hide: true });
     expect(get().menu).toBeNull();
     expect(setViewSettings).not.toHaveBeenCalled(); // the view hides them already
-    expect(get().toast).toBe("已隐藏「sub」：工具栏的「隐藏文件夹」（H）可以让它回来");
+    expect(get().toast).toBe("已隐藏「sub」，只是不画出来：列表、插件和 AI 助手照样看得到。工具栏的「隐藏文件夹」（H）可以让它回来");
     w.unmount();
   });
 

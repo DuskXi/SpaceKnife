@@ -393,7 +393,7 @@ pub(crate) fn registry() -> Vec<Spec> {
         // ------------------------------------------------------------ 可视化 · 隐藏的文件夹
         // last, so the settings already numbered keep their place (the meta list's order)
         Spec::new("treemap.hidden_folders", C::Treemap, "隐藏的文件夹", "要隐藏的文件夹", "扫描视图里这些文件夹整个不占画面，其余的块放大填满；工具栏的「隐藏文件夹」（H）随时可以让它们回来。默认一个也没有", Folders, s(""))
-            .note("只影响画面：扫描到的数据、详情面板和各个列表都不变")
+            .note("只是不画出来：扫描到的数据、详情面板、列表和搜索都不变，插件和 AI 助手也照样看得到")
             .syn(&["hide", "hidden", "exclude", "ignore", "skip", "whitelist", "blacklist", "忽略", "排除", "白名单", "黑名单", "不扫描"]),
         // ------------------------------------------------------------ 插件
         Spec::new("plugins.enabled", C::Plugins, "插件", "使用插件", "总开关。关上以后所有插件都停用，它们的文件、数据和各自的开关都留着", Switch, b(false))

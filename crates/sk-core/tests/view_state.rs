@@ -2122,6 +2122,43 @@ fn a_folder_of_the_picture_goes_in_and_out_of_the_hidden_list() {
     );
 }
 
+/// The list has one path per line, without the spaces around it: a folder whose path isn't the same
+/// after that would hide another one, and is refused.
+#[test]
+fn a_folder_the_hidden_list_would_take_for_another_is_refused() {
+    use sk_core::settings::folder_list;
+    use sk_core::view::FolderHide;
+    let _g = sk_core::i18n::TEST_LOCK.lock();
+    let film = || dir([("a.mp4", S::F(100 * MB))]);
+    let s = dir([(
+        "Users",
+        dir([
+            ("Films", film()),
+            ("Films ", film()),
+            ("up\nC:", dir([("Users", dir([("Films", film())]))])),
+            ("two  words", film()),
+        ]),
+    )]);
+    let mut v = volume_view(1300 * MB, &s, None);
+    let films = node(&v, "Users/Films");
+    let odd = ["Users/Films ", "Users/up\nC:", "Users/up\nC:/Users/Films"];
+    for path in odd {
+        let hide = v.folder_hide(node(&v, path), v.store().generation(), &[]);
+        let FolderHide::No(why) = hide else {
+            panic!("{path:?}: {hide:?}");
+        };
+        assert!(why.contains("会指向别处"), "{path:?}: {why}");
+    }
+    // (what the list would have made of the first: the folder beside it)
+    v.set_hidden_folders(folder_list(&path_of(&v, odd[0])));
+    assert_eq!(v.hidden_nodes(&v.store().read()), [films]);
+    // the one with the plain name goes in, and so do spaces inside a name
+    for path in ["Users/Films", "Users/two  words"] {
+        let hide = v.folder_hide(node(&v, path), v.store().generation(), &[]);
+        assert_eq!(hide, FolderHide::Hide(path_of(&v, path)));
+    }
+}
+
 // --------------------------------------------------------------------------- the wire
 
 #[test]

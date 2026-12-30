@@ -1119,15 +1119,7 @@ impl View {
         {
             return ids.clone();
         }
-        let roots = nodes.roots();
-        let mut ids: Vec<NodeId> = self
-            .hidden_paths
-            .iter()
-            .filter_map(|p| find_listed(nodes, p))
-            .filter(|&id| id != 0 && !roots.contains(&id))
-            .collect();
-        ids.sort_unstable();
-        ids.dedup();
+        let ids = all_listed(nodes, &self.hidden_paths);
         *found = Some((version, ids.clone()));
         ids
     }
@@ -1186,9 +1178,12 @@ impl View {
                 t("NTFS 元数据与孤立文件只在 MFT 快速扫描里可见，没有对应的位置").to_owned(),
             );
         }
-        // the path as the protocol shows it: what the list holds must find this folder again
+        // the path as the protocol shows it: what the list holds must find this folder again. The
+        // list has one path per line, without the spaces around it: "a " would be the "a" beside it,
+        // and a name with a line break two entries, each maybe another folder's
         let path = nodes.path_printable(node);
-        if find_listed(&nodes, &path) != Some(node) {
+        let kept = crate::settings::folder_list(&path);
+        if kept != [path.as_str()] || find_listed(&nodes, &path) != Some(node) {
             return FolderHide::No(
                 t("这个文件夹的路径写成文字会指向别处，不能加进列表").to_owned(),
             );
@@ -1769,6 +1764,25 @@ pub enum FolderHide {
     Listed(Vec<String>),
     /// Neither: why, in the interface language.
     No(String),
+}
+
+/// The folders of `list` (treemap.hidden_folders) the store holds, sorted, none inside another; not
+/// a scan's root, which is never hidden.
+pub fn hidden_folders(nodes: &Nodes, list: &[String]) -> Vec<NodeId> {
+    outermost(nodes, all_listed(nodes, list))
+}
+
+/// The same with those inside another listed one.
+fn all_listed(nodes: &Nodes, list: &[String]) -> Vec<NodeId> {
+    let roots = nodes.roots();
+    let mut ids: Vec<NodeId> = list
+        .iter()
+        .filter_map(|p| find_listed(nodes, p))
+        .filter(|&id| id != 0 && !roots.contains(&id))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// The node a folder of treemap.hidden_folders names in the scan, if it holds it.

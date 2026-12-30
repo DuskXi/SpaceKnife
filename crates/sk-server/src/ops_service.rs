@@ -211,6 +211,8 @@ pub struct OpsService {
     facts: Mutex<HashMap<String, Known>>,
     /// [`OpsService::seen`], by path
     fresh: Mutex<HashMap<String, ItemFacts>>,
+    /// [`OpsService::with_hidden`]: of which list, and by the item's id
+    hidden: Mutex<(Vec<String>, HashMap<String, i64>)>,
     dirty_at: Mutex<Option<Instant>>,
     refreshing: AtomicBool,
     locking: AtomicBool,
@@ -233,6 +235,7 @@ impl OpsService {
             trash_info: Mutex::new(HashMap::new()),
             facts: Mutex::default(),
             fresh: Mutex::default(),
+            hidden: Mutex::default(),
             dirty_at: Mutex::new(None),
             refreshing: AtomicBool::new(false),
             locking: AtomicBool::new(false),
@@ -347,6 +350,7 @@ impl OpsService {
         crate::compute::blocking(move || {
             let mut state = srv.ops.state_sync();
             srv.ops.with_facts(&srv, &mut state);
+            srv.ops.with_hidden(&srv, &mut state);
             let name = |id: &str| {
                 let m = srv.plugins.get(id).and_then(|p| p.manifest);
                 m.map_or_else(|| id.to_owned(), |m| srv.plugin_host.name_since(id, &m))
@@ -417,6 +421,44 @@ impl OpsService {
             );
             i.facts = facts;
         }
+    }
+
+    /// Beside each item how many hidden folders are in it: the picture doesn't show that they go too.
+    /// Of an item whose scan was closed what was known then.
+    fn with_hidden(&self, server: &Server, state: &mut BasketState) {
+        let list = crate::handlers::view::hidden_list(&server.settings);
+        // each scan's (None: closed), before the lock: a scan that is busy keeps its readers waiting
+        let mut scans: HashMap<String, Option<HashMap<String, i64>>> = HashMap::new();
+        for i in &state.items {
+            scans.entry(i.scan_id.clone()).or_insert_with(|| {
+                let h = server.scans.lookup(&i.scan_id)?;
+                let nodes = h.store.read();
+                let folders = sk_core::view::hidden_folders(&nodes, &list);
+                Some(self.basket.holding(&nodes, &folders))
+            });
+        }
+        let mut last = self.hidden.lock();
+        for i in &mut state.items {
+            i.hidden = match &scans[&i.scan_id] {
+                Some(found) => found.get(&i.id).copied().unwrap_or(0),
+                None => last.1.get(&i.id).copied().unwrap_or(0),
+            };
+        }
+        let now = state.items.iter().map(|i| (i.id.clone(), i.hidden));
+        *last = (list, now.collect());
+    }
+
+    /// The settings changed: when the list of hidden folders did, what the basket says of its items.
+    pub fn follow_hidden(server: &Arc<Server>) {
+        let ops = &server.ops;
+        let list = crate::handlers::view::hidden_list(&server.settings);
+        if ops.basket.is_empty() || ops.hidden.lock().0 == list {
+            return;
+        }
+        let srv = server.clone();
+        server.rt.spawn(async move {
+            let _ = srv.ops.broadcast(&srv).await;
+        });
     }
 
     /// The basket to every session.

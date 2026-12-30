@@ -1,6 +1,7 @@
 // What deleting the basket's items means beyond this computer's disk: a synced file goes online and on
 // the user's other devices too, one on a server goes there, one that is only online frees nothing
-// here. Facts, each said once; what to do is the user's to decide. Pure and on its own, so that every
+// here. And that folders the user hid from the picture go with it. Facts, each said once; what to do
+// is the user's to decide. Pure and on its own, so that every
 // place that asks about a deletion (the drawer, the confirmation, a plugin's request) says the same.
 
 import type { BasketItem, NodePlace } from "@/protocol/generated";
@@ -8,13 +9,15 @@ import { fmtInt } from "@/lib/format";
 import { byLang, t } from "@/lib/i18n";
 import { driveMark, kindLabel, PLACE_ICON, type PlaceMark, serviceName, syncedMarks } from "@/lib/places";
 
-type Item = Pick<BasketItem, "alloc" | "files" | "kind" | "place">;
+type Item = Pick<BasketItem, "alloc" | "files" | "kind" | "place"> & Partial<Pick<BasketItem, "hidden">>;
 
 /** The marks of one item in a list: short, the note below the list says what they mean. */
 export function itemMarks(it: Item): PlaceMark[] {
   const p = it.place;
-  if (!p) return [];
   const out: PlaceMark[] = [];
+  // (the picture doesn't show that they go too)
+  if (it.hidden) out.push({ tone: "other", icon: "eyeOff", text: t("里面有 {n} 个隐藏的文件夹，会一起删", { n: fmtInt(it.hidden) }) });
+  if (!p) return out;
   const drive = driveMark({ place: p.drive, service: p.service, server: p.server });
   if (drive) out.push(drive);
   out.push(...syncedMarks(p.synced));
@@ -50,6 +53,8 @@ export function deleteNotes(items: readonly Item[]): PlaceMark[] {
     online += p.online_files ?? 0;
   }
   const out: PlaceMark[] = [];
+  const hidden = items.filter((i) => i.hidden).length;
+  if (hidden) out.push({ tone: "other", icon: "eyeOff", text: t("{n} 项里有你在画面中隐藏的文件夹：会一起删掉。", { n: fmtInt(hidden) }) });
   const cloud = (text: string) => out.push({ tone: "cloud", icon: "cloud", text });
   const stop = byLang("", " ");
   for (const [service, { n, freeUp }] of synced) {

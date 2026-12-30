@@ -152,8 +152,7 @@ fn context_of(
         .map_or(ScanSource::Scan, |h| h.source)
         .as_str()
         .to_owned();
-    let hidden =
-        sk_core::settings::folder_list(&server.settings.get_str(super::view::HIDDEN_FOLDERS));
+    let hidden = super::view::hidden_list(&server.settings);
     ctx.view = view.as_ref().map(|v| facts(&v.lock(), &hidden));
     ctx.snapshots = snapshot_count(target_of(handle.as_deref()).as_deref());
     ctx.basket = c.basket;

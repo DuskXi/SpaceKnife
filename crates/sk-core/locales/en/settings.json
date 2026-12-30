@@ -401,7 +401,7 @@
  "隐藏的文件夹": "Hidden folders",
  "要隐藏的文件夹": "Folders to hide",
  "扫描视图里这些文件夹整个不占画面，其余的块放大填满；工具栏的「隐藏文件夹」（H）随时可以让它们回来。默认一个也没有": "In scan views these folders take no room in the picture and the other blocks grow to fill it; Hide folders (H) in the toolbar brings them back at any time. None by default",
- "只影响画面：扫描到的数据、详情面板和各个列表都不变": "Only the picture changes: what was scanned, the details panel and the lists stay the same",
+ "只是不画出来：扫描到的数据、详情面板、列表和搜索都不变，插件和 AI 助手也照样看得到": "Only the picture leaves them out: the scanned data, the details panel, lists and search stay the same, and plugins and AI assistants still see them",
  "显示/隐藏设置里列出的文件夹": "Show/hide the folders listed in settings",
  "这次扫描里没有设置里列出的文件夹": "This scan has none of the folders listed in settings",
  "AI 助手（MCP）": "AI assistants (MCP)",

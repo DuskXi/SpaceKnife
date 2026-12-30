@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "e0ca658eb61212aa";
+export const SCHEMA_HASH = "6e73b51b7f1b5b53";
 
 export interface AgeCond {
   end: number;
@@ -98,6 +98,11 @@ export interface BasketItem {
    */
   facts: ItemFacts | null;
   files: number;
+  /**
+   * How many folders in it the user has hidden from the picture (treemap.hidden_folders): they
+   * can't be seen there, and go with it
+   */
+  hidden: number;
   id: string;
   kind: "file" | "dir" | "link" | "other" | "group";
   /** Small items of an aggregate block (kind 'group') */
@@ -1917,7 +1922,7 @@ export interface PluginHover {
   generation: number;
   /**
    * And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown.
-   * (For the user; the plugin isn't told which folders they hide.)
+   * (For the user: what the plugin is answered doesn't name it, though its sizes tell.)
    */
   hidden: number;
   /** It is a part of these */

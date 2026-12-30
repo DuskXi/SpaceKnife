@@ -372,6 +372,12 @@
           "format": "int64",
           "type": "integer"
         },
+        "hidden": {
+          "default": 0,
+          "description": "How many folders in it the user has hidden from the picture (treemap.hidden_folders): they\ncan't be seen there, and go with it",
+          "format": "int64",
+          "type": "integer"
+        },
         "id": {
           "type": "string"
         },
@@ -6809,7 +6815,7 @@
         },
         "hidden": {
           "default": 0,
-          "description": "And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown.\n(For the user; the plugin isn't told which folders they hide.)",
+          "description": "And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown.\n(For the user: what the plugin is answered doesn't name it, though its sizes tell.)",
           "format": "int64",
           "type": "integer"
         },

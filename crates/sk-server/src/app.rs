@@ -581,6 +581,7 @@ fn after_start(server: &Arc<Server>) {
         let state = st.state();
         server.broadcast::<SettingsChanged>(&SettingsChangedEvent { state }, None);
         crate::handlers::settings::apply_live(&server, st);
+        crate::ops_service::OpsService::follow_hidden(&server);
     });
     crate::handlers::settings::apply_live(server, &server.settings);
     // external edits of the settings file

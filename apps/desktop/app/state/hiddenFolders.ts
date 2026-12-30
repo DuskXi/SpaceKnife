@@ -68,7 +68,7 @@ export async function hideFolder(viewId: string, { node, generation }: { node: n
   toast(
     zoomedIn(viewId, node)
       ? t("已隐藏「{name}」：放大在它里面时照常显示，回到外面就不占画面了", { name: shown })
-      : t("已隐藏「{name}」：工具栏的「隐藏文件夹」（H）可以让它回来", { name: shown }),
+      : t("已隐藏「{name}」，只是不画出来：列表、插件和 AI 助手照样看得到。工具栏的「隐藏文件夹」（H）可以让它回来", { name: shown }),
     3000,
   );
 }

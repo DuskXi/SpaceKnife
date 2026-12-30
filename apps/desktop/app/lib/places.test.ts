@@ -82,6 +82,13 @@ describe("deleting", () => {
     expect(itemMarks(item(null))).toEqual([]);
   });
 
+  it("says that folders hidden from the picture go too", () => {
+    const [two, one] = [item(null, { kind: "dir" as never, hidden: 2 }), item({ synced: [synced("OneDrive")] }, { hidden: 1 })];
+    expect(itemMarks(two)).toEqual([{ tone: "other", icon: "eyeOff", text: "里面有 2 个隐藏的文件夹，会一起删" }]);
+    expect(itemMarks(one).map((m) => m.text)).toEqual(["里面有 1 个隐藏的文件夹，会一起删", "由 OneDrive 同步"]);
+    expect(said([two, one, item(null, { hidden: 0 })])[0]).toBe("2 项里有你在画面中隐藏的文件夹：会一起删掉。");
+  });
+
   it("says once what a synced item's deletion does, with 「释放空间」 only where it is known", () => {
     const one = [item({ synced: [synced("OneDrive", "inside", true)] }), item({ synced: [synced("OneDrive", "inside", true)] }), item({ synced: [synced("Dropbox")] }), item(null)];
     expect(said(one)).toEqual([

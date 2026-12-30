@@ -24,6 +24,10 @@ use crate::views::{apply_settings, settings_key};
 /// The setting 「要隐藏的文件夹」: its folders one per line.
 pub const HIDDEN_FOLDERS: &str = "treemap.hidden_folders";
 
+pub fn hidden_list(st: &sk_core::settings::SettingsStore) -> Vec<String> {
+    folder_list(&st.get_str(HIDDEN_FOLDERS))
+}
+
 pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
     r.add::<ViewOpen, _, _>(|call, p| async move {
         let server = &call.server;
@@ -271,7 +275,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
         let host = call.server.views.get(&call.session, &p.view_id)?;
         let st = call.server.settings.clone();
         crate::compute::blocking(move || {
-            let list = folder_list(&st.get_str(HIDDEN_FOLDERS));
+            let list = hidden_list(&st);
             let mut info = HiddenFolderInfo::default();
             match host.view.lock().folder_hide(p.node, p.generation, &list) {
                 FolderHide::Hide(path) => info.path = path,
@@ -291,7 +295,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             // read, change, write; changed by someone else in between: again on top of that
             for _ in 0..3 {
                 let version = st.version();
-                let list = folder_list(&st.get_str(HIDDEN_FOLDERS));
+                let list = hidden_list(&st);
                 let choice = host.view.lock().folder_hide(p.node, p.generation, &list);
                 let next: Vec<String> = match (p.hide, choice) {
                     (_, FolderHide::No(why)) => return Err(RpcError::invalid_params(why)),

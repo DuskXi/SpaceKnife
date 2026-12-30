@@ -366,7 +366,7 @@
  "不再隐藏这个文件夹": "Stop hiding this folder",
  "扫描的根不能隐藏": "The scan's root can't be hidden",
  "这个设置现在不能修改": "This setting can't be changed right now",
- "已隐藏「{name}」：工具栏的「隐藏文件夹」（H）可以让它回来": "{name} is hidden: Hide folders (H) in the toolbar brings it back",
+ "已隐藏「{name}」，只是不画出来：列表、插件和 AI 助手照样看得到。工具栏的「隐藏文件夹」（H）可以让它回来": "{name} is hidden from the picture only: lists, plugins and AI assistants still see it. Hide folders (H) in the toolbar brings it back",
  "已隐藏「{name}」：放大在它里面时照常显示，回到外面就不占画面了": "{name} is hidden: zoomed into it, it shows as usual; outside it takes no room",
  "「{name}」不再隐藏": "{name} is no longer hidden"
 }

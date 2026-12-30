@@ -235,7 +235,7 @@ Geometry, flame graph direction and animation. Open views are laid out again at 
 
 #### Hidden folders
 
-Only the picture changes: what was scanned, the details panel and the lists stay the same.
+Only the picture leaves them out: the scanned data, the details panel, lists and search stay the same, and plugins and AI assistants still see them.
 
 | Setting | Default | Values | Description | Key |
 | --- | --- | --- | --- | --- |
