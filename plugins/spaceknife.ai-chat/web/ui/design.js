@@ -5,7 +5,7 @@
 import { amount, cutOf, freed, fromOf, linesOfPanel, freedWords, madeBy, nameOfPanel, scalesOf, SHORT, short as shortOf, sound, telling, trueOf } from "../core/design.js";
 import { partly } from "../core/doubt.js";
 import { CLASS_NAMES, percent } from "../core/charts.js";
-import { count, isEnglish, size, t } from "../core/i18n.js";
+import { count, isEnglish, size, t, units } from "../core/i18n.js";
 import { nameOf } from "../core/paths.js";
 import { rowWith, traceOf } from "../core/trace.js";
 import { linkUp, ofSpan, tint, rowsOf } from "./chart.js";
@@ -26,7 +26,7 @@ const tip = (name, ...more) => [visible(name), ...more].filter(Boolean).join("  
 /** Round values for lines across a plot, at most four, up to at least `most`. */
 export function ticks(most, plain) {
   let unit = 1;
-  if (!plain) while (most / unit >= 1024 && unit < 1024 ** 4) unit *= 1024;
+  if (!plain) while (most / unit >= units.base && unit < units.base ** 4) unit *= units.base;
   const m = most / unit;
   let step = 10 ** Math.floor(Math.log10(m || 1));
   for (const k of [1, 2, 5, 10]) if (m / (step * k) <= 3.0001) { step *= k; break; }
@@ -231,7 +231,7 @@ function dots(c, p, lines, reveal) {
   const f_ = (s) => (long ? -Math.log((now - s) / 86_400 + 6) : s);
   const across = (s) => (to - from < 86_400 ? 0.5 : edge + (1 - 2 * edge) * ((f_(s) - f_(from)) / (f_(to) - f_(from))));
   const since = long ? AGO.map(([d, name]) => [now - d * 86_400, name()]).filter(([s]) => s > from && s < to) : [];
-  const marks = log ? [1, 1024, 1024 ** 2, 1024 ** 3, 1024 ** 4].flatMap((u) => [u, 32 * u]).filter((v) => v > least && v < most) : ticks(most, p.measure === "files");
+  const marks = log ? [0, 1, 2, 3, 4].map((n) => units.base ** n).flatMap((u) => [u, 32 * u]).filter((v) => v > least && v < most) : ticks(most, p.measure === "files");
   const day = (s) => new Date(s * 1000).toISOString().slice(0, 7);
   const named = outstanding(p, across, up);
   // (of two that are called the same the folder tells them apart)
@@ -286,7 +286,7 @@ function tree(p, lines, reveal) {
 /** The spans of time in the head of a narrow column. */
 const SPANS = [() => t("<30 天"), () => t("<半年"), () => t("<1 年"), () => t("<2 年"), () => t("<5 年"), () => t("5 年+")];
 /** `12.3G`: a size for a small cell. */
-const brief = (p, v) => (p.measure === "files" ? (v >= 1000 ? `${(v / 1000).toFixed(v < 1e4 ? 1 : 0)}k` : String(v)) : v < 1024 ? (v ? "<1K" : "") : size(v).replace(/^(\d\d+)\.\d/, "$1").replace(/ (.)B$/, "$1"));
+const brief = (p, v) => (p.measure === "files" ? (v >= 1000 ? `${(v / 1000).toFixed(v < 1e4 ? 1 : 0)}k` : String(v)) : v < units.base ? (v ? "<1K" : "") : size(v).replace(/^(\d\d+)\.\d/, "$1").replace(/ (.)B$/, "$1"));
 
 function heat(p, lines, reveal, marked, title) {
   const most = Math.max(1, ...p.rows.flatMap((r) => r.cells));

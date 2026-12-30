@@ -3,9 +3,10 @@
 // stands as it is; what was only estimated is marked as that; the rest gets a mark that nobody checked it
 // (ui/markdown.js). The words themselves are not changed.
 
+import { units } from "./i18n.js";
 import { blocks, inlines } from "./markdown.js";
 
-export const UNITS = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
+const UNITS = ["B", "KB", "MB", "GB", "TB"];
 const SIZE = String.raw`[TGMK]i?B(?:s|ytes?)?(?![a-z])|[TGMK](?![a-z])|[兆吉](?:字节)?|[太千]字节|(?:tera|giga|mega|kilo)bytes?\b|gigs?\b|megs?\b`;
 /** `5 万`, `3 million`: what the digits are times. */
 const TIMES = String.raw`[十百千]?[万萬亿億]|百(?!分)|千(?!字节)|(?:thousand|million|billion)\b`;
@@ -57,9 +58,9 @@ export function numbersOf(text) {
     if (!written && /第\s*$/.test(before)) continue;
     const digits = m.groups.digits.replace(/,+$/, "").replaceAll(",", "");
     const unit = /^(?:[兆吉太千]|[tgmk]$|[tgmk]i?b(?:s|ytes?)?$|tera|giga|mega|kilo|gigs?$|megs?$)/i.test(written ?? "") ? ["KB", "MB", "GB", "TB"][OUT.findIndex((re) => re.test(written))] : written?.toUpperCase();
-    const one = UNITS[unit] ?? 1;
+    const one = units.base ** Math.max(0, UNITS.indexOf(unit));
     const more = !!(first || m.groups.more);
-    const n = { said: m[0].trim(), at: m.index, ...sized(digits, one * timesOf(times), more), kind: UNITS[unit] ? "size" : unit === "%" ? "share" : unit ? "other" : "plain", ...(more && { more }) };
+    const n = { said: m[0].trim(), at: m.index, ...sized(digits, one * timesOf(times), more), kind: UNITS.includes(unit) ? "size" : unit === "%" ? "share" : unit ? "other" : "plain", ...(more && { more }) };
     if (times) n.times = timesOf(times);
     else n.digits = digits;
     if (n.kind === "plain") {

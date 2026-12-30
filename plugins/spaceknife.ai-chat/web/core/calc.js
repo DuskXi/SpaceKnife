@@ -7,7 +7,7 @@
 // from that (`own`). It is never mistaken for the program's.
 
 import { asker, listed, once } from "./design.js";
-import { count, isEnglish, size, t } from "./i18n.js";
+import { count, isEnglish, size, t, units } from "./i18n.js";
 import { lookFor, isLost } from "./lost.js";
 import { nameOf, samePath, winding, within } from "./paths.js";
 import { amountOf, astray, less as lessOf, nameOf as nameOfArea, negative, outside, same as sameArea, scansIn, together, worthOf } from "./region.js";
@@ -70,7 +70,7 @@ function tokens(text) {
     if (number !== undefined) {
       const u = unit?.trim().toLowerCase();
       if (u === "%") out.push({ type: "number", value: Number(number) / 100 });
-      else out.push({ type: "number", value: Number(number) * (u ? 1024 ** Math.max(0, "bkmgt".indexOf(u[0])) : 1), ...(u && { bytes: true }) });
+      else out.push({ type: "number", value: Number(number) * (u ? units.base ** Math.max(0, "bkmgt".indexOf(u[0])) : 1), ...(u && { bytes: true }) });
     } else if (one !== undefined || two !== undefined) out.push({ type: "text", value: one ?? two });
     else if (word !== undefined) out.push({ type: "word", value: word });
     else out.push({ type: SAME[sign] ?? sign });
