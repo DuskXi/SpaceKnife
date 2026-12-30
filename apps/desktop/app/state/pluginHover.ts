@@ -6,6 +6,7 @@ import type { PluginAskEvent, PluginHover } from "@/protocol/generated";
 import { fmtPct, fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { call } from "@/state/actions";
+import { leftOut } from "@/state/leftOut";
 import { lightUp } from "@/state/marks";
 import { pluginInSight } from "@/state/plugins";
 import { activeTab, focusedViewId, get, type Hint, subscribe } from "@/state/store";
@@ -116,6 +117,7 @@ function words(h: PluginHover, name: string): string {
   if (!h.nodes.length && !h.inside.length && !(h.special && h.total)) {
     if (h.outside) return t("插件「{name}」指着的不在现在放大的这个文件夹里", { name });
     if (h.missing) return t("插件「{name}」指着的不在这次扫描里", { name });
+    if (h.hidden) return t("插件「{name}」指着的：{where}", { name, where: leftOut(h.view_id) });
     return t("插件「{name}」指着的一共 {size}，在每一块里都太少，没有标出来", { name, size });
   }
   const share = h.total > 0 ? h.seen / h.total : 1;

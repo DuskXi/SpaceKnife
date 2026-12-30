@@ -51,7 +51,7 @@ describe("what the pointer is on in a plugin", () => {
     said.length = 0;
     expect(await hover({ finding: true })).toBeUndefined();
     expect(hint()!.says).toContain("正在找");
-    for (const [h, says] of [[{ outside: 1 }, "放大的这个文件夹"], [{ missing: 1, total: 0 }, "这次扫描里"], [{}, "太少"]] as const) {
+    for (const [h, says] of [[{ outside: 1 }, "放大的这个文件夹"], [{ missing: 1, total: 0 }, "这次扫描里"], [{ seen: 0, hidden: 100 }, "在隐藏的文件夹里"], [{}, "太少"]] as const) {
       await hover(h);
       expect(hint()!.says).toContain(says);
     }

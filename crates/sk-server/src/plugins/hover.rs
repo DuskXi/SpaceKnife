@@ -224,6 +224,7 @@ fn lit_now(view_id: &str, f: Found, special: Special, color: &str) -> Option<Plu
         missing: lit.missing as u32,
         total: lit.total,
         seen: lit.seen,
+        hidden: lit.hidden,
         color: color.to_owned(),
     })
 }

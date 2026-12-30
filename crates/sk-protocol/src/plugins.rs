@@ -859,6 +859,10 @@ pub struct PluginHover {
     pub total: i64,
     #[serde(default)]
     pub seen: i64,
+    /// And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown.
+    /// (For the user; the plugin isn't told which folders they hide.)
+    #[serde(default)]
+    pub hidden: i64,
     /// So many of the places are not in the folder that the picture shows, or not in the scan
     #[serde(default)]
     pub outside: u32,

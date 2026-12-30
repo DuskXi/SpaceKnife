@@ -235,5 +235,11 @@
  "再试一次": "Try again",
  "又试了一次，还是画不出来": "Tried again: it still can't be drawn",
  "系统给的原因：{why}": "What the system says: {why}",
+ "在隐藏的文件夹里，没有画出": "In a hidden folder, not drawn",
+ "在回收站里，没有画出": "In the Recycle Bin, not drawn",
+ "在废纸篓里，没有画出": "In the Trash, not drawn",
+ "在隐藏的文件夹或回收站里，没有画出": "In a hidden folder or the Recycle Bin, not drawn",
+ "在隐藏的文件夹或废纸篓里，没有画出": "In a hidden folder or the Trash, not drawn",
+ "插件「{name}」指着的：{where}": "What the plugin “{name}” points at: {where}",
  "指着的地方在图上亮不出来：画它要用的显卡画面（WebGL 2）没有拿到。图照常能用。": "What you point at can't be lit in the picture: there was no WebGL 2 for it. The picture itself works as usual."
 }

@@ -349,6 +349,7 @@ pub async fn find(host: Arc<ViewHost>, ask: Ask, slow: impl FnOnce(u64)) -> Opti
         let picture = lit::Picture {
             draw: &frame.draw,
             root: v.zoom.node,
+            taken: &frame.taken,
         };
         let lit = if let Some(k) = kind_of {
             let rows = frame.draw.kind.iter().zip(&frame.draw.size);

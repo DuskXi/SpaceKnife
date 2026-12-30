@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "400b0c550120711e";
+export const SCHEMA_HASH = "e0ca658eb61212aa";
 
 export interface AgeCond {
   end: number;
@@ -937,6 +937,19 @@ export interface HelloResult {
   schema_hash: string;
   server: ServerInfo;
   session_id: string;
+}
+
+/**
+ * Whether a folder is in the setting treemap.hidden_folders (「不再隐藏这个文件夹」), can be
+ * added (「在画面中隐藏这个文件夹」), or why neither (UI-W5-53).
+ */
+export interface HiddenFolderInfo {
+  /** The entries of the list that name this folder, as written; any: it is listed */
+  listed: string[];
+  /** What hiding it adds to the list (its path); "" when it is listed or can't be hidden */
+  path: string;
+  /** Why it can't be hidden (interface language); "" when it can or is listed */
+  reason: string;
 }
 
 /** What one file looks like. */
@@ -1902,6 +1915,11 @@ export interface PluginHover {
   /** It isn't known yet: a filter over a large scan takes a moment */
   finding: boolean;
   generation: number;
+  /**
+   * And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown.
+   * (For the user; the plugin isn't told which folders they hide.)
+   */
+  hidden: number;
   /** It is a part of these */
   inside: LitPart[];
   /** The picture shows so many levels */
@@ -3197,6 +3215,16 @@ export interface ViewFrameEvent {
   frame: FrameInfo;
 }
 
+export interface ViewHideFolderParams {
+  /** The numbering it was read in (FrameInfo.generation): in another one it is something else */
+  generation: number;
+  /** True adds it to treemap.hidden_folders; false takes out the entries that name it */
+  hide: boolean;
+  /** A folder of the view's scan */
+  node: number;
+  view_id: string;
+}
+
 export interface ViewIdParams {
   view_id: string;
 }
@@ -3212,6 +3240,8 @@ export interface ViewListResult {
 /** Which blocks of the picture that is. Nothing in the view has changed. */
 export interface ViewLit {
   generation: number;
+  /** And of what the picture leaves out: in a hidden folder, or in a recycle bin that isn't shown */
+  hidden: number;
   /** It is a part of these */
   inside: LitPart[];
   /** The picture shows so many levels */
@@ -3245,6 +3275,14 @@ export interface ViewLitParams {
   special?: string;
   syntax?: "skf" | "everything";
   tag?: "red" | "yellow" | "green" | "blue" | null;
+  view_id: string;
+}
+
+export interface ViewNodeParams {
+  /** The numbering it was read in (FrameInfo.generation) */
+  generation: number;
+  /** A node of the view's scan (not an aggregate block's key) */
+  node: number;
   view_id: string;
 }
 
@@ -3713,6 +3751,10 @@ export interface Methods {
   "view.filter": { params: ViewFilterParams; result: ViewUpdate };
   /** Forward again. */
   "view.forward": { params: ViewIdParams; result: ViewUpdate };
+  /** Whether a folder of the view's scan is listed in treemap.hidden_folders, can be added, or why not (UI-W5-53). */
+  "view.hidden_folder": { params: ViewNodeParams; result: HiddenFolderInfo };
+  /** Add a folder of the view's scan to treemap.hidden_folders, or take out the entries that name it; open views follow at once (UI-W5-53). */
+  "view.hide_folder": { params: ViewHideFolderParams; result: SettingsState };
   /** Back to the whole scan / volume. */
   "view.home": { params: ViewIdParams; result: ViewUpdate };
   /** Views of this session (optionally of one scan). */

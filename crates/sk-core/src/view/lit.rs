@@ -31,6 +31,8 @@ pub struct Lit {
     /// allocated bytes of all of it, and of what is in the blocks above
     pub total: i64,
     pub seen: i64,
+    /// and of what is in folders that the picture leaves out ([`Picture::taken`])
+    pub hidden: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +52,58 @@ pub struct Inside {
 pub struct Picture<'a> {
     pub draw: &'a DrawList,
     pub root: NodeId,
+    /// what it leaves out: the hidden folders, and the recycle bins while they aren't shown
+    /// ([`super::state::Frame::taken`]). The blocks around them are drawn without them, so what is
+    /// in there is no part of these.
+    pub taken: &'a [NodeId],
+}
+
+/// What is left out of the picture, as the folders around it see it.
+struct Taken<'a> {
+    nodes: &'a Nodes,
+    of: &'a [NodeId],
+    /// files and allocated bytes of theirs in a folder; in 0: all
+    around: HashMap<NodeId, (i64, i64)>,
+}
+
+/// For every folder around these, and for 0: the sum of what they are worth.
+fn around<const N: usize>(
+    nodes: &Nodes,
+    of: &[NodeId],
+    worth: impl Fn(NodeId) -> [i64; N],
+) -> HashMap<NodeId, [i64; N]> {
+    let mut out: HashMap<NodeId, [i64; N]> = HashMap::new();
+    for &h in of.iter().filter(|h| (**h as usize) < nodes.len()) {
+        let add = worth(h);
+        for a in nodes.ancestors(h).chain([0]) {
+            let e = out.entry(a).or_insert([0; N]);
+            e.iter_mut().zip(add).for_each(|(e, x)| *e += x);
+        }
+    }
+    out
+}
+
+impl<'a> Taken<'a> {
+    fn new(p: Picture<'a>, nodes: &'a Nodes) -> Taken<'a> {
+        let worth = |h| [nodes.tot_files(h) as i64, nodes.tot_alloc(h)];
+        let around = around(nodes, p.taken, worth);
+        Taken {
+            nodes,
+            of: p.taken,
+            around: around.into_iter().map(|(n, [f, b])| (n, (f, b))).collect(),
+        }
+    }
+
+    /// It is one of them, or in one.
+    fn holds(&self, n: NodeId) -> bool {
+        let is = |n: NodeId| self.of.binary_search(&n).is_ok();
+        !self.of.is_empty() && (is(n) || self.nodes.ancestors(n).any(is))
+    }
+
+    /// Files and bytes of theirs in a folder.
+    fn within(&self, n: NodeId) -> (i64, i64) {
+        self.around.get(&n).copied().unwrap_or_default()
+    }
 }
 
 fn share(of: i64, all: i64) -> f64 {
@@ -123,13 +177,22 @@ pub fn of_nodes(p: Picture<'_>, nodes: &Nodes, wanted: &[Option<NodeId>]) -> Lit
     let top = u32::from(nodes.depth(p.root));
     let mut whole = Vec::new();
     let mut inside: HashMap<u32, (i64, i64, Option<NodeId>, u32)> = HashMap::new();
+    let taken = Taken::new(p, nodes);
+    // (as the blocks are drawn: without what is left out)
+    let drawn_size = |n: NodeId| nodes.effective_size(n).1 - taken.within(n).1;
     for n in outermost(nodes, wanted.iter().flatten().copied().filter(there)) {
-        let size = nodes.effective_size(n).1;
-        out.total += size;
+        let all = nodes.effective_size(n).1;
+        out.total += all;
+        let size = drawn_size(n);
+        if taken.holds(n) || (size <= 0 && size < all) {
+            out.hidden += all;
+            continue;
+        }
+        out.hidden += all - size;
         let mut found = None;
         for a in std::iter::once(n).chain(nodes.ancestors(n)) {
             found = if drawn.contains_key(&a) || a == p.root {
-                Some((a, nodes.effective_size(a).1, a == n))
+                Some((a, drawn_size(a), a == n))
             } else {
                 shared.get(&a).map(|(key, all)| (*key, *all, false))
             };
@@ -138,7 +201,8 @@ pub fn of_nodes(p: Picture<'_>, nodes: &Nodes, wanted: &[Option<NodeId>]) -> Lit
             }
         }
         // (the picture of a scan of several places: above all of them)
-        let found = found.or((p.root == 0).then(|| (0, nodes.tot_alloc(0), false)));
+        let whole_scan = || (0, nodes.tot_alloc(0) - taken.within(0).1, false);
+        let found = found.or((p.root == 0).then(whole_scan));
         match found {
             Some((key, _, true)) => whole.push((size, key)),
             Some((key, all, false)) => {
@@ -181,12 +245,25 @@ pub fn of_filter(
     // folders that hold some of the scope: what matches in that
     let mut above: HashMap<NodeId, (i64, i64)> = HashMap::new();
     let scope: Option<HashSet<NodeId>> = within.map(|w| w.iter().copied().collect());
+    // what matches in what the picture leaves out is no part of the blocks around that
+    let taken = Taken::new(p, nodes);
+    let left_out = around(nodes, p.taken, |h| {
+        let (count, alloc, _) = r.totals(h);
+        [count, alloc]
+    });
+    let left_out = |n: NodeId| left_out.get(&n).copied().unwrap_or([0, 0]);
     for n in within.unwrap_or(&[0]) {
         let (count, alloc, _) = r.totals(*n);
         out.total += alloc;
+        let [c, b] = if taken.holds(*n) {
+            [count, alloc]
+        } else {
+            left_out(*n)
+        };
+        out.hidden += b;
         for a in nodes.ancestors(*n) {
             let e = above.entry(a).or_default();
-            *e = (e.0 + count, e.1 + alloc);
+            *e = (e.0 + count - c, e.1 + alloc - b);
         }
     }
     let in_scope = |n: NodeId| {
@@ -199,8 +276,8 @@ pub fn of_filter(
             return (0, 0);
         }
         if all {
-            let (count, alloc, _) = r.totals(n);
-            (count, alloc)
+            let ((count, alloc, _), [c, b]) = (r.totals(n), left_out(n));
+            (count - c, alloc - b)
         } else {
             above.get(&n).copied().unwrap_or_default()
         }
@@ -239,7 +316,8 @@ pub fn of_filter(
             }
             continue;
         }
-        let files = nodes.tot_files(n) as i64;
+        let not_here = taken.within(n);
+        let files = nodes.tot_files(n) as i64 - not_here.0;
         let is_it = all && r.whole_folder(n) || count > 0 && count == files;
         if open {
             // what is in it is drawn, and seen to by itself, unless all of it is meant
@@ -248,7 +326,7 @@ pub fn of_filter(
             }
             continue;
         }
-        let part = part_of(count, files, bytes, nodes.tot_alloc(n));
+        let part = part_of(count, files, bytes, nodes.tot_alloc(n) - not_here.1);
         put(n, if is_it { 1.0 } else { part }, bytes);
     }
     for (key, folder, size) in p.shared() {
@@ -259,7 +337,7 @@ pub fn of_filter(
             let (c, b) = matching(*m, all);
             (count, bytes) = (count + c, bytes + b);
             files += if nodes.is_dir(*m) {
-                nodes.tot_files(*m) as i64
+                nodes.tot_files(*m) as i64 - taken.within(*m).0
             } else {
                 1
             };
@@ -292,6 +370,91 @@ mod tests {
     use crate::filter::{FilterContext, evaluate_query};
     use crate::layout::rows::KEY_SMALL;
 
+    /// `web` drawn as one block, without the hidden `web/deps` in it: what is in there is no part of
+    /// that block, and the rest is more of it than of the folder.
+    #[test]
+    fn what_the_picture_leaves_out() {
+        let store = build(&d([
+            (
+                "web",
+                d([
+                    (
+                        "deps",
+                        d([("a.js", f(6000)), ("x", d([("b.js", f(2000))]))]),
+                    ),
+                    ("main.js", f(500)),
+                    ("logo.png", f(1500)),
+                ]),
+            ),
+            ("only", d([("out", d([("c.js", f(700))]))])),
+            ("one.mp4", f(3000)),
+        ]));
+        let nodes = store.read();
+        let at = |p: &str| find(&nodes, p);
+        let mut taken = vec![at("web/deps"), at("only/out")];
+        taken.sort_unstable();
+        let mut draw = DrawList::default();
+        draw.node = vec![at("web") as i32, at("one.mp4") as i32];
+        draw.key = vec![at("web"), at("one.mp4")];
+        draw.kind = vec![kind::COLLAPSED, kind::FILE];
+        draw.size = vec![2000, 3000];
+        let p = Picture {
+            draw: &draw,
+            root: 0,
+            taken: &taken,
+        };
+        let inside = |l: &Lit| {
+            let part = |i: &Inside| (i.key, (i.part * 100.0).round() as i64);
+            l.inside.iter().map(part).collect::<Vec<_>>()
+        };
+        let sums = |l: &Lit| (l.total, l.seen, l.hidden);
+        let of = |paths: &[&str]| {
+            let wanted: Vec<_> = paths.iter().map(|p| Some(at(p))).collect();
+            of_nodes(p, &nodes, &wanted)
+        };
+        // the hidden folder, what is in it, and a folder with nothing else in it
+        for hidden in ["web/deps", "web/deps/x/b.js", "only"] {
+            let lit = of(&[hidden]);
+            assert_eq!((lit.nodes.len(), lit.inside.len()), (0, 0), "{hidden}");
+            assert_eq!((lit.outside, lit.missing, lit.seen), (0, 0, 0));
+            assert_eq!(lit.hidden, lit.total);
+        }
+        let lit = of(&["web/deps/a.js", "web/logo.png"]);
+        assert_eq!(inside(&lit), [(at("web"), 75)]);
+        assert_eq!(sums(&lit), (7500, 1500, 6000));
+        // the folder around it is its block
+        let lit = of(&["web"]);
+        assert_eq!(
+            (&lit.nodes, sums(&lit)),
+            (&vec![at("web")], (10000, 2000, 8000))
+        );
+
+        let of = |text: &str, within: Option<&[NodeId]>| {
+            let vocab = CompiledVocab::builtin();
+            let query = vocab.parse_as(FilterSyntax::Skf, text, None).query.unwrap();
+            let r = evaluate_query(&nodes, &query, &FilterContext::current());
+            of_filter(p, &nodes, &r, within)
+        };
+        let js = of("*.js", None);
+        assert_eq!((js.nodes.len(), inside(&js)), (0, vec![(at("web"), 25)]));
+        assert_eq!(sums(&js), (9200, 500, 8700));
+        assert_eq!(of("b.js", None).inside, []);
+        // all that is drawn of it
+        assert_eq!(of("*.js;*.png", None).nodes, [at("web")]);
+        // in a folder around the hidden one, in it, in one beside it
+        let web = [at("web")];
+        assert_eq!(sums(&of("*.js", Some(&web))), (8500, 500, 8000));
+        let deps = [at("web/deps")];
+        let lit = of("*.js", Some(&deps));
+        assert_eq!((lit.inside.len(), sums(&lit)), (0, (8000, 0, 8000)));
+        let main = [at("web/main.js")];
+        let lit = of("*.js", Some(&main));
+        assert_eq!(
+            (inside(&lit), sums(&lit)),
+            (vec![(at("web"), 25)], (500, 500, 0))
+        );
+    }
+
     /// `docs` drawn with what is in it, `cache` as one block; `a.txt` too small for one.
     #[test]
     fn what_is_drawn_and_what_is_in_it() {
@@ -316,7 +479,11 @@ mod tests {
         draw.size = vec![9010, 9000, 10, 5100];
         draw.members.insert(small, vec![at("docs/a.txt")]);
         let root = nodes.parent(at("docs")) as NodeId;
-        let p = Picture { draw: &draw, root };
+        let p = Picture {
+            draw: &draw,
+            root,
+            taken: &[],
+        };
         let part = |i: &Inside| (i.key, (i.part * 100.0).round() as i64, i.only, i.level);
         let inside = |l: &Lit| l.inside.iter().map(part).collect::<Vec<_>>();
         let named = |paths: &[&str]| paths.iter().map(|p| Some(at(p))).collect::<Vec<_>>();
@@ -346,6 +513,7 @@ mod tests {
         let o = Picture {
             draw: &other,
             root: at("cache"),
+            taken: &[],
         };
         let lit = of_nodes(o, &nodes, &named(&["docs/a.txt", "cache/two.txt"]));
         assert_eq!((lit.outside, lit.missing), (1, 0));

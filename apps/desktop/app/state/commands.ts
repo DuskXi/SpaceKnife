@@ -4,7 +4,7 @@
 import { focusFilter } from "@/lib/filterInput";
 import { handOff, notOpenable, revealLabel } from "@/lib/reveal";
 import { t } from "@/lib/i18n";
-import { Kind } from "@/visual/frame";
+import { isSynthetic, Kind } from "@/visual/frame";
 import { registeredLayouts } from "@/visual/registry";
 import type { PaletteContext } from "@/protocol/generated";
 
@@ -32,6 +32,7 @@ import {
 import { cycleClassLevel } from "./classLevel";
 import { cycleDirection, enterCompare, refreshCompareSources } from "./compare";
 import { openHelp } from "./help";
+import { hideFolder } from "./hiddenFolders";
 import { runPluginCommand } from "./plugins";
 import { quoteTo } from "./quote";
 import { type AppState, activeTab, basketCount, focusedViewId, get, set, toast, toggleLog } from "./store";
@@ -252,6 +253,14 @@ export async function runCommand(id: string): Promise<void> {
     case "basket.add": {
       const sel = selectedNode();
       if (sel) basketAdd(sel.scanId, sel.node, sel.generation);
+      return;
+    }
+    case "item.hide_folder":
+    case "item.unhide_folder": {
+      // the one the palette's row was about: what is selected, whether it is drawn or not (the row
+      // of the picture that stands for it may be a folder around it)
+      const generation = viewId ? (s.views[viewId]?.info?.generation ?? s.views[viewId]?.frame?.info.generation) : undefined;
+      if (viewId && st?.selected && !isSynthetic(st.selected) && generation != null) await hideFolder(viewId, { node: st.selected, generation }, id === "item.hide_folder");
       return;
     }
     case "item.copy_path": {

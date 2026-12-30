@@ -15,6 +15,7 @@ import { isMoved } from "@/lib/diff";
 import { fmtSize } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { call } from "@/state/actions";
+import { leftOut } from "@/state/leftOut";
 import { lightUp } from "@/state/marks";
 import { get, type Hint, type HintPart, setting, subscribe } from "@/state/store";
 import { DStat } from "@/visual/frame";
@@ -183,7 +184,7 @@ function known(viewId: string, s: Stands): ViewLit {
   const v = get().views[viewId];
   const generation = s.generation ?? v?.info?.generation ?? 0;
   const nodes = s.change && v?.frame ? changed(v.frame, s.change) : [...(s.keys ?? [])];
-  return { generation, nodes, inside: [], levels: 0, outside: 0, missing: 0, total: nodes.length, seen: nodes.length };
+  return { generation, nodes, inside: [], levels: 0, outside: 0, missing: 0, total: nodes.length, seen: nodes.length, hidden: 0 };
 }
 
 function hintOf(viewId: string, r: ViewLit, s: Stands): Hint {
@@ -198,7 +199,7 @@ function hintOf(viewId: string, r: ViewLit, s: Stands): Hint {
     inside = [...nodes.map((node) => ({ node, part: f && f.rowOf(node) < 0 ? null : of, label })), ...inside.map((i) => ({ node: i.node, part: i.part! * of, label }))];
     nodes = [];
   }
-  return { generation: r.generation, nodes, inside, special: s.special, color: s.color, says: nowhere(r) ?? s.short };
+  return { generation: r.generation, nodes, inside, special: s.special, color: s.color, says: nowhere(viewId, r) ?? s.short };
 }
 
 /** The blocks with a change of their own: the ones the others are drawn in say it by these. */
@@ -215,9 +216,10 @@ function changed(f: VisualFrame, what: Change): number[] {
 }
 
 /** Never just nothing: why no block is lit. */
-function nowhere(r: ViewLit): string | undefined {
+function nowhere(viewId: string, r: ViewLit): string | undefined {
   if (r.nodes.length || r.inside.length || r.seen) return undefined;
   if (r.outside) return t("不在现在放大的这个文件夹里");
+  if (r.hidden) return leftOut(viewId);
   return r.total ? t("一共 {size}，在图上每一块里都太少，没有标出来", { size: fmtSize(r.total) }) : t("这幅图里没有");
 }
 

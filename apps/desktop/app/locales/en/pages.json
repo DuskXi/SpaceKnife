@@ -544,7 +544,7 @@
  "还没有取到。下面是这份程序自带的名单，取到以后才能装": "Not fetched yet. This is the list that came with the program; they can be installed once it was fetched",
  "还没有取到过。": "Never fetched yet.",
  "还没有扫描记录。每次扫描完成后会自动保存快照，之后可以秒开。": "No scans yet. Every finished scan saves a snapshot automatically, so it opens in a second next time.",
- "还没有文件夹。扫描到列表里的文件夹时，工具栏会出现「隐藏文件夹」。": "No folders yet. When a scan holds a folder of the list, Hide folders appears in the toolbar.",
+ "还没有文件夹。在扫描视图里右键单击文件夹，选「在画面中隐藏这个文件夹」，或在下面输入路径。扫描到列表里的文件夹时，工具栏会出现「隐藏文件夹」。": "No folders yet. Right-click a folder in a scan view and choose Hide this folder from the picture, or type its path below. When a scan holds a folder of the list, Hide folders appears in the toolbar.",
  "还没有装插件": "No plugins installed",
  "还没有输出": "No output yet",
  "这一块": "This block",

@@ -10,7 +10,7 @@ import type { ViewLit, ViewLitParams } from "@/protocol/generated";
 import { DStat } from "@/visual/frame";
 import { type AppState, get, resetState, set, type ViewData } from "@/state/store";
 
-const none: ViewLit = { generation: 1, nodes: [], inside: [], levels: 5, outside: 0, missing: 0, total: 0, seen: 0 };
+const none: ViewLit = { generation: 1, nodes: [], inside: [], levels: 5, outside: 0, missing: 0, total: 0, seen: 0, hidden: 0 };
 /** what the backend finds, by the node, class or tag asked for */
 let found: (p: ViewLitParams) => ViewLit | Promise<ViewLit> = () => none;
 const lit = vi.fn(async (p: ViewLitParams) => found(p));
@@ -321,6 +321,8 @@ describe("a row that is pointed at", () => {
     const answers: [Partial<ViewLit>, string | undefined][] = [
       [{ outside: 1 }, "不在现在放大的这个文件夹里"],
       [{ missing: 1 }, "这幅图里没有"],
+      [{ total: 2048, hidden: 2048 }, "在隐藏的文件夹里，没有画出"],
+      [{ total: 2048, seen: 48, hidden: 2000, inside: [{ key: 4, part: 0.5, level: 0, name: "", size: 0 }] }, undefined],
       [{ total: 2048 }, "一共 2.0 KB，在图上每一块里都太少，没有标出来"],
       [{ total: 2048, seen: 2048, nodes: [4] }, undefined],
     ];
