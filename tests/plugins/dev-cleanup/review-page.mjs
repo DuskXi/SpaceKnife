@@ -19,6 +19,13 @@ export const findBrowser = () =>
 /** 容器里、CI 上，浏览器的沙箱不一定起得来。只有测试这样起它，打开的也只有这个插件自己的页面。 */
 const UNBOXED = process.platform === "linux" && (process.env.CI || process.getuid() === 0) ? ["--no-sandbox"] : [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** CI 的机器慢好多倍，又几份一起跑：等不到就算没过的时限，在那里放宽这么多倍。等到了就走，过的时候不会更慢。 */
+const PATIENCE = process.env.CI ? 10 : 1;
+/** 等到 `f` 说好了；一直等不到就答 false，由后面的断言说哪里不对。断言「已经发生」的，等它，不要固定等多少毫秒。 */
+export async function eventually(f, seconds = 20) {
+  for (const end = Date.now() + seconds * 1000 * PATIENCE; Date.now() < end; await sleep(50)) if (await f()) return true;
+  return false;
+}
 
 /** 和程序一样把用户文件夹换成 `~` 再给插件（crates/sk-server/src/plugins/api.rs 的 Home；默认就是开的）：
  *  答复里的 `home` 都换掉，参数里的换回来。 */
@@ -97,7 +104,7 @@ async function startBrowser(home) {
   try {
     await new Promise((r) => site.listen(0, "127.0.0.1", r));
     me.address = `http://127.0.0.1:${site.address().port}/`;
-    if (!(await within(20_000, cdp("Browser.getVersion")))) throw new Error(`浏览器二十秒没有起来：${said}`);
+    if (!(await within(20_000 * PATIENCE, cdp("Browser.getVersion")))) throw new Error(`浏览器 ${20 * PATIENCE} 秒没有起来：${said}`);
     return me;
   } catch (e) {
     await close();
@@ -208,7 +215,7 @@ export async function openPage({ tools, scan, home, language = "zh-CN", look = {
     return r.result.value;
   };
   page.until = async (expression, seconds = 20) => {
-    for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(50)) if (await page.eval(expression).catch(() => false)) return;
+    for (const end = Date.now() + seconds * 1000 * PATIENCE; Date.now() < end; await sleep(50)) if (await page.eval(expression).catch(() => false)) return;
     throw new Error(`等不到：${expression}\n${await page.eval("document.body?.innerText").catch(() => "")}`);
   };
   page.ready = () => page.until(`document.body.innerText.includes("没有读文件内容") && !document.querySelector(".top .icon-btn").disabled`, 45);

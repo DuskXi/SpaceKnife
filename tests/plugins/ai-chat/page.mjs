@@ -20,6 +20,11 @@ function happyDom() {
 const ROOT = join(import.meta.dirname, "../../..");
 const WEB = join(ROOT, "plugins/spaceknife.ai-chat/web");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** CI 的机器慢好多倍，又几份一起跑：等不到就算没过的时限，在那里放宽这么多倍。等到了就走，过的时候不会更慢。 */
+export const PATIENCE = process.env.CI ? 10 : 1;
+/** 等到 `f` 说好了；一直等不到也往下走，由后面的断言说哪里不对。断言「已经发生」的，等它，不要固定等多少毫秒。 */
+export const eventually = (f) => until(f, "").catch(() => false);
+
 /** 把钟停住再走：「提醒摆出来 0.7 秒以后再问就算看过了」（main.js 的 READ），机器停一下也会算进去，测「没来得及看」就要停着钟测。 */
 const now = Date.now;
 export const clock = { stop: () => ((at) => (Date.now = () => at))(now()), go: () => (Date.now = now) };
@@ -28,7 +33,7 @@ export const clock = { stop: () => ((at) => (Date.now = () => at))(now()), go: (
 export const scene = (fake) => `页面上：${globalThis.window?.document?.body?.textContent.replace(/\s+/g, " ").slice(-700) ?? "（没有打开）"}\n收到 ${fake.requests.length} 个请求；没连上的：${opened?.failed.join("、") || "没有"}`;
 let opened = null;
 export async function until(f, what, ms = 20_000) {
-  for (const end = performance.now() + ms; performance.now() < end; await sleep(10)) {
+  for (const end = performance.now() + ms * PATIENCE; performance.now() < end; await sleep(10)) {
     const v = await f();
     if (v) return v;
   }
@@ -101,9 +106,10 @@ export async function openPage({ at, tools, scan = null, store = {}, reach = {},
   page.type = (text) => (window.document.querySelector(".composer textarea").value = text);
   page.ask = (text) => (page.type(text), page.click("发送"));
   page.busy = () => !!window.document.querySelector(".send.stop");
-  // （字隔一帧才画上去：停止键没了，最后几个字可能还没到页面上）
-  page.idle = async () => (await until(() => !page.busy(), "回答完"), await sleep(40), true);
+  /** 该画的都画上去了：字隔一帧才画；画得慢的时候，插件会隔久一点再画，最多 2 秒（log.js 的 soon）。 */
+  const drawn = () => !page.log?.queued;
+  page.idle = async () => (await until(() => !page.busy() && drawn(), "回答完"), await sleep(40), true);
   /** 答完了，「说能删的」那几处也核对完了：记号都在了。固定等多少毫秒不行，机器一忙就不够。 */
-  page.settled = async () => (await until(() => !page.busy() && !page.doing, "答完并核对完", 20_000), await sleep(40), true);
+  page.settled = async () => (await until(() => !page.busy() && !page.doing && drawn(), "答完并核对完", 20_000), await sleep(40), true);
   return page;
 }

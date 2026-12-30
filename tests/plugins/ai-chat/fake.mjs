@@ -111,7 +111,7 @@ export async function startFake(answer, { models = [{ name: "fake:tools", size: 
       return json(200, { capabilities: m.capabilities, details: m.params ? { parameter_size: m.params } : {}, thinking: m.capabilities.includes("thinking") ? { values: [false, true], default: true } : undefined, ...(m.serving && { serving_context_length: m.serving }), model_info: { "general.architecture": "fake", "fake.context_length": m.most ?? context, "fake.block_count": 32, "fake.embedding_length": 4096, "fake.attention.head_count": 32, "fake.attention.head_count_kv": 8 } });
     }
     // （psLate：晚这么多毫秒才答，答的是那时候的）
-    if (path === "/api/ps") return void (await new Promise((r) => setTimeout(r, fake.psLate ?? 0)), json(200, { models: fake.loaded }));
+    if (path === "/api/ps") return void (await new Promise((r) => setTimeout(r, fake.psLate ?? 0).unref()), (fake.psGiven = (fake.psGiven ?? 0) + 1), json(200, { models: fake.loaded }));
     if (path === "/api/pull") {
       fake.pulls++;
       r.writeHead(200, { "content-type": "application/x-ndjson" });
