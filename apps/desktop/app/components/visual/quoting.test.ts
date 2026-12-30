@@ -70,23 +70,73 @@ it("a folder that is all in the frame is one, and the free space is none", () =>
   return vi.waitFor(() => expect(told()).toEqual([["v-a", [1, 4]]]));
 });
 
-it("is given when the key's end comes before the button's, whatever that says of the key", async () => {
+it("is given once, whichever of the key and the button is let go first, and never before both are", async () => {
   const q = make();
   const frame = () => (q.onDown(at(3, 2)), q.onMove(at(196, 97)));
-  frame();
-  key("keyup", "Control");
-  expect(told()).toEqual([]); // (what is in the frame is known when the button is up)
-  q.onUp(at(196, 97)); // (it says that Ctrl is held: WebKitGTK, when both are let go at once)
-  expect(q.picked.value).toBeNull();
-  await vi.waitFor(() => expect(told()).toEqual([["v-a", [1, 4]]]));
+  const letGo = () => key("keyup", "Control");
+  const up = (ctrlKey: boolean) => q.onUp(at(196, 97, { ctrlKey }));
+  let n = 0;
+  for (const [first, then] of [
+    [() => up(true), letGo], // the button, then the key
+    [letGo, () => up(false)], // the key, then the button
+    [letGo, () => up(true)], // both at once: WebKitGTK sends the key's first, and the button's says that it is held
+  ] as const) {
+    frame();
+    first();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(told(), "one is held still").toHaveLength(n);
+    then();
+    letGo(); // (one more that comes late)
+    n++;
+    await vi.waitFor(() => expect(told()).toHaveLength(n));
+    expect(told().at(-1)).toEqual(["v-a", [1, 4]]);
+    expect(q.picked.value).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(told()).toHaveLength(n);
+  }
   // let go and pressed once more before the button is up: held
   frame();
-  key("keyup", "Control");
+  letGo();
   key("keydown", "Control");
-  q.onUp(at(196, 97));
-  expect([q.picked.value!.n, told().length]).toEqual([2, 1]);
+  up(true);
+  await new Promise((r) => setTimeout(r, 5));
+  expect([q.picked.value!.n, told().length]).toEqual([2, n]);
+  letGo();
+  await vi.waitFor(() => expect(told()).toHaveLength(n + 1));
+});
+
+it("isn't given by what comes late, after it was called off or the window was left", async () => {
+  const q = make();
+  const nothing = async () => {
+    await new Promise((r) => setTimeout(r, 5));
+    expect([told(), q.picked.value]).toEqual([[], null]);
+  };
+  for (const end of [() => key("keydown", "Escape"), () => window.dispatchEvent(new Event("blur"))]) {
+    // in the middle of a frame: the key's end before, or after it was called off
+    for (const before of [true, false]) {
+      q.onDown(at(3, 2));
+      q.onMove(at(196, 97));
+      if (before) key("keyup", "Control");
+      end();
+      if (!before) key("keyup", "Control");
+      q.onUp(at(196, 97));
+      key("keyup", "Control");
+      await nothing();
+    }
+    // and with what was picked, when both are up but the key
+    q.onDown(at(20, 50));
+    q.onUp(at(20, 50));
+    end();
+    key("keyup", "Control");
+    await nothing();
+  }
+  // the next one is a new one
+  q.onDown(at(20, 50));
+  q.onUp(at(20, 50));
+  await new Promise((r) => setTimeout(r, 5));
+  expect(told()).toEqual([]);
   key("keyup", "Control");
-  await vi.waitFor(() => expect(told()).toHaveLength(2));
+  await vi.waitFor(() => expect(told()).toEqual([["v-a", [2]]]));
 });
 
 it("is over with Esc, another key, the window left, or another picture; a file's change alone isn't one", () => {
