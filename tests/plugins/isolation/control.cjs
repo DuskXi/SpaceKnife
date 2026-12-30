@@ -11,7 +11,9 @@ app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(permission !== "geolocation"));
   const open = (url) => {
-    const win = new BrowserWindow({ width: 700, height: 600, webPreferences: { sandbox: false } });
+    // （页面自己开的窗口不露面：点链接的那一种一下开出十几个，盖住了它，慢的机器上它被放慢，后面的就试不完）
+    const win = new BrowserWindow({ width: 700, height: 600, webPreferences: { sandbox: false, backgroundThrottling: false } });
+    win.webContents.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { show: false } }));
     void win.loadURL(url);
     return win.webContents;
   };
