@@ -12,6 +12,7 @@ import { palette } from "@/lib/theme";
 import { rgba } from "@/treemap/paint";
 
 import type { Space } from "./cells";
+import { GlError, link, watchContext, webgl2 } from "./glContext";
 import { Shape, Shapes, STRIDE } from "./lit";
 import type { Box } from "./types";
 
@@ -185,15 +186,28 @@ export class MarkLayer {
   private fence: WebGLSync | null = null;
   private last: Sheet | null = null;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    canvas.addEventListener("webglcontextlost", this.lost);
-    canvas.addEventListener("webglcontextrestored", this.restored);
+  private readonly unwatch: () => void;
+
+  /** `failed`: nothing can be lit, and why (once); null: it can again. */
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly failed: (why: GlError | null) => void) {
+    this.unwatch = watchContext(canvas, {
+      lost: this.lost,
+      back: this.restored,
+      gone: () => this.fail(new GlError("lost", "the context was lost")),
+    });
   }
+
+  private fail(why: GlError): void {
+    if (this.off) return;
+    this.off = true;
+    this.failed(why);
+  }
+  private off = false;
 
   /** The context and the program, before they are needed: compiling them takes a tenth of a second,
    *  and the driver only does it when something is drawn with them. */
   warm(polar: boolean): void {
-    if (this.last || !this.ready() || (polar ? this.polar : this.warmed)) return;
+    if (this.last || (polar ? this.polar : this.warmed) || !this.ready(polar)) return;
     const one = new Shapes();
     one.put([0, 0, 1, 1], [0, 0, 0, 0], 0);
     this.paint({ shapes: [one], box: { x: 0, y: 0, w: 1, h: 1 }, space: { w: 1, h: 1, gapX: 0, gapY: 0, polar: polar ? { cx: 0, cy: 0, unit: 1 } : null }, dpr: 1 }, 0, 0, 1, 1);
@@ -209,14 +223,22 @@ export class MarkLayer {
   }
   private warmed = false;
 
-  private ready(): boolean {
-    if (!this.gl) {
-      if (this.canvas.width !== 1) this.canvas.width = this.canvas.height = 1;
-      this.gl = this.canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
+  private ready(polar: boolean): boolean {
+    if (this.off) return false;
+    try {
+      if (!this.gl) {
+        if (this.canvas.width !== 1) this.canvas.width = this.canvas.height = 1;
+        this.gl = webgl2(this.canvas, { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
+      }
+      if (this.gl.isContextLost()) return false;
+      this.rect ??= this.make(RECT_VS, RECT_FS);
+      if (polar) this.polar ??= this.make(POLAR_VS, POLAR_FS);
+    } catch (err) {
+      if (!(err instanceof GlError)) throw err;
+      this.fail(err);
+      return false;
     }
-    if (!this.gl || this.gl.isContextLost()) return false;
-    this.rect ??= this.make(RECT_VS, RECT_FS);
-    return !!this.rect;
+    return true;
   }
 
   /** The GPU is still at the last one. */
@@ -231,7 +253,7 @@ export class MarkLayer {
 
   draw(s: Sheet): void {
     this.last = s;
-    if (!this.ready()) return;
+    if (!this.ready(!!s.space.polar)) return;
     const gl = this.gl!;
     const { canvas } = this;
     const up = (n: number, have: number, most: number) => Math.max(have > 1 ? Math.min(have, most) : 0, Math.min(most, Math.ceil(n / STEP) * STEP));
@@ -254,7 +276,7 @@ export class MarkLayer {
     gl.viewport(0, 0, w, h);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    const p = polar ? (this.polar ??= this.make(POLAR_VS, POLAR_FS)) : this.rect;
+    const p = polar ? this.polar : this.rect;
     if (p) {
       gl.useProgram(p.program);
       gl.uniform4f(p.view, x, y, w, h);
@@ -292,31 +314,21 @@ export class MarkLayer {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, shapes.data, 0, n);
   }
 
-  private make(vs: string, fs: string): Program | null {
+  private make(vs: string, fs: string): Program {
     const gl = this.gl!;
-    const program = gl.createProgram()!;
-    const shaders = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, text]) => {
-      const s = gl.createShader(type as number)!;
-      gl.shaderSource(s, text as string);
-      gl.compileShader(s);
-      gl.attachShader(program, s);
-      return s;
-    });
-    gl.linkProgram(program);
-    const ok = gl.getProgramParameter(program, gl.LINK_STATUS) || gl.isContextLost();
-    if (!ok) console.error(shaders.map((s) => gl.getShaderInfoLog(s)).join("\n"), gl.getProgramInfoLog(program));
-    for (const s of shaders) gl.deleteShader(s);
+    const program = link(gl, vs, fs);
     const at = (name: string) => gl.getUniformLocation(program, name);
-    return ok ? { program, view: at("u_view"), bands: at("u_bands"), origin: at("u_origin"), center: at("u_center") } : null;
+    return { program, view: at("u_view"), bands: at("u_bands"), origin: at("u_origin"), center: at("u_center") };
   }
 
-  private readonly lost = (e: Event): void => {
-    e.preventDefault(); // ask for it back
+  private readonly lost = (): void => {
     this.rect = this.polar = this.vao = this.buffer = this.fence = null;
     this.room = 0;
     this.warmed = false;
   };
   private readonly restored = (): void => {
+    if (this.off) this.failed(null);
+    this.off = false;
     if (this.last) this.draw(this.last);
   };
 
@@ -335,8 +347,7 @@ export class MarkLayer {
   }
 
   drop(): void {
-    this.canvas.removeEventListener("webglcontextlost", this.lost);
-    this.canvas.removeEventListener("webglcontextrestored", this.restored);
+    this.unwatch();
     this.rest();
     this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
     this.gl = this.rect = this.polar = this.fence = null;

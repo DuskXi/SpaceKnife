@@ -11,6 +11,7 @@ import { tokens } from "@design/tokens";
 
 import { recolor } from "@/treemap/gl";
 
+import { link } from "../glContext";
 import { GLOW_GLSL } from "../known";
 import { SLOT, STRIDE } from "./paint";
 import type { PolarXform } from "./geometry";
@@ -274,20 +275,4 @@ export class SectorRenderer {
   recolor(p: SectorPicture, fills: Float32Array | null): void {
     recolor(this.gl, p, fills);
   }
-}
-
-function link(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram {
-  const compile = (type: number, src: string) => {
-    const s = gl.createShader(type)!;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader error");
-    return s;
-  };
-  const p = gl.createProgram()!;
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "link error");
-  return p;
 }

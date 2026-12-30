@@ -19,7 +19,7 @@ function fakeCanvas(): { canvas: HTMLCanvasElement; calls: { name: string; args:
       },
     },
   );
-  const canvas = { getContext: () => gl } as unknown as HTMLCanvasElement;
+  const canvas = { getContext: () => gl, addEventListener: () => undefined, removeEventListener: () => undefined } as unknown as HTMLCanvasElement;
   return { canvas, calls };
 }
 

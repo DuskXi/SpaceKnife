@@ -7,7 +7,7 @@
      marks live in one plain object (`st`); the store's reads only trigger the watchers that hand them
      over. -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 import { tokens } from "@design/tokens";
 
@@ -15,6 +15,7 @@ import { useQuoting } from "@/components/visual/quoting";
 import LookMarks, { type LookBox } from "@/components/visual/LookMarks.vue";
 import MarkNote, { type NoteAbout } from "@/components/visual/MarkNote.vue";
 import MarkTags from "@/components/visual/MarkTags.vue";
+import NoPicture from "@/components/visual/NoPicture.vue";
 import { useDevicePixelRatio, useReducedMotion } from "@/composables/useMedia";
 import { classColors } from "@/lib/classes";
 import { diffTiers, maxChange } from "@/lib/diff";
@@ -29,7 +30,7 @@ import { type Hint, patchView, setting, useApp } from "@/state/store";
 import { lost } from "@/state/pointed";
 import { underPointer } from "@/state/under";
 import { type ColorMode, rgba } from "@/treemap/paint";
-import { acquireGl, type GlContext } from "@/visual/glContext";
+import { acquireGl, type GlContext, GlError, type Trouble, watchContext } from "@/visual/glContext";
 import { pointerBox, scaled } from "@/visual/hit";
 import { rowTitle } from "@/visual/rowTitle";
 import { type HostHandle, hosts } from "@/visual/hosts";
@@ -223,7 +224,7 @@ const live = () => ({ pace: { fpsGap: fpsGap.value, dynaSmooth: dynaSmooth.value
  * long as it takes: it is places, and state/pointed.ts finds them again. */
 function marksOf(light: boolean, now: MarkSet | null, out: Shapes): Made {
   const cur = st.cur;
-  if (!cur || !st.settings || st.anim) return { set: null };
+  if (!cur || !st.settings || st.anim || trouble.value) return { set: null };
   const f = cur.frame;
   const shown = now && alike(frameOf.get(now)!, f) ? now : null;
   const pictureOf = (generation: number) => (generation === f.info.generation ? f : st.before.find((x) => x.info.generation === generation && alike(x, f)));
@@ -508,6 +509,48 @@ const loops = {
 
 // ---------------------------------------------------------------- the context
 
+/** There is no picture, or nothing can be lit in it, and why: said in its place (NoPicture.vue). */
+const trouble = shallowRef<{ what: "picture" | "marks"; how: Trouble; detail: string; tried: boolean } | null>(null);
+let trying = false;
+function failed(what: "picture" | "marks", err: GlError): void {
+  console.error(err);
+  if (what === "marks" && trouble.value?.what === "picture") return;
+  trouble.value = { what, how: err.how, detail: err.message, tried: trying };
+  if (what === "marks") return queueMicrotask(remark); // no veil over what can't be lit
+  loops.main.stop();
+  onLeave(); // nothing of the picture is under the pointer
+  if (err.how !== "broken") return;
+  // the next frame begins from nothing: the visualization is asked for its program again
+  st.marking?.cut();
+  st.old?.instance.dispose();
+  st.cur?.instance.dispose();
+  st.old = st.cur = st.anim = null;
+}
+/** Draws something; what the graphics don't do is said, anything else is a mistake of the program's. */
+function draws(work: () => void): void {
+  try {
+    work();
+  } catch (err) {
+    if (!(err instanceof GlError)) throw err;
+    failed("picture", err);
+  }
+}
+/** The canvases, made anew: one whose context is gone for good never gets another. */
+const canvases = ref(0);
+async function again(): Promise<void> {
+  releaseContext?.();
+  releaseContext = null;
+  canvases.value++;
+  await nextTick();
+  if (!host.value) return;
+  trying = true;
+  if (acquire()) {
+    trouble.value = null;
+    applyFrame();
+  }
+  trying = false;
+}
+
 let releaseContext: (() => void) | null = null;
 /** Has the marks' layer made ready while nothing else is to be done, before something is pointed at. */
 let warm: (() => void) | null = null;
@@ -520,13 +563,17 @@ function acquire(): boolean {
   try {
     glc = acquireGl(canvas);
   } catch (err) {
-    console.error(err);
+    if (!(err instanceof GlError)) throw err;
+    failed("picture", err);
     return false;
   }
   st.glc = glc;
   st.ctx = { canvas, gl: glc.gl, text, shared: (key, make) => glc.shared(key, make) };
   st.hoverView = new HoverView(hoverUnder.value!, hoverOver.value!);
-  const lit = new MarkLayer(markCanvas.value!);
+  const lit = new MarkLayer(markCanvas.value!, (why) => {
+    if (why) failed("marks", why);
+    else if (trouble.value?.what === "marks") trouble.value = null;
+  });
   st.marking = new Marking(lit, markCanvas.value!, { full: veilFull.value!, light: veilLight.value! }, {
     make: marksOf,
     shown: (full, light) => {
@@ -544,30 +591,31 @@ function acquire(): boolean {
   warm = () => {
     if (typeof requestIdleCallback === "function") requestIdleCallback(() => st.marking && st.cur && lit.warm(st.cur.frame.layout === "polar.v1"), { timeout: 3000 });
   };
-  const lost = (ev: Event) => {
-    ev.preventDefault(); // ask for it back
-    loops.main.stop();
-  };
   // the GL objects went with the context: the instances make theirs again, the last frame is painted again
   const restored = () => {
+    if (trouble.value?.what === "picture") trouble.value = null;
     glc.restored();
-    st.old?.instance.contextRestored();
-    st.old?.instance.dispose();
-    st.old = null;
-    st.anim = null;
-    if (st.cur) {
-      st.cur.instance.contextRestored();
-      if (st.settings) st.cur.instance.setFrame(st.cur.frame, st.settings);
-    }
-    loops.main.run();
+    draws(() => {
+      st.old?.instance.contextRestored();
+      st.old?.instance.dispose();
+      st.old = null;
+      st.anim = null;
+      if (st.cur) {
+        st.cur.instance.contextRestored();
+        if (st.settings) st.cur.instance.setFrame(st.cur.frame, st.settings);
+      }
+    });
+    if (trouble.value?.what !== "picture") loops.main.run();
     syncHover("picture"); // a transition cut short never reaches its end
     remark();
   };
-  canvas.addEventListener("webglcontextlost", lost);
-  canvas.addEventListener("webglcontextrestored", restored);
+  const unwatch = watchContext(canvas, {
+    lost: () => loops.main.stop(),
+    back: restored,
+    gone: () => failed("picture", new GlError("lost", "")),
+  });
   releaseContext = () => {
-    canvas.removeEventListener("webglcontextlost", lost);
-    canvas.removeEventListener("webglcontextrestored", restored);
+    unwatch();
     loops.main.stop();
     loops.breath.stop();
     loops.marks.stop();
@@ -601,7 +649,7 @@ function onVisibility(): void {
     if (!lose) return;
     loops.main.stop();
     loops.breath.stop();
-    lose.loseContext(); // the host's lost handler keeps it restorable (preventDefault)
+    lose.loseContext(); // watchContext keeps it restorable
     loops.marks.stop();
     st.marking?.cut();
     st.marking?.rest();
@@ -628,6 +676,13 @@ const knownRows = useApp((s) => (frame.value ? knownFor(props.viewId, frame.valu
 
 /** A new frame, or a colour-mode / paint-setting change: hand it to the component. */
 function applyFrame(): void {
+  draws(() => {
+    handOver();
+    // (one visualization may fail where another is drawn)
+    if (trouble.value?.how === "broken" && trouble.value.what === "picture") trouble.value = null;
+  });
+}
+function handOver(): void {
   const f = frame.value;
   if (!f || !st.ctx) return;
   const component = componentFor(f.layout);
@@ -942,10 +997,10 @@ const empty = computed(() => {
 
 <template>
   <div ref="host" class="treemap" :data-view-id="viewId" @mousemove="onMove" @mouseleave="onLeave" @click="onClick" @dblclick="onDouble" @contextmenu="onMenu" @pointerdown="quoting.onDown" @pointermove="quoting.onMove" @pointerup="quoting.onUp" @pointercancel="quoting.clear">
-    <canvas ref="glCanvas" class="treemap-layer" />
+    <canvas :key="`gl${canvases}`" ref="glCanvas" class="treemap-layer" />
     <div ref="veilFull" class="mark-veil" />
     <div ref="veilLight" class="mark-veil" />
-    <canvas ref="markCanvas" class="mark-canvas" width="1" height="1" />
+    <canvas :key="`marks${canvases}`" ref="markCanvas" class="mark-canvas" width="1" height="1" />
     <div ref="hoverUnder" class="hover-look" />
     <canvas ref="textCanvas" class="treemap-layer" />
     <div ref="hoverOver" class="hover-look" />
@@ -966,5 +1021,6 @@ const empty = computed(() => {
     <div v-if="picked" class="quote-count" role="status">{{ quoteSays(picked.n) }}</div>
     <MarkNote v-if="noted?.said.note" ref="note" :about="noted" :view-id="viewId" />
     <div v-if="empty" class="treemap-empty">{{ view?.state.compare ? t("两次之间没有变化") : t("这里没有任何占用空间的内容") }}</div>
+    <NoPicture v-if="trouble" v-bind="trouble" @again="again" />
   </div>
 </template>

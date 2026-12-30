@@ -230,7 +230,7 @@ interface VisualInstance<F> {
 - **帧类型**：外壳代码只看到不含几何的 `VisualFrame`（通用列、`names`、`rowOf(key)`）；`RectFrame` 带 `x y w h`，`PolarFrame` 带 `a0 a1 r0 r1`。`decodeVisualFrame` 按二进制帧头的布局解码，不认识的布局返回 null。
 - **锚点**：`label` 是标签中心；`tag` 是组件自己画标签标记的位置（树图和火焰图为标记左上角，极坐标为标记中心）；`badge` 是角标的中心，宿主画「减少动画」下的静态变化角标时以它为中心、再收进 `bounds`（树图的锚点是块的右下角，角标因此落在右下角）。
 - **注册**（`visual/registry.ts`）：`registerVisual(c)` 遇到 API 版本不同、没有解码器的布局、重复的布局时抛错；`componentFor(layout)`、`registeredLayouts()`、`visualCapabilities()`。内置组件在 `visual/builtins.ts` 登记，连接之前 import。
-- **宿主**（`apps/desktop/app/components/visual/Host.vue`）：一个视图一个 WebGL2 上下文和三层画布（GL、文字、呼吸），程序经 `ctx.shared(key, make)` 缓存，上下文丢失后重建并用最后一帧重画，卸载时 `WEBGL_lose_context`。每个显示帧宿主先清屏、设好混合，再依次调用实例的 `draw`：
+- **宿主**（`apps/desktop/app/components/visual/Host.vue`）：一个视图一个 WebGL2 上下文和三层画布（GL、文字、呼吸），程序经 `ctx.shared(key, make)` 缓存，上下文丢失后重建并用最后一帧重画，卸载时 `WEBGL_lose_context`。上下文和着色器程序都只从 `visual/glContext.ts` 拿（`webgl2`、`link`、`watchContext`）：拿不到（没有显卡的 Linux 上，Chromium 不再改用软件画）、丢了 5 秒没有恢复、驱动不接受着色器，都抛 `GlError`，由宿主在图的位置说明原因和办法（`components/visual/NoPicture.vue`），三种图一个样；只有标记层（`markLayer.ts`）拿不到时，图照常，下边一行说明。每个显示帧宿主先清屏、设好混合，再依次调用实例的 `draw`：
   - 放大：旧实例 `draw({zoom: {row, t: 缓出}, alpha: 1 − 淡出})`，新实例 `draw({alpha: 淡入})`；返回时反过来，新实例从被点的行收回。
   - 切换可视化（reason 为 `visual`，或前后帧的 visual / layout 不同）：交叉淡入，时长 `motion.duration.swap` = 200 ms；「减少动画」时直接换。旧实例在动画结束后释放。
   - 每个组件自己定义「把这一行展开到满屏」：树图是矩形仿射；火焰图 sx = root.w/w、sy = 1，平移到根条所在的带，文字只移动锚点；火焰-极坐标图是极坐标仿射 [sθ, tθ, sr, tr] = [1 + (1/Δ − 1)t, −(t0/Δ)t, 1, −k·ring_w·t]（Δ、t0 以圈计，k 为环号），被点的扇区展开到满圈并收进中心圆。
