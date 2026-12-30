@@ -17,8 +17,13 @@ import { get, resetState, set, type ViewData } from "./store";
 
 const view = { info: { generation: 3 }, frame: { count: 3, cls: [1, 1, 0], kind: [0, 1, 0], rowOf: (k: number) => (k > 90 ? -1 : 0) } } as unknown as ViewData;
 const hint = () => get().views.v1!.hint;
+const ask = (h: Partial<PluginHover>) => hoverForPlugin({ view: "p", request: 1, hover: { view_id: "v1", generation: 3, nodes: [], inside: [], special: "", finding: false, levels: 5, total: 100, seen: 100, outside: 0, missing: 0, color: "", ...h } } as PluginAskEvent, "A");
 async function hover(h: Partial<PluginHover>) {
-  await hoverForPlugin({ view: "p", request: 1, hover: { view_id: "v1", generation: 3, nodes: [], inside: [], special: "", finding: false, levels: 5, total: 100, seen: 100, outside: 0, missing: 0, color: "", ...h } } as PluginAskEvent, "A");
+  let over = false;
+  const asked = ask(h).then(() => (over = true));
+  await vi.advanceTimersByTimeAsync(0);
+  if (!over) await vi.advanceTimersByTimeAsync(40); // it waits for word of the pointer
+  await asked;
   vi.advanceTimersByTime(20); // a frame
   return said.at(-1);
 }
@@ -59,6 +64,102 @@ describe("what the pointer is on in a plugin", () => {
     expect(hint()).toBeUndefined();
     await hover({ nodes: [5] });
     vi.advanceTimersByTime(10_001); // not heard of any more
+    expect(hint()).toBeUndefined();
+  });
+
+  // the plugin's page lies from (600, 100) to (900, 700); the edge that makes it wider is over its first pixels
+  const page = '<div class="treemap"></div><div class="plugin-column"><div class="col-resizer"></div><div class="plugin-place"></div></div>';
+  const PICTURE = [300, 400] as const;
+  const PLUGIN = [700, 400] as const;
+  const move = ([clientX, clientY]: readonly [number, number], more: object = {}) =>
+    noteForHover({ type: "pointermove", isTrusted: true, buttons: 0, clientX, clientY, target: document.querySelector(".col-resizer"), ...more } as unknown as Event);
+  const setPage = (): void => {
+    document.body.innerHTML = page;
+    document.querySelector(".plugin-place")!.getBoundingClientRect = () => new DOMRect(600.4, 99.6, 300, 600);
+    set({ pluginOnTop: true });
+  };
+  afterEach(() => void (window.sk = undefined as never));
+
+  it("waits for nothing where the pointer leaves the window's page: there a move onto the plugin's place is one here", async () => {
+    setPage();
+    for (const platform of ["win32", "darwin"] as const) {
+      window.sk = { platform } as never;
+      move(PICTURE);
+      said.length = 0;
+      await ask({ nodes: [5] }); // (no timer runs here)
+      expect(said).toEqual([{ lit: false }]);
+      move(PLUGIN);
+      await ask({ nodes: [5] });
+      expect(said).toEqual([{ lit: false }, { lit: false }]);
+      pointerAway();
+      expect((await hover({ nodes: [5] }))!.lit).toBe(true);
+      endHover();
+    }
+  });
+
+  it("is lit when the pointer came over from the picture without a word (WebKitGTK)", async () => {
+    setPage();
+    const focus = vi.fn();
+    window.sk = { platform: "linux", plugins: { focus } } as never;
+    move(PICTURE);
+    move(PLUGIN, { isTrusted: false }); // made up by a script
+    expect((await hover({ nodes: [5] }))!.lit).toBe(false);
+    move(PICTURE);
+    expect((await hover({ nodes: [5] }))!.lit).toBe(false);
+    move(PLUGIN); // the last that the window hears of it
+    expect((await hover({ nodes: [5] }))!.lit).toBe(true);
+    // which may also come when it is lit already, or a frame after the page has asked
+    move(PLUGIN);
+    expect(hint()).toMatchObject({ nodes: [5] });
+    move(PICTURE);
+    said.length = 0;
+    const late = ask({ nodes: [6] });
+    await vi.advanceTimersByTimeAsync(18);
+    move(PLUGIN);
+    await vi.advanceTimersByTimeAsync(40);
+    await late;
+    expect([said, hint()]).toMatchObject([[{ lit: true }], { nodes: [6] }]);
+    // it asks for another meanwhile: only that one is answered
+    move(PICTURE);
+    said.length = 0;
+    const both = [ask({ nodes: [7] }), ask({ nodes: [8] })];
+    move(PLUGIN);
+    await vi.advanceTimersByTimeAsync(60);
+    await Promise.all(both);
+    expect([said, hint()]).toMatchObject([[{ lit: true }], { nodes: [8] }]);
+    move([700, 80]);
+    expect(hint()).toBeUndefined();
+    // and back to the picture it goes out, however often
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(2000);
+      move(PLUGIN);
+      expect((await hover({ nodes: [5] }))!.lit).toBe(true);
+      move(PICTURE);
+      expect(hint()).toBeUndefined();
+    }
+    // covered, or put away: that place is the window's own
+    set({ pluginOnTop: false });
+    move(PLUGIN);
+    expect((await hover({ nodes: [5] }))!.lit).toBe(false);
+    expect(focus).not.toHaveBeenCalled(); // where the keyboard is has nothing to do with it
+  });
+
+  it("takes the pointer for the plugin's from the page's first pixel to its last, and not while something is dragged (WebKitGTK)", async () => {
+    setPage();
+    window.sk = { platform: "linux" } as never;
+    const over = async (at: readonly [number, number], more: object = {}) => {
+      vi.advanceTimersByTime(2000);
+      move(PICTURE);
+      move(at, more);
+      return (await hover({ nodes: [5] }))!.lit;
+    };
+    for (const at of [[600, 400], [899, 400], [700, 100], [700, 699]] as const) expect([at, await over(at)]).toEqual([at, true]);
+    for (const at of [[599, 400], [900, 400], [700, 99], [700, 700]] as const) expect([at, await over(at)]).toEqual([at, false]);
+    // the edge is held, and is as narrow as it goes: the pointer is in there, and still the window's
+    expect(await over(PLUGIN, { buttons: 1 })).toBe(false);
+    move(PLUGIN, { type: "pointerup" });
+    expect((await hover({ nodes: [5] }))!.lit).toBe(true);
+    move(PLUGIN, { type: "pointerdown", buttons: 1 });
     expect(hint()).toBeUndefined();
   });
 
