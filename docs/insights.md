@@ -157,6 +157,7 @@ i18n.zh-tw.title = "Steam 遊戲"
 
 - `reason` 说三件事：它是什么；直接删除会怎样；推荐的清理方式。语气中性、陈述事实，不吓唬人，也不鼓动删除。**不写「删除是安全的」「放心」**：规则只认名字和位置，担保不了；写会丢什么、「一般会重新生成」、要不要重新下载（内置规则有测试查这几个词，中英文都查）。
 - 名字通用的目录（`build`、`target`、`dist`）用负的优先级，并在 `reason` 里提醒确认；用 `exclude` 排除系统与应用安装目录。
+- **只凭名字认的，一般不写 `safe`**：装好的程序里也会有同名的文件夹，删了那个程序就用不了，而便携程序放在哪里都行，`exclude` 列不全。`node_modules`、`venv` 都是 `review`，`reason` 里先请人确认它在自己的项目里。`safe` 留给位置固定的缓存，和到哪里都会自动重建的（如 `__pycache__`）。
 - 归某个应用所有的整个目录（虚拟机、游戏、聊天数据）用 5，免得里面的 `node_modules`、`build` 被误判成可删的开发产物。
 - 优先写较长的字面路径（`AppData/Local/Docker`），少用以通配符结尾的短模式：每个模式都按它最有辨识度的字面部分建索引（最后一段名称、上级名称、扩展名或名称前缀），完全没有字面部分的模式每次查询都要测试，会拖慢速度。
 
@@ -225,12 +226,12 @@ pub struct RuleSet // rules(), get(id), match_path / match_many / match_node（�
 
 | id | 标题 | 平台 | 优先级 | 清理 |
 |---|---|---|---|---|
-| `node-modules` | node_modules 依赖目录 | 全部 | 1 | 可直接删 |
-| `python-venv` | Python 虚拟环境 | 全部 | 1 | 可直接删 |
+| `node-modules` | node_modules 依赖目录 | 全部 | 1 | 确认后再删 |
+| `python-venv` | Python 虚拟环境 | 全部 | 1 | 确认后再删 |
 | `conda-env` | conda 环境 | 全部 | 1 | 用应用 / 命令清理 |
 | `pycache` | Python 字节码缓存 | 全部 | -5 | 可直接删 |
 | `dev-tool-caches` | 开发工具缓存 | 全部 | 0 | 可直接删 |
-| `js-framework-build` | 前端框架构建输出 | 全部 | 0 | 可直接删 |
+| `js-framework-build` | 前端框架构建输出 | 全部 | 0 | 确认后再删 |
 | `visual-studio-cache` | Visual Studio 解决方案缓存 | 全部 | 0 | 可直接删 |
 | `cargo-target` | 构建输出（target） | 全部 | -10 | 确认后再删 |
 | `build-output` | 构建输出 | 全部 | -10 | 确认后再删 |
@@ -279,7 +280,7 @@ pub struct RuleSet // rules(), get(id), match_path / match_many / match_node（�
 | `ios-firmware` | iOS 固件安装包 | 全部 | 0 | 可直接删 |
 | `windows-temp` | 临时文件 | Windows | 0 | 可直接删 |
 | `explorer-thumbcache` | 缩略图缓存 | Windows | 0 | 可直接删 |
-| `driver-installers` | 显卡驱动安装包 | Windows | 0 | 可直接删 |
+| `driver-installers` | 显卡驱动安装包 | Windows | 0 | 确认后再删 |
 | `gpu-shader-cache` | 显卡着色器缓存 | Windows | 0 | 可直接删 |
 | `apt-cache` | APT 软件包缓存 | Linux | 0 | 可直接删 |
 | `dnf-cache` | DNF / YUM 软件包缓存 | Linux | 0 | 可直接删 |
