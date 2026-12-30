@@ -1133,9 +1133,11 @@ fn join(parent: &str, name: &str) -> String {
     }
 }
 
-/// A path as given, made plain: Windows' `\\?\C:\…` is `C:\…`.
+/// A path as given, made plain: Windows' `\\?\C:\…` is `C:\…`. White space before it is no part of an
+/// absolute path, and hides no network one ([`local_path`]). What is at its end is the name's: next to
+/// `twin ` there can be `twin`, and one never stands in for the other, not when it is gone either.
 pub fn plain_path(p: &str) -> String {
-    let p = p.trim();
+    let p = p.trim_start();
     if cfg!(windows)
         && let Some(rest) = p.strip_prefix(r"\\?\").or_else(|| p.strip_prefix("//?/"))
         && rest.as_bytes().get(1) == Some(&b':')
@@ -1321,9 +1323,13 @@ impl Tools {
                     .call("tree.find", json!({"scan_id": scan_id, "path": p}))
                     .await?;
                 if r["node"].is_null() {
+                    let end = match p.ends_with(char::is_whitespace) {
+                        true => "; this one ends in white space, which counts as part of the name",
+                        false => "",
+                    };
                     return Err(RpcError::invalid_params(format!(
                         "{p} is not in scan {scan_id} (paths are absolute, as the system writes \
-                         them)"
+                         them{end})"
                     )));
                 }
                 let path = self
@@ -3081,6 +3087,33 @@ mod tests {
     }
 
     const T: u32 = 1_700_000_000;
+
+    /// White space at the end is the name's; before the path it hides no network path.
+    #[test]
+    fn a_path_keeps_its_end() {
+        for end in [" ", "  ", "\n", "\t", "\u{3000}", "\u{a0}", " \r\n"] {
+            let p = format!("/a/twin{end}");
+            assert_eq!(plain_path(&format!(" \n\u{3000}{p}")), p);
+            assert!(!same_path(&p, "/a/twin"), "{end:?}");
+        }
+        if !cfg!(windows) {
+            return;
+        }
+        assert_eq!(plain_path(" \\\\?\\C:\\twin "), "C:\\twin ");
+        for net in [
+            r"\\server\share",
+            "//server/share",
+            r"\/server",
+            r"\\?\UNC\server\share",
+        ] {
+            for start in ["", " ", "\t", "\r\n", "\u{3000}", "\u{a0} "] {
+                for end in ["", " ", "\n"] {
+                    let e = local_path(&format!("{start}{net}{end}")).unwrap_err();
+                    assert!(e.message.contains("network path"), "{start:?}{net}{end:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_comparison_says_what_moved_beside_the_old_numbers() {

@@ -42,6 +42,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 
 - **Cleanup notes don't vouch for anything any more.** 34 of the built-in notes (what a folder is and how to clean it) said that deleting was "safe". SpaceKnife goes by a folder's name and place and can't promise that, so they now say what is lost, how it usually comes back and what has to be downloaded again.
 - **`node_modules` and Python environments that belong to a program are no longer called ready to delete.** SpaceKnife goes by a folder's name and place, and took the ones that portable programs, game tools and ready-made packages carry for a project's; without them such a program stops working. Where the place shows that they are a program's own, they aren't suggested any more; everywhere else the note asks you to make sure first that the folder is in a project of your own. The same goes for the output of front-end frameworks (`.next`, `.nuxt` …) and for a folder named `NVIDIA` or `AMD` in a drive's root. On Windows, the JetBrains Toolbox app no longer counts as a cache.
+- **An AI assistant (MCP) no longer gets the wrong one of two nearly equal names.** When it named a file whose name ends in a space, and one of the same name without the space lay next to it, SpaceKnife took that one, for the Delete basket too; a path is now taken exactly as it is given.
 - **Folder masks with an extension find folders.** `\*.app` or `\*.photoslibrary` in the filter box matched nothing, because a mask that ends in an extension only looked at files.
 - **Chinese in paths and numbers no longer falls back to a serif font (mostly on Windows).** Paths, sizes and the other monospaced text showed their Chinese characters in SimSun; they now use the bundled Noto Sans SC, like the rest of the interface ([#31](https://github.com/DuskXi/SpaceKnife/issues/31)).
 - **Disks: no more garbled model and serial number for some NVMe drives (Windows).** When a drive's driver answered the identify request with the wrong page, its binary fields were shown as text; SpaceKnife now checks the answer and otherwise keeps the names Windows reports ([#33](https://github.com/DuskXi/SpaceKnife/issues/33)).
@@ -108,6 +109,7 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
 
 - **清理说明不再替你担保。** 内置的说明（这个文件夹是什么、怎样清理）里有 34 条写着「删除是安全的」。SpaceKnife 是按名字和位置认的，保证不了这一点，所以现在只写会丢什么、一般怎么找回来、要不要重新下载。
 - **程序自带的 `node_modules` 和 Python 环境不再被说成可以直接删除。** SpaceKnife 是按名字和位置认的，便携程序、游戏工具、整合包自带的也被当成了项目里的，删了那个程序就用不了。现在位置上看得出是程序自带的，不再列进清理建议；其余的，说明里会请你先确认它在自己的项目里。前端框架的构建输出（`.next`、`.nuxt` 等）和盘根目录里叫 `NVIDIA`、`AMD` 的文件夹也一样。Windows 上，JetBrains Toolbox 程序本身不再被算进缓存。
+- **AI 助手（MCP）不会再把名字几乎一样的两项认错。** 助手用路径指一个名字末尾有空格的文件，旁边又有不带空格的同名文件时，以前认成了后者，放进删除篮的也是它；现在按原样认。
 - **带扩展名的文件夹掩码找得到文件夹了。** 过滤框里的 `\*.app`、`\*.photoslibrary` 以前什么都匹配不到，因为以扩展名结尾的掩码只看了文件。
 - **路径和数字里的中文不再落到宋体（主要在 Windows 上）。** 路径、大小等等宽文字里的中文以前显示成系统的宋体，现在和界面其他地方一样用内置的 Noto Sans SC（[#31](https://github.com/DuskXi/SpaceKnife/issues/31)）。
 - **「本机磁盘」里部分 NVMe 盘的型号和序列号不再是乱码（Windows）。** 有的驱动对识别请求返回了另一种数据，里面的二进制内容被当成文字显示；现在先核对，不对就保留 Windows 报告的名称（[#33](https://github.com/DuskXi/SpaceKnife/issues/33)）。

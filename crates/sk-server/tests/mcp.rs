@@ -433,11 +433,11 @@ fn the_tools_hold_up_beyond_the_simple_cases() {
 
     // a network path is never opened (Windows would sign in to that computer)
     if cfg!(windows) {
-        let unc = m.tool(
-            "scan",
-            json!({"paths": "\\\\example.invalid\\share", "wait_seconds": 0}),
-        );
-        assert!(error_of(&unc).contains("network path"), "{unc}");
+        for start in ["", " ", "\n\t"] {
+            let path = format!("{start}\\\\example.invalid\\share");
+            let unc = m.tool("scan", json!({"paths": path, "wait_seconds": 0}));
+            assert!(error_of(&unc).contains("network path"), "{unc}");
+        }
     }
     m.finish();
 }
