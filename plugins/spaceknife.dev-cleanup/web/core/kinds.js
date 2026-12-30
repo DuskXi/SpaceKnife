@@ -15,6 +15,7 @@
 //   alone    in no project at all: "sure": it is listed all the same, "unsure": apart; without it: not
 //   fetched  folders in it where the tool itself puts whole repositories or projects; any other in it is
 //            somebody's work
+//   brought  a program may bring its own along, and doesn't run without it (PROGRAM)
 //   need     what making it again takes (NEEDS)
 //   what, redo, lost, size   what it is, how it is made again, what does not come back, and why
 //            deleting it can free less than it seems
@@ -28,7 +29,7 @@ export const JUNK = [".DS_Store", "desktop.ini", "Thumbs.db", ".directory"];
 
 export const KINDS = [
   {
-    id: "node", title: "node_modules（依赖包）", names: ["node_modules"], deps: true, alone: "unsure", need: "download",
+    id: "node", title: "node_modules（依赖包）", names: ["node_modules"], brought: true, deps: true, alone: "unsure", need: "download",
     proofs: [{ beside: ["package.json"] }, { inside: [".package-lock.json"] }, { inside: [".modules.yaml"] }, { inside: [".yarn-integrity"] }, { inside: [".yarn-state.yml"] }],
     what: "npm、pnpm 或 Yarn 按 package.json 装进来的依赖。",
     redo: "在项目里运行 npm install（或 pnpm install、yarn install）。本机缓存里没有的要联网重新下载，带原生代码的包还要重新编译。",
@@ -73,7 +74,7 @@ export const KINDS = [
     lost: "配置时手工给的选项（记在 CMakeCache.txt 里），编译好的程序，_deps 里直接改过的依赖。程序在这里运行过的话，它写下的数据、结果、日志也在里面。",
   },
   {
-    id: "venv", title: "Python 虚拟环境", names: [".venv", "venv"], any: "pyvenv.cfg", common: true, alone: "unsure", need: "download",
+    id: "venv", title: "Python 虚拟环境", names: [".venv", "venv"], brought: true, any: "pyvenv.cfg", common: true, alone: "unsure", need: "download",
     proofs: [{ inside: ["pyvenv.cfg"] }],
     only: ["pyvenv.cfg", "Lib/", "lib/", "lib64*", "Scripts/", "bin/", "Include/", "include/", "share/", "etc/", "man/", ".gitignore", ".lock", "CACHEDIR.TAG", "pip-selfcheck.json"],
     what: "一份 Python 环境：解释器，和给这个项目装的包。",
@@ -101,14 +102,14 @@ export const KINDS = [
     lost: "pytest 记着的「上次失败的测试」。",
   },
   {
-    id: "web", title: "前端框架的构建产物", names: [".next", ".nuxt", ".svelte-kit", ".vite", ".angular", ".docusaurus"], need: "compile",
+    id: "web", title: "前端框架的构建产物", names: [".next", ".nuxt", ".svelte-kit", ".vite", ".angular", ".docusaurus"], brought: true, need: "compile",
     proofs: [{ beside: ["package.json"] }],
     what: "Next.js、Nuxt、SvelteKit、Vite、Angular、Docusaurus 生成的页面和构建缓存。",
     redo: "运行项目的 dev 或 build 命令重新生成，通常不用联网。",
     lost: "如果这台电脑就用它提供网站，删了网站会停，直到重新构建。",
   },
   {
-    id: "nitro", title: "Nuxt、Nitro 打好的网站（.output）", names: [".output"], common: true, fetched: ["server"], need: "compile",
+    id: "nitro", title: "Nuxt、Nitro 打好的网站（.output）", names: [".output"], brought: true, common: true, fetched: ["server"], need: "compile",
     proofs: [{ beside: ["package.json"], some: ["nitro.json", "server/", "public/"] }],
     what: "Nuxt 或 Nitro 构建好、可以直接运行的网站。",
     redo: "运行 nuxt build（或 nuxt generate）重新生成，通常不用联网。",
@@ -152,7 +153,7 @@ export const KINDS = [
     lost: "我们不知道有什么会丢。",
   },
   {
-    id: "vendor", title: "vendor（Composer、Go 的依赖）", names: ["vendor"], common: true, deps: true, need: "download",
+    id: "vendor", title: "vendor（Composer、Go 的依赖）", names: ["vendor"], brought: true, common: true, deps: true, need: "download",
     proofs: [{ beside: ["composer.json"], inside: ["autoload.php"] }, { beside: ["go.mod"], inside: ["modules.txt"] }],
     what: "Composer 或 go mod vendor 放进项目里的依赖。",
     redo: "运行 composer install（或 go mod vendor）。缓存里没有的要联网下载。",
@@ -217,6 +218,7 @@ export const DOUBTS = {
   unchecked: "东西太多，没有查完里面有没有别人的项目或版本库。只看它所在的文件夹再查一次。",
   repository: "里面还有版本库（{name}）：没有提交、没有推送的改动会跟着没有。",
   project: "里面还有一个项目（{name}），看不出是不是工具放的。",
+  program: "它在一个像是程序的文件夹里（{name}，里面直接放着程序的文件）：可能是那个程序自带的，删了那个程序就不能用了。",
   synced: "里面有 {names} 的整个同步文件夹：删了它，云端和你的其他设备上的也可能会删。",
   list: "旁边没有依赖清单（requirements.txt、pyproject.toml 等）：删了就查不到装过什么。",
 };
@@ -243,6 +245,10 @@ export const REPOSITORY = [".git", ".hg", ".svn", ".jj"];
 export const PROJECT = [...REPOSITORY, "Cargo.toml", "package.json", "pyproject.toml", "setup.py", "requirements.txt", "go.mod", "pom.xml", "build.sbt", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "CMakeLists.txt", "composer.json", "Podfile", "Package.swift", "pubspec.yaml", "build.zig", "ProjectSettings", "*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj", "*.uproject"];
 /** Of these, what a build never writes into its own output (CMake makes *.sln and *.csproj there). */
 export const SOURCE = PROJECT.filter((name) => !name.startsWith("*") && name !== "ProjectSettings");
+
+/** What lies right in the folder of a program that somebody put wherever they liked; all of a line. Many bring
+ *  their own node_modules or Python along, with a package.json next to it, and don't run without. */
+export const PROGRAM = [["*.exe", "*.dll"], ["*.exe", "package.json"], ["unins*.exe"], ["icudtl.dat"], ["AppRun"]];
 
 /** What a dependency can be installed from exactly as it was, and what a Python environment can. */
 export const LOCKS = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"];

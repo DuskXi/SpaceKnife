@@ -3,7 +3,7 @@
 // puts the rows of its answer into words.
 
 import { CACHES } from "./caches.js";
-import { KINDS, LOCKS, PROJECT, PYTHON_LISTS, REPOSITORY, SOURCE, SPECIAL, UNSURE } from "./kinds.js";
+import { KINDS, LOCKS, PROGRAM, PROJECT, PYTHON_LISTS, REPOSITORY, SOURCE, SPECIAL, UNSURE } from "./kinds.js";
 
 /** Smaller folders are left out, and the page says so: thousands of them would hide the large ones. */
 export const SMALLEST = 1 << 20;
@@ -56,6 +56,8 @@ const sets = {
   around: { any: [{ has: SOURCE }, { has: loose, has_none: KINDS.flatMap((k) => k.any ?? []), name_none: shared }], name_none: SPECIAL, not_in: ["made"] },
   repository: { has: REPOSITORY, name_none: SPECIAL, not_in: ["made"] },
   locked: { has: LOCKS, name_none: SPECIAL, not_in: ["made"] },
+  // (what a build made may well be a program)
+  program: { any: PROGRAM.map((all) => ({ has_all: all })), name_none: MADE, not_in: ["made"] },
   // a worktree of git, or a submodule: its `.git` is a file; and the names of the worktrees that the main
   // repository knows
   linked: { has: [".git"], has_none: [".git/"], not_in: ["made"] },
@@ -79,7 +81,7 @@ const all = { without: ["control", "linked"] };
 const source = { without: [...all.without, "made", "lacking", "special"] };
 /** The names in it: folders, and files. */
 const names = { inside: ["*/"], inside_except: ["*/"] };
-const owner = ["project", "around", "repository", "locked"];
+const owner = ["project", "around", "repository", "locked", "program"];
 const tables = {
   made: { of: "made", owner, ...names, beside: PYTHON_LISTS, measures: { all: { without: ["control"] } }, limit },
   lacking: { of: "lacking", owning_none: "made", owner, ...names, limit },

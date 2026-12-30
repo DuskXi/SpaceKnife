@@ -86,7 +86,7 @@ test("没有旁证、但在项目里的，放在「拿不准」里并说明原�
 
 test("不该认的哪里都不出现", () => {
   const all = [...sure(), ...result.unsure.map((i) => rel(i.path))];
-  for (const no of ["资料/build", "资料/target", "code/in-place", "code/venv-in-place", "code/scripts/build", "code/stuff", "code/library", "code/small", "somewhere", "code/ue/Saved", "code/cmake-vs/out/build/x64-Debug/", "Users"]) {
+  for (const no of ["资料/build", "资料/target", "code/in-place", "code/venv-in-place", "code/scripts/build", "code/stuff", "code/library", "code/small", "somewhere", "code/ue/Saved", "code/cmake-vs/out/build/x64-Debug/", "Users", "Downloads"]) {
     assert.deepEqual(all.filter((p) => (no.endsWith("/") ? p.startsWith(no) : p === no || (p.startsWith(`${no}/`) && p !== "资料/build/inner-app/node_modules"))), [], no);
   }
   // 认出来的里面的，不另外列
@@ -405,11 +405,38 @@ test("命令：只写看得出来的；别人起的名字不平常就不写进�
   assert.deepEqual(["a.cpython-312.pyc", "a.cpython-39.opt-1.pyc", "python3.11", "a.pyc", "python3"].map(pythonIn), ["3.12", "3.9", "3.11", null, null]);
 });
 
+test("放在用户自己的地方的程序：里面带着的放进「拿不准」；自己在做的不受影响", async () => {
+  const at = join(work.dir, "programs");
+  const f = writer(at);
+  const node = (path) => (f(`${path}/package.json`), f(`${path}/node_modules/x/x.js`, 1_200_000));
+  const venv = (path) => (f(`${path}/requirements.txt`), f(`${path}/venv/pyvenv.cfg`), f(`${path}/venv/Lib/x.py`, 1_200_000));
+  const put = (path, ...names) => names.forEach((n) => f(`${path}/${n}`));
+  put("Apps/服务", "Foo.exe", "Foo.dll"), node("Apps/服务/server");
+  put("Apps/环境", "Foo.exe", "Foo.dll"), venv("Apps/环境");
+  put("Apps/装的", "Foo.exe", "unins000.exe"), node("Apps/装的/server");
+  put("Apps/单个", "Foo.exe"), node("Apps/单个");
+  put("Apps/便携", "Code.exe", "icudtl.dat"), node("Apps/便携/data/extensions/ext");
+  put("home/squashfs-root", "AppRun"), node("home/squashfs-root/usr/lib/foo/server");
+  // 自己在做的：是版本库；上面只是放着一个安装包；编译出来的程序
+  put("dev/game", ".git/HEAD", "game.exe", "sdl.dll"), node("dev/game");
+  put("dev", "setup.exe"), node("dev/site");
+  put("dev/net", "App.csproj", "bin/Debug/App.dll"), f("dev/net/bin/Debug/App.exe", 1_200_000);
+  put("dev/cmk", "CMakeLists.txt", "build/CMakeCache.txt", "build/CMakeFiles/x", "build/sdl.dll"), f("dev/cmk/build/app.exe", 1_200_000);
+  const { scan_id } = await tools.call("scan", { paths: [at] });
+  const all = await look({ tools, scan: (await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id) });
+  await tools.call("close_scan", { scan_id });
+  const way = (i) => i.path.slice(at.length + 1).replaceAll("\\", "/");
+  assert.deepEqual(all.projects.flatMap((p) => p.items.map(way)).sort(), ["dev/cmk/build", "dev/game/node_modules", "dev/net/bin", "dev/site/node_modules"]);
+  assert.deepEqual(all.unsure.map(way).sort(), ["Apps/便携/data/extensions/ext/node_modules", "Apps/单个/node_modules", "Apps/服务/server/node_modules", "Apps/环境/venv", "Apps/装的/server/node_modules", "home/squashfs-root/usr/lib/foo/server/node_modules"]);
+  assert.ok(all.unsure.every((i) => i.doubt[0] === DOUBTS.program), "写明为什么");
+  assert.equal(all.unsure.find((i) => way(i).startsWith("Apps/服务")).doubt[1].name, "服务", "是哪个程序");
+});
+
 test("盘、用户文件夹本身不算项目；装好的程序里的不看", () => {
   for (const p of ["C:\\", "~", "C:\\Users", "C:\\Users\\lenny", "/", "/home", "/home/lenny", "/Users/lenny", "/root"]) assert.ok(paths.isTooHigh(p), p);
   for (const p of ["C:\\src", "~\\app", "~/app", "C:\\Users\\lenny\\app", "/home/lenny/app", "/srv"]) assert.ok(!paths.isTooHigh(p), p);
-  for (const p of ["C:\\Program Files\\nodejs\\node_modules", "~\\AppData\\Local\\Programs\\x\\node_modules", "/usr/lib/node_modules", "/opt/x/vendor", "~\\.pyenv\\versions\\x", "/home/lenny/.oh-my-zsh/x", "/Users/lenny/Library/Application Support/x/y"]) assert.ok(paths.isInstalled(p), p);
-  for (const p of ["D:\\Program Files Backup\\x", "~\\src\\app", "/home/lenny/usr/x", "/home/lenny/app/.claude/worktrees/x"]) assert.ok(!paths.isInstalled(p), p);
+  for (const p of ["C:\\Program Files\\nodejs\\node_modules", "~\\AppData\\Local\\Programs\\x\\node_modules", "/usr/lib/node_modules", "/opt/x/vendor", "~\\.pyenv\\versions\\x", "/home/lenny/.oh-my-zsh/x", "/Users/lenny/Library/Application Support/x/y", "/Applications/X.app/Contents/x", "~/Applications/X.app/Contents/x", "/Volumes/disk/X.app/Contents/x"]) assert.ok(paths.isInstalled(p), p);
+  for (const p of ["D:\\Program Files Backup\\x", "~\\src\\app", "/home/lenny/usr/x", "/home/lenny/app/.claude/worktrees/x", "~/code/my.app/node_modules", "~/code/my.app/ios/Contents/x"]) assert.ok(!paths.isInstalled(p), p);
 });
 
 test("路径：上级、相对；名字怎么比", () => {
