@@ -4150,7 +4150,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "sk-core"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4191,11 +4191,11 @@ dependencies = [
 
 [[package]]
 name = "sk-identify"
-version = "0.3.7"
+version = "0.3.8"
 
 [[package]]
 name = "sk-native"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "libc",
  "rayon",
@@ -4206,7 +4206,7 @@ dependencies = [
 
 [[package]]
 name = "sk-protocol"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "chrono",
  "regex",
@@ -4220,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "sk-server"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -4265,7 +4265,7 @@ dependencies = [
 
 [[package]]
 name = "sk-store"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "libc",
  "memmap2",
@@ -4354,7 +4354,7 @@ dependencies = [
 
 [[package]]
 name = "spaceknife-desktop"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "block2",
  "gtk",
