@@ -26,11 +26,12 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - AI assistants and the JSON export get the same facts.
 - **File classes go deeper, and the colors with them.** Three small squares follow **Classes** in the toolbar: coarse is the classes as before, medium their groups (source code, build output, virtual disks…), fine the languages and formats (Rust, Python, MP4…). Click one or press `Shift+C`: no block moves, only the colors change.
   - The colors in one class are shades of the same family, about a dozen in a picture. A color once given stays for the rest of the scan.
+  - **Choose how the classes are colored.** Settings › Appearance › **Class colors**: several colors per class; one color per class, only lighter and darker, which stays calm with many levels; or that with Programs in teal, further from the green of Data. Each choice has a sample next to it.
   - The legend of **Classes** can be clicked: look at one class alone, with clearly different colors in it and everything else gray.
   - The **Classes** page of the details panel opens to groups and languages. Filters know them too: `:class:code/rust`.
   - Files in a project count as what they are: weights as data, pictures as pictures; build output, downloaded packages and version control as code. Settings › File classes changes that.
 - **Point at a row, see it in the picture.** Rest the pointer on a class, a color in the legend, one of the largest files, a tag, a search result, a change in a comparison or an item in the delete basket, and its blocks are striped while the rest dims. Where only part of a block is it, that much of the block is striped. In the command palette a filter shows what it would leave before you press Enter. The other way round, pointing at a block marks its row in the list. The filter and the selection stay as they are; Settings › Appearance › **Light up what you point at in a list** switches it off.
-- **Known places have a light.** Folders such as a Steam library, Docker's data or a Git repository have a light along their edge and say what they are, and the parts of a path that belong to one are bracketed. Only the largest few in a picture are lit, and several of a kind side by side share one light. One that is only named like that has no light and says "Named like …". It only says what a folder is, not that it can be deleted. Settings › Appearance › Point out known places turns it off.
+- **Known places are marked.** Folders such as a Steam library, Docker's data or a Git repository have a light along their edge and say what they are, and the parts of a path that belong to one are bracketed. Only the largest few in a picture are marked, and several of a kind side by side share one mark. Settings › Appearance › **Mark style** changes the light to a short bar in front of the name, or to the words alone. One that is only named like that has no mark and says "Named like …". It only says what a folder is, not that it can be deleted. Settings › Appearance › Point out known places turns it off.
 - **See what is mostly in a folder.** The hover card and the details panel have a bar and a line such as "Looks like: Model training (4 of them)", and the details say why. The **Classes** page can sort **By purpose** instead: how much goes to models and training, photos, code and projects, and where the largest places are. All of it is worked out from names, extensions and sizes; no file is read.
 - **Scanning several drives at once is much faster on Windows.** As soon as you picked more than one place, SpaceKnife listed every folder of all of them, even of drives it could have read in seconds. Now each one is read the fastest way there is for it, all at the same time: whole NTFS drives with the MFT quick scan, the rest folder by folder. Two drives with 14 million items together took 13 seconds instead of 27 on the test computer.
   - **Scan details**, the status bar and the log say how each place was read and how long it took. If the quick scan doesn't work for one drive, only that one is listed instead, and you see why.
@@ -86,11 +87,12 @@ What is already done for the next version, **0.3.8**, and not in a release yet. 
   - AI 助手和 JSON 导出也带上这些信息。
 - **类别可以分得更细，颜色跟着分。** 工具栏的「类别」后面多了三个小方块：粗是原来的大类，中分到组（源代码、编译产物、虚拟磁盘……），细到语言和格式（Rust、Python、MP4……）。点一下或按 `Shift+C` 就换，方块不动，只换颜色。
   - 同一大类的几种颜色是一个色系，一幅图大约十来种。一次扫描里给过的颜色一直不变。
+  - **类别怎么上色可以选。** 「设置 › 外观 › 类别的配色」：一类多色；一类一色，只分深浅，层数开得多也不乱；或者再把程序挪到青，离数据的绿远一点。每种旁边都有样子。
   - 「类别」的图例现在能点：点一个大类就只看它，里面的按不同颜色分开，别的变灰。
   - 详情面板的「类别」页能展开到组和语言。过滤也认：`:class:代码/Rust`。
   - 项目里的文件按文件本身算：权重归数据，图片归图片；编译出来的、下载的依赖包和版本库归代码。设置「文件类别」里可以换。
 - **指着一行，图上就亮。** 鼠标停在一个类别、图例里的一种颜色、一个最大文件、一种标签、一条匹配结果、对比里的一项变化或删除篮里的一项上，它在图上的块就盖上条纹，其余变暗。一块里只有一部分是它时，占多少铺多少。在命令面板里写过滤式，不用按回车就看得到会剩下哪些。反过来，指着图上的一块，列表里代表它的那一行会标出来。过滤和选中都不变；不想要就关掉「设置 › 外观 › 在图上亮出指着的那一行」。
-- **认得的地方亮一道光。** Steam 游戏库、Docker 的数据、Git 仓库这类文件夹，边上有一道光，写着它是什么；路径里属于它的几段也括起来。一幅图里只亮最大的几处，挨在一起的同类合成一道。只是名字像的不亮，写「像是…」。它只说明这是什么，不表示可以删。设置「外观 › 标出认得的地方」可以关掉。
+- **认得的地方标出来了。** Steam 游戏库、Docker 的数据、Git 仓库这类文件夹，边上有一道光，写着它是什么；路径里属于它的几段也括起来。一幅图里只标最大的几处，挨在一起的同类只标一次。「外观 › 标记的样子」里可以换成名字前的一根短竖条，或者只写名字。只是名字像的不标，写「像是…」。它只说明这是什么，不表示可以删。设置「外观 › 标出认得的地方」可以关掉。
 - **文件夹里主要是什么，一眼看得到。** 悬停卡和详情面板多了一条占比和一句话，比如「看起来是模型训练，有 4 个」，详情里写着凭什么。「类别」页可以换成「按用途」：模型和训练、照片和图片、代码和项目各占多少，最大的几处在哪。都按名字、扩展名和大小推断，不读文件内容。
 - **Windows 上一次扫几个盘快多了。** 以前只要选了不止一个位置，就全部逐个文件夹地列，连几秒就能读完的盘也一样。现在每个位置各用最快的办法，同时进行：整个 NTFS 盘用 MFT 快速扫描，其余的逐个文件夹列出。在测试用的电脑上，两个盘共 1400 万项从 27 秒降到 13 秒。
   - 「扫描详情」、状态栏和日志写明每个位置用的是哪种、花了多久。某个盘用不了快速扫描时，只有它改用硬扫描，并写明原因。
