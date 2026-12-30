@@ -415,7 +415,10 @@ test("放在用户自己的地方的程序：里面带着的放进「拿不准�
   put("Apps/环境", "Foo.exe", "Foo.dll"), venv("Apps/环境");
   put("Apps/装的", "Foo.exe", "unins000.exe"), node("Apps/装的/server");
   put("Apps/单个", "Foo.exe"), node("Apps/单个");
-  put("Apps/便携", "Code.exe", "icudtl.dat"), node("Apps/便携/data/extensions/ext");
+  put("Apps/便携", "Foo.exe", "icudtl.dat"), node("Apps/便携/plugins/ext");
+  put("home/foo.AppDir", "AppRun"), node("home/foo.AppDir/usr/lib/foo/server");
+  // 这两处内置规则也可能认得，那就根本不列；认不得的，还有上面那些凭据
+  put("Apps/VSCode", "Code.exe", "icudtl.dat"), node("Apps/VSCode/data/extensions/ext");
   put("home/squashfs-root", "AppRun"), node("home/squashfs-root/usr/lib/foo/server");
   // 自己在做的：是版本库；上面只是放着一个安装包；编译出来的程序
   put("dev/game", ".git/HEAD", "game.exe", "sdl.dll"), node("dev/game");
@@ -427,7 +430,8 @@ test("放在用户自己的地方的程序：里面带着的放进「拿不准�
   await tools.call("close_scan", { scan_id });
   const way = (i) => i.path.slice(at.length + 1).replaceAll("\\", "/");
   assert.deepEqual(all.projects.flatMap((p) => p.items.map(way)).sort(), ["dev/cmk/build", "dev/game/node_modules", "dev/net/bin", "dev/site/node_modules"]);
-  assert.deepEqual(all.unsure.map(way).sort(), ["Apps/便携/data/extensions/ext/node_modules", "Apps/单个/node_modules", "Apps/服务/server/node_modules", "Apps/环境/venv", "Apps/装的/server/node_modules", "home/squashfs-root/usr/lib/foo/server/node_modules"]);
+  const isEither = (i) => /^(Apps\/VSCode|home\/squashfs-root)\//.test(way(i));
+  assert.deepEqual(all.unsure.filter((i) => !isEither(i)).map(way).sort(), ["Apps/便携/plugins/ext/node_modules", "Apps/单个/node_modules", "Apps/服务/server/node_modules", "Apps/环境/venv", "Apps/装的/server/node_modules", "home/foo.AppDir/usr/lib/foo/server/node_modules"]);
   assert.ok(all.unsure.every((i) => i.doubt[0] === DOUBTS.program), "写明为什么");
   assert.equal(all.unsure.find((i) => way(i).startsWith("Apps/服务")).doubt[1].name, "服务", "是哪个程序");
 });
