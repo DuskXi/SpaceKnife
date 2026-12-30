@@ -378,6 +378,7 @@ describe("a plugin changes the picture", () => {
   it("lets no key through that was pressed before the keyboard was here", () => {
     const press = (type: string, timeStamp: number, isTrusted = true) => noteUser({ type, key: "Delete", timeStamp, isTrusted, target: document.querySelector(".picture") } as unknown as Event);
     set({ plugin: { id: "a", name: "A", view: "p" } as never });
+    focus.mockReturnValue(true);
     window.dispatchEvent(new Event("focus"));
     vi.advanceTimersByTime(5000); // (what else holds keys off is over)
     const came = performance.now();
@@ -392,6 +393,7 @@ describe("a plugin changes the picture", () => {
     expect(press("keydown", came - 50)).toBe(false);
     expect(press("keydown", came - 150)).toBe(true);
     // it went to the plugin: what comes before it is back wasn't meant for here, however new
+    focus.mockReturnValue(false);
     window.dispatchEvent(new Event("blur"));
     expect(press("keydown", performance.now())).toBe(true);
     // here, though nobody said so: one key is lost at most
@@ -402,6 +404,28 @@ describe("a plugin changes the picture", () => {
     expect(press("keydown", came - 3_600_000)).toBe(false);
     set({ plugin: null });
     expect(press("keydown", came - 150)).toBe(false);
+  });
+
+  it("holds the next keys off when the user is back, not when this page got the keyboard behind another window", async () => {
+    const press = () => noteUser({ type: "keydown", key: "Delete", timeStamp: performance.now() + 1, isTrusted: true, target: document.querySelector(".picture") } as unknown as Event);
+    set({ plugin: { id: "a", name: "A", view: "p" } as never });
+    // they type to the plugin, and go to another window
+    focus.mockReturnValue(false);
+    window.dispatchEvent(new Event("blur"));
+    await Promise.resolve();
+    front = false;
+    // its page is put away meanwhile: this one is told that it has the keyboard, in a window that isn't in front
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(60_000);
+    // back, and they type on
+    front = true;
+    focus.mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+    vi.advanceTimersByTime(200);
+    expect([press(), press()]).toEqual([true, true]);
+    vi.advanceTimersByTime(600); // they stopped, and saw where they are
+    expect(press()).toBe(false);
+    set({ plugin: null });
   });
 
   it("leaves the keys alone where the events are on another clock", async () => {

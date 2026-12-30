@@ -192,6 +192,10 @@ export function noteUser(e: Event): boolean {
 
 if (typeof window !== "undefined") {
   window.addEventListener("focus", () => {
+    // WebKit says so too when this page becomes the one that has the keyboard in a window that isn't in
+    // front (macOS: the plugin's page was put away meanwhile). It says it again when the user is back, and
+    // only then do the next moments count
+    if (!document.hasFocus()) return;
     backAt = Date.now();
     cameAt = Math.min(cameAt || Infinity, performance.now());
     if (theirs) theirs.keyboard = true;
