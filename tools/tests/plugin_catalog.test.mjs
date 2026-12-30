@@ -120,6 +120,10 @@ test("a change of plugins alone runs their checks, and none of the program's", {
   assert.equal(areas("plugins/spaceknife.a/web/a.js", "apps/desktop/app/app.vue"), "desktop plugins");
   assert.equal(areas("apps/desktop/pnpm-lock.yaml"), "desktop plugins"); // happy-dom, for the pages' tests
   assert.equal(areas("crates/sk-core/src/plugins/manifest.rs"), "rust plugins");
-  assert.equal(areas("tools/plugins/catalog.mjs"), "rust desktop electron plugins");
+  assert.equal(areas("tools/plugins/catalog.mjs"), "rust desktop electron plugins site");
   assert.equal(areas("docs/plugins.md"), "");
+  // the website goes online with a release only: what breaks it has to show here
+  assert.equal(areas("site/src/pages/index.astro", "docs/images/filter.png"), "site");
+  assert.equal(areas(".github/workflows/pages.yml"), "site");
+  assert.equal(areas("site/src/content/docs/docs/settings.md"), "desktop site"); // the help pages in the program
 });

@@ -96,7 +96,7 @@ cd apps/desktop && pnpm typecheck && pnpm test
 cd apps/electron-shell && pnpm typecheck && pnpm test
 ```
 
-If you changed the documentation or the website, also run `pnpm -C site build`. A bug fix comes with a test that fails without it.
+If you changed the documentation or the website, also run `pnpm -C site build` and `pnpm -C site check-links`. A bug fix comes with a test that fails without it.
 
 Guidelines:
 

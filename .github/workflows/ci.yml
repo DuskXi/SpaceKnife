@@ -27,6 +27,7 @@ jobs:
       desktop: ${{ steps.areas.outputs.desktop }}
       electron: ${{ steps.areas.outputs.electron }}
       plugins: ${{ steps.areas.outputs.plugins }}
+      site: ${{ steps.areas.outputs.site }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,7 +53,7 @@ jobs:
             areas=$(bash .github/scripts/ci-areas.sh < changed.txt)
           else
             echo "(everything)" > changed.txt
-            areas=$'rust=true\ndesktop=true\nelectron=true\nplugins=true'
+            areas=$'rust=true\ndesktop=true\nelectron=true\nplugins=true\nsite=true'
           fi
           echo "$areas" | tee -a "$GITHUB_OUTPUT"
           { echo "### Jobs to run"; echo; echo "$areas" | sed 's/^/- /'; echo; echo "Changed files:"; echo; echo '```'; cat changed.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -402,11 +403,52 @@ jobs:
 
       - name: Build the main process and preload
         run: pnpm build
+
+  # The website, built as for its deployment and not deployed: that happens with a release only
+  # (pages.yml), so what breaks it has to show here.
+  site:
+    name: Website
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASTRO_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: site/package.json
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # (the token: more questions an hour for the newest release; without an answer it builds as well)
+      - name: Build
+        run: pnpm build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Links between its pages
+        run: pnpm check-links
+
   # The one check branch protection requires: skipped jobs report under their unexpanded matrix
   # name, so requiring each job would leave a pull request waiting forever.
   result:
     name: CI passed
-    needs: [changes, plugins, rust, fs-matrix, desktop, electron]
+    needs: [changes, plugins, rust, fs-matrix, desktop, electron, site]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

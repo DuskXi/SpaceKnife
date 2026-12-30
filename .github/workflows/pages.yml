@@ -1,20 +1,26 @@
 # The website (site/, Astro) on GitHub Pages: https://spaceknife.kaltsit.dev/ (custom domain,
 # set in the repository's Pages settings; duskxi.github.io/SpaceKnife/ redirects there)
-# Rebuilt when the site, its screenshots or icons change, and when a release is published or edited
-# (the download buttons point at the newest release, read from the GitHub API at build time; a
-# release starts a rebuild on main, see from-main), and by the Download mirror workflow once the
-# release's files are on the mirror (download-mirror.yml): the buttons link to the mirror's copies
-# then (repository variable DOWNLOAD_BASE_URL; unset: GitHub's).
+#
+# It is built and deployed when a release is published or edited, not when main changes: the pages say
+# how the newest version is used, and nobody can download that one before. (Published, not tagged:
+# when a tag is pushed its files are still to be built.) Always from main, see from-main.
+#
+# The download buttons point at the newest release, read from the GitHub API at build time. So this
+# runs twice for a release: at once, with the files on GitHub; and again when the Download mirror
+# workflow (download-mirror.yml) has the files on the mirror, with those (repository variable
+# DOWNLOAD_BASE_URL; unset, or without the mirror's copy: GitHub's).
+#
+# To change the website in between:
+#
+#   gh workflow run pages.yml --ref main
+#
+# That deploys what is on main. Between the merge of a version and its release it brings that version's
+# help out before anybody can download it, and so does editing an older release then.
+#
+# What breaks the website shows in CI (ci.yml, job site), which builds it and checks its links.
 name: Website
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "site/**"
-      - "docs/images/**"
-      - "design/build/**"
-      - ".github/workflows/pages.yml"
   release:
     types: [published, edited, deleted]
   workflow_dispatch:

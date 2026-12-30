@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Which CI jobs a change needs. Reads the changed paths (one per line) on stdin and prints
-# rust=true|false, desktop=true|false, electron=true|false and plugins=true|false, the format of
-# $GITHUB_OUTPUT.
+# rust=true|false, desktop=true|false, electron=true|false, plugins=true|false and site=true|false, the
+# format of $GITHUB_OUTPUT.
 # A path not listed here runs the Rust job: running a spare job is cheaper than skipping a needed one.
 set -euo pipefail
 
@@ -9,11 +9,12 @@ rust=false
 desktop=false
 electron=false
 plugins=false
+site=false
 while IFS= read -r path; do
   [ -n "$path" ] || continue
   case "$path" in
     # read by every job: the workflow itself, the design tokens and icons (generated into design/build,
-    # which the interface imports and the layout tests compare with), the developer tools and their
+    # which the interface and the website import and the layout tests compare with), the developer tools and their
     # tests (they read crates/ and design/), and the TypeScript protocol generated from sk-protocol
     .github/workflows/ci.yml | .github/scripts/ci-areas.sh | design/tokens/* | design/icons/* | design/build/* \
       | tools/* | crates/sk-protocol/* | apps/desktop/app/protocol/generated.ts)
@@ -21,6 +22,7 @@ while IFS= read -r path; do
       desktop=true
       electron=true
       plugins=true
+      site=true
       ;;
     # its own workflow runs it (plugin-isolation.yml)
     tests/plugins/isolation/*) ;;
@@ -57,6 +59,11 @@ while IFS= read -r path; do
     # the help pages the interface bundles (@site), and their pictures
     site/src/content/* | site/src/assets/*)
       desktop=true
+      site=true
+      ;;
+    # the website, the pictures it shows, and the workflow that puts it online
+    site/* | docs/images/* | .github/workflows/pages.yml)
+      site=true
       ;;
     docs/insights.md) # sk-core's insights tests check the rules library against it
       rust=true
@@ -65,11 +72,11 @@ while IFS= read -r path; do
     packaging/console-launcher/*)
       rust=true
       ;;
-    # documentation, the website, artwork, packaging tests and repository meta: nothing in CI builds or
+    # documentation, artwork, packaging tests and repository meta: nothing in CI builds or
     # tests them (the packaging tests run in the Portable and macOS build workflows)
-    docs/* | site/* | design/app-icon/* | design/social/* | design/README.md | packaging/* \
+    docs/* | design/app-icon/* | design/social/* | design/README.md | packaging/* \
       | README.md | README.zh-CN.md | CONTRIBUTING.md | CODE_OF_CONDUCT.md | SECURITY.md | TODO.md | LICENSE \
-      | UNRELEASED.md | .github/ISSUE_TEMPLATE/* | .github/pull_request_template.md | .github/workflows/pages.yml \
+      | UNRELEASED.md | .github/ISSUE_TEMPLATE/* | .github/pull_request_template.md \
       | .github/workflows/macos.yml | .github/workflows/portable.yml | .github/workflows/release.yml \
       | .github/workflows/windows-installer.yml | .github/workflows/installer-experiments.yml \
       | .github/workflows/release-check.yml | release-notes/*) ;;
@@ -83,3 +90,4 @@ echo "rust=$rust"
 echo "desktop=$desktop"
 echo "electron=$electron"
 echo "plugins=$plugins"
+echo "site=$site"
