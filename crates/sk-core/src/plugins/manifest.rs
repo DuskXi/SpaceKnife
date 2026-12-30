@@ -721,6 +721,23 @@ pub fn id_ok(id: &str) -> bool {
         && !package::device_name(id)
 }
 
+/// Whether an id is one for whoever made the plugin: those starting with [`OFFICIAL_PREFIX`] are the
+/// official plugins', and those of the official ones all do.
+pub fn id_for(id: &str, official: bool) -> Result<(), String> {
+    match (id.strip_prefix(OFFICIAL_PREFIX), official) {
+        (Some(rest), false) => Err(tr!(
+            "{prefix} 开头的 id 只给官方插件用，别的用作者自己的名字开头，像 {example}",
+            prefix = OFFICIAL_PREFIX,
+            example = format!("yourname.{rest}")
+        )),
+        (None, true) => Err(tr!(
+            "官方插件的 id 要以 {prefix} 开头",
+            prefix = OFFICIAL_PREFIX
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// A character nobody sees, or that turns the text around it: a name with one can pass for
 /// another.
 pub fn invisible(c: char) -> bool {

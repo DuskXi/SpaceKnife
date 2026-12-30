@@ -1075,7 +1075,7 @@ fn messages_about_a_manifest() {
 
     let sly = PAGE.replace("[requires]", "\"\\u001b[2J✓ ok\" = 1\n[requires]");
     let dir = b.folder(&page_files(&sly));
-    let (_, problems) = check(&dir, &Host::new("0.3.8"));
+    let (_, problems) = check(&dir, &Host::new("0.3.8"), false);
     assert!(!problems.is_empty());
     for text in problems
         .iter()
@@ -1107,7 +1107,7 @@ fn what_the_user_points_out() {
     assert!(said(true) && !said(false));
     let plain = b.look(&page_files(PAGE)).unwrap();
     assert!(!plain.manifest.page.as_ref().unwrap().quotes);
-    let (_, problems) = check(&b.folder(&with("[\"files\"]")), &Host::new("0.3.8"));
+    let (_, problems) = check(&b.folder(&with("[\"files\"]")), &Host::new("0.3.8"), false);
     assert!(problems[0].contains("page.takes"), "{problems:?}");
 }
 

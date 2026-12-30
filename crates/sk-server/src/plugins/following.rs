@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use parking_lot::Mutex;
 use sk_core::plugins::Installed;
 use sk_core::plugins::follow::{self, Anchor, Copy, No};
-use sk_core::plugins::manifest::Manifest;
+use sk_core::plugins::manifest::{Manifest, OFFICIAL_PREFIX};
 use sk_core::plugins::package::{Files, MAX_FILES};
 use sk_core::plugins::registry::{Record, Source};
 use sk_core::tr;
@@ -114,7 +114,7 @@ impl PluginHost {
             }
             _ => return Err(tr!("先启用这个插件：它要有自己的页面")),
         };
-        if p.record.source != Source::File || plugin.starts_with("spaceknife.") {
+        if p.record.source != Source::File || plugin.starts_with(OFFICIAL_PREFIX) {
             return Err(tr!("只有从文件安装的插件能这样开发"));
         }
         let at = Anchor::of(folder)?;

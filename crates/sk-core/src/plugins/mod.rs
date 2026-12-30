@@ -52,7 +52,7 @@ use address::{Address, Reach};
 use advisories::{Told, What};
 use content::Content;
 use explain::{Change, Notice};
-use manifest::{Host, Manifest, OFFICIAL_PREFIX, Permission, Place};
+use manifest::{Host, Manifest, Permission, Place};
 pub use package::PackageError as Error;
 use package::{Digests, Files};
 use registry::{Bound, Filled, Left, Record, Registry, Source, Stamp};
@@ -790,28 +790,7 @@ impl Plugins {
 
     /// Why a plugin from `source` can't be installed here.
     fn objections(&self, m: &Manifest, content: &Content, source: &Source) -> Vec<String> {
-        let mut out = Vec::new();
-        let official = *source == Source::Official;
-        let rules = || {
-            content.rules.iter().any(|r| {
-                let own = [&r.text.title, &r.text.note, &r.text.app];
-                let translated = r.i18n.values().flatten().filter(|(k, _)| *k != "reason");
-                own.into_iter()
-                    .chain(translated.map(|(_, v)| v))
-                    .any(|v| manifest::names_us(v))
-            })
-        };
-        if !official && (m.names_us() || rules()) {
-            out.push(tr!(
-                "插件、作者和各种标题的名字里不能有 SpaceKnife：会让人以为是我们做的"
-            ));
-        }
-        if (*source == Source::Official) != m.id.starts_with(OFFICIAL_PREFIX) {
-            out.push(tr!(
-                "{prefix} 开头的 id 只给官方插件用",
-                prefix = OFFICIAL_PREFIX
-            ));
-        }
+        let mut out = passed_off(m, content, *source == Source::Official);
         out.extend(m.unfit(&self.host));
         if m.has_code()
             && let Err(no) = self.code
@@ -1558,9 +1537,35 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// What only the official plugins may call themselves, in one that isn't (or the other way round).
+fn passed_off(m: &Manifest, content: &Content, official: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let rules = || {
+        content.rules.iter().any(|r| {
+            let own = [&r.text.title, &r.text.note, &r.text.app];
+            let translated = r.i18n.values().flatten().filter(|(k, _)| *k != "reason");
+            own.into_iter()
+                .chain(translated.map(|(_, v)| v))
+                .any(|v| manifest::names_us(v))
+        })
+    };
+    if !official && (m.names_us() || rules()) {
+        out.push(tr!(
+            "插件、作者和各种标题的名字里不能有 SpaceKnife：会让人以为是我们做的"
+        ));
+    }
+    out.extend(manifest::id_for(&m.id, official).err());
+    out
+}
+
 /// `plugin check`: what is wrong with a plugin (a folder or a `.skplugin`), without installing or
-/// running anything. The manifest when it could be read, and the problems.
-pub fn check(path: &Path, host: &Host) -> (Option<(Manifest, Content, Files)>, Vec<String>) {
+/// running anything. The manifest when it could be read, and the problems. `official`: it is one of
+/// this program's own.
+pub fn check(
+    path: &Path,
+    host: &Host,
+    official: bool,
+) -> (Option<(Manifest, Content, Files)>, Vec<String>) {
     let files = match Files::read(path) {
         Ok(f) => f,
         Err(e) => return (None, vec![e.message]),
@@ -1571,6 +1576,7 @@ pub fn check(path: &Path, host: &Host) -> (Option<(Manifest, Content, Files)>, V
     };
     let (content, mut problems) = Content::read(&m, &files);
     problems.extend(page::unbuilt(&m, &files));
+    problems.extend(passed_off(&m, &content, official));
     problems.extend(m.unfit(host));
     (Some((m, content, files)), shown(problems))
 }

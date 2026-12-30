@@ -96,7 +96,7 @@ jobs:
         run: |
           shopt -s nullglob
           for m in plugins/*/plugin.toml; do
-            target/debug/spaceknife-cli plugin check --next "$(dirname "$m")"
+            target/debug/spaceknife-cli plugin check --official --next "$(dirname "$m")"
           done
 
       # Tests of a plugin's page run it in happy-dom, which they take from the interface's packages.
