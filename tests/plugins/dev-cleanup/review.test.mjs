@@ -8,6 +8,7 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
+import { asHome } from "./review-page.mjs";
 import { startTools } from "./tools.mjs";
 import { cloudIn, workFolder, writer } from "./tree.mjs";
 
@@ -579,4 +580,21 @@ test("DC-77 外面像个程序的文件夹：程序不会自带的那几类照�
   const way = (i) => i.path.slice(at.length + 1).replaceAll("\\", "/");
   assert.ok(r.unsure.some((i) => way(i) === "Apps/Foo/server/node_modules"), "对照");
   assert.deepEqual(r.projects.flatMap((p) => p.items.map(way)).sort(), ["code/game/build", "code/tool/target", "mono/apps/server/node_modules"]);
+});
+
+test("DC-78 用户文件夹自己是一个版本库（拿它管配置文件）时，便携程序自带的依赖照样拿不准", async () => {
+  const at = join(work.dir, "dotfiles");
+  const home = join(at, "lenny");
+  const f = writer(home);
+  for (const n of [".git/HEAD", ".gitconfig"]) f(n, 10, 1);
+  // NW.js 做的程序：package.json 就在 .exe 旁边
+  for (const n of ["Player.exe", "nw.dll", "icudtl.dat", "package.json"]) f(`Apps/Player/${n}`, 10, 200);
+  f("Apps/Player/node_modules/x/x.js", BIG, 200);
+  const { scan_id } = await tools.call("scan", { paths: [at] });
+  const { hide, show } = asHome(home);
+  const hidden = { call: async (name, args, o) => hide(await tools.call(name, show(args), o)) };
+  const r = await look({ tools: hidden, scan: hide((await tools.call("list_scans")).scans.find((s) => s.scan_id === scan_id)) });
+  await tools.call("close_scan", { scan_id });
+  assert.deepEqual(r.projects.flatMap((p) => p.items.map((i) => i.path)), [], "用户文件夹里的东西不都是有人在做的");
+  assert.equal(r.unsure.length, 1);
 });
