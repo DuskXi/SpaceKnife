@@ -34,56 +34,101 @@ export function webgl2(canvas: HTMLCanvasElement, attributes: WebGLContextAttrib
   throw new GlError("none", why || "WebGL2 is not available");
 }
 
-/** A program of two shaders. In a lost context it is an empty one, made again when that is back. */
-export function link(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram {
-  const program = gl.createProgram()!;
-  const shaders = ([[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const).map(([type, text]) => {
-    const s = gl.createShader(type)!;
+// A context can be lost at any moment, before anything was made in it as well. Then it does nothing,
+// and gives null for whatever is asked to be made (WebKit; elsewhere it may be an object that is good
+// for nothing), whatever TypeScript's types say. Nearly every call takes that null; those that have to
+// have an object throw, and nobody waits for that: they are made here only.
+
+/** A program of two shaders; null in a lost context, where nothing is drawn with it: it is made again
+ *  when that is back. */
+export function link(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram | null {
+  const nothing = (what: string): null => {
+    if (gl.isContextLost()) return null;
+    throw new GlError("broken", what);
+  };
+  const program: WebGLProgram | null = gl.createProgram() ?? null;
+  if (!program) return nothing("there is no shader program to be had");
+  const shaders: WebGLShader[] = [];
+  for (const [type, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
+    const s = gl.createShader(type);
+    if (!s) return nothing("there is no shader to be had");
     gl.shaderSource(s, text);
     gl.compileShader(s);
     gl.attachShader(program, s);
-    return s;
-  });
+    shaders.push(s);
+  }
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     const said = [...shaders.map((s) => gl.getShaderInfoLog(s)), gl.getProgramInfoLog(program)];
-    throw new GlError("broken", said.filter(Boolean).join("\n") || "a shader program doesn't link");
+    return nothing(said.filter(Boolean).join("\n") || "a shader program doesn't link");
   }
   for (const s of shaders) gl.deleteShader(s);
-  return program;
+  return gl.isContextLost() ? null : program;
+}
+
+/** Where a program takes `name`; null (which nothing is set by) without one, or when it doesn't. */
+export function uniform(gl: WebGL2RenderingContext, program: WebGLProgram | null, name: string): WebGLUniformLocation | null {
+  return program && gl.getUniformLocation(program, name);
 }
 
 /** A context that went away is back within moments, when the driver was only started again. */
 export const BACK_WITHIN_MS = 5000;
 
-/** Asks for a lost context back. `gone`: it hasn't come (`back` may still be called, later). The time a
- *  window is hidden doesn't count: the host gives the context up itself then. */
-export function watchContext(canvas: HTMLCanvasElement, on: { lost(): void; back(): void; gone(): void }): () => void {
+export interface ContextWatch {
+  /** Looks whether it is lost: that may have been told before anybody listened, or never. */
+  look(): void;
+  stop(): void;
+}
+
+/** Asks for a lost context back. `lost`: it went; `back`: it is there again, and everything has to be
+ *  made anew; `gone`: it hasn't come (`back` may still be called, later). One that comes and goes is
+ *  waited for since the first time it went, or nobody would ever hear of it. The time a window is
+ *  hidden doesn't count: the host gives the context up itself then. */
+export function watchContext(canvas: HTMLCanvasElement, on: { isLost(): boolean; lost(): void; back(): void; gone(): void }): ContextWatch {
   let away = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const wait = () => {
-    clearTimeout(timer);
-    if (away && !document.hidden) timer = setTimeout(on.gone, BACK_WITHIN_MS);
+    if (!away || timer !== undefined || document.hidden) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (away) on.gone();
+    }, BACK_WITHIN_MS);
+  };
+  const look = () => {
+    if (away || !on.isLost()) return;
+    away = true;
+    on.lost();
+    wait();
   };
   const lost = (e: Event) => {
     e.preventDefault(); // or it never comes back
+    if (away) return;
     away = true;
     on.lost();
     wait();
   };
   const back = () => {
+    if (on.isLost()) return; // gone again before this was told: that is told, too
     away = false;
-    clearTimeout(timer);
     on.back();
+    look(); // (it may have gone while everything was made)
+  };
+  const seen = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    wait();
   };
   canvas.addEventListener("webglcontextlost", lost);
   canvas.addEventListener("webglcontextrestored", back);
-  document.addEventListener("visibilitychange", wait);
-  return () => {
-    clearTimeout(timer);
-    canvas.removeEventListener("webglcontextlost", lost);
-    canvas.removeEventListener("webglcontextrestored", back);
-    document.removeEventListener("visibilitychange", wait);
+  document.addEventListener("visibilitychange", seen);
+  return {
+    look,
+    stop() {
+      clearTimeout(timer);
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", back);
+      document.removeEventListener("visibilitychange", seen);
+    },
   };
 }
 
