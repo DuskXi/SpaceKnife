@@ -23,7 +23,7 @@ vi.mock("@/state/under", () => under);
 const gl = vi.hoisted(() => ({
   acquireGl: vi.fn(() => ({ gl: { getExtension: () => null }, lost: false, begin: vi.fn(), shared: (_k: string, make: () => unknown) => make(), restored: vi.fn(), release: vi.fn() })),
 }));
-vi.mock("@/visual/glContext", () => gl);
+vi.mock("@/visual/glContext", async (original) => ({ ...(await original<object>()), ...gl }));
 
 vi.mock("@/visual/overlays", () => ({
   breathingRows: () => [],

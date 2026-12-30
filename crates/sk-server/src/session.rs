@@ -620,13 +620,15 @@ fn start_request(server: &Arc<Server>, session: &Arc<Session>, req: sk_protocol:
     };
     let session = session.clone();
     let method = req.method;
+    let place = crate::compute::next_in_line();
     tokio::spawn(async move {
         use futures_util::FutureExt as _;
         let id = call.id.clone();
         // a panic in the handler (a bug) answers this request with an internal error; without
         // this the task just ends: no answer, and the id stays "in flight" in the session
         let params = req.params;
-        let fut = std::panic::AssertUnwindSafe(async move { handler(call, params).await })
+        let answer = async move { handler(call, params).await };
+        let fut = std::panic::AssertUnwindSafe(crate::compute::in_order(place, answer))
             .catch_unwind()
             .map(|r| {
                 r.unwrap_or_else(|payload| {

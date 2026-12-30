@@ -117,27 +117,22 @@ fn known(nodes: &Nodes, node: NodeId) -> bool {
 }
 
 pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
-    // the card under the pointer asks for one folder after another: only the last one counts
-    let latest = Arc::new(Latest::<String>::new());
-    let sorted = latest.clone();
-    r.add::<TreeLook, _, _>(move |call, p| {
-        let latest = latest.clone();
-        async move {
-            let h = call.server.scans.get(&p.scan_id)?;
-            h.check_node(p.node)?;
-            let key = format!("tree.look:{}", call.session.id);
-            latest
-                .run(key, move || -> RpcResult<TreeLookResult> {
-                    let look = h.look(p.node).map_err(failed)?;
-                    let nodes = h.store.read();
-                    Ok(TreeLookResult {
-                        look: folder_look(&look),
-                        known: known(&nodes, p.node),
-                    })
-                })
-                .await?
-        }
+    // the card under the pointer asks for one folder after another and cancels the ones before; the
+    // details ask as well, for another folder: neither puts the other's question aside
+    r.add::<TreeLook, _, _>(|call, p| async move {
+        let h = call.server.scans.get(&p.scan_id)?;
+        h.check_node(p.node)?;
+        crate::compute::compute(move || -> RpcResult<TreeLookResult> {
+            let look = h.look(p.node).map_err(failed)?;
+            let nodes = h.store.read();
+            Ok(TreeLookResult {
+                look: folder_look(&look),
+                known: known(&nodes, p.node),
+            })
+        })
+        .await?
     });
+    let sorted = Arc::new(Latest::<String>::new());
     r.add::<TreePurposes, _, _>(move |call, p| {
         let latest = sorted.clone();
         async move {

@@ -575,7 +575,9 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
         async move {
             let h = call.server.scans.get(&p.scan_id)?;
             h.check_node(p.node)?;
-            let key = format!("tree.summary:{}", call.session.id);
+            // the details and the legend of the classes ask for one each, for as many files (`top`)
+            // as they show: neither is to put the other's question aside
+            let key = format!("tree.summary:{}:{}", call.session.id, p.top);
             latest
                 .run(key, move || summary_of(&h, p.node, p.top as usize))
                 .await?
