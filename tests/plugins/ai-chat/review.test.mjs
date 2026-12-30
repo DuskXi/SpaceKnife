@@ -1505,6 +1505,13 @@ const CASES = {
     assert.deepEqual(asks.filter((q) => !claimed(P, q, paths).size), [], "用户问的就是删什么，没有记号");
   },
 
+  async "AI-103 问的是删了什么才好，后面还有半句的，也算在问能不能删"() {
+    const { claimed } = await core("doubt.js");
+    const paths = { at: () => null, resolve: (x) => (/^[A-Z]:\\/.test(x) ? x : null) };
+    const asks = ["删了哪些文件，电脑会快一点？", "删了哪些东西，C 盘能多出 20 GB？", "清理了什么，空间最多？", "哪些适合回收站？", "Which should have been deleted long ago?", "What should have been removed by now?"];
+    assert.deepEqual(asks.filter((q) => !claimed("`D:\\old`", q, paths).size), []);
+  },
+
   // ------------------------------------------------------------------ 查过没有问题的
 
   async "好的：几千个没核对上的数，加粗的、夹着路径的、在表格里的，画「?」时页面也不停住（AI-98）"() {
