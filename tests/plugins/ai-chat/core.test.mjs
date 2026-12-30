@@ -1482,6 +1482,13 @@ test("用户文件夹写成 ~：模型写的是完整的路径时，问程序它
   assert.deepEqual([await asWritten(["/x/a"], ["/x/a", "~/b"], "s1"), await asWritten(["/Users/lenny/a"], ["/x/a"], "s1"), asked()], [{ paths: ["/x/a"], sure: true }, { paths: ["/Users/lenny/a"], sure: true }, 0]);
   // 尾巴一样、不在用户文件夹里的，不会认错
   assert.deepEqual(await asWritten(["/backup/Documents/x"], ["~/Documents/x"], "s1"), { paths: ["/backup/Documents/x"], sure: true });
+  // 模型爱把反斜杠写成两个（AI-104），程序照收：一样认得出，网络路径开头的两个不动
+  program("C:\\Users\\lenny");
+  assert.deepEqual(await asWritten(["C:\\\\Users\\\\lenny\\\\Downloads\\\\old", "D:\\\\stuff\\\\old", "\\\\?\\C:\\Users\\lenny\\a", "\\\\nas\\share\\x"], ["~\\Downloads\\old"], "s1"), { paths: ["~\\Downloads\\old", "D:\\stuff\\old", "~\\a", "\\\\nas\\share\\x"], sure: true });
+  assert.deepEqual(await asWritten(["D:\\\\stuff\\\\old"], ["D:\\stuff\\old"], "s1"), { paths: ["D:\\stuff\\old"], sure: true }); // 不在用户文件夹里的也一样
+  // 程序写的和给它的尾巴对不上：就用程序的写法；别的没有问到，不说拿得准
+  host.tools.describe = { run: ({ path }) => (path.endsWith("LINK") ? { path: "~\\Real" } : err("NOT_FOUND", "no")) };
+  assert.deepEqual(await asWritten(["C:\\LINK", "C:\\other"], ["~\\Real"], "s1"), { paths: ["~\\Real", "C:\\other"], sure: false });
   // 扫描已经关了：不改，也不说拿得准
   program("/Users/lenny", false);
   assert.deepEqual(await asWritten(["/Users/lenny/a"], ["~/a"], "s1"), { paths: ["/Users/lenny/a"], sure: false });
