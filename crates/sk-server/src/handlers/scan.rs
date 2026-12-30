@@ -575,9 +575,15 @@ pub fn install(r: &mut Router, t: &mut TopicRegistry) {
         async move {
             let h = call.server.scans.get(&p.scan_id)?;
             h.check_node(p.node)?;
-            // the details and the legend of the classes ask for one each, for as many files (`top`)
-            // as they show: neither is to put the other's question aside
-            let key = format!("tree.summary:{}:{}", call.session.id, p.top);
+            // the legend of the classes, the details and the list of the largest files ask for one each,
+            // with none, a few and many files (`top`): none is to put another's question aside, and one
+            // connection has no more than these three waiting
+            let files = match p.top {
+                0 => "none",
+                1..=5 => "few",
+                _ => "many",
+            };
+            let key = format!("tree.summary:{}:{files}", call.session.id);
             latest
                 .run(key, move || summary_of(&h, p.node, p.top as usize))
                 .await?

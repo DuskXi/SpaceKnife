@@ -111,11 +111,17 @@ async fn what_asks_at_the_same_moment_is_all_answered() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     let ask = |method: &'static str, params: Value| (method, c.send(method, params));
     let given_up = ask("tree.look", json!({"scan_id": scan, "node": web}));
-    let all = [
+    // summaries with none, a few and many files wait beside each other, no more than one of each
+    let summary = |top: u32| {
         ask(
             "tree.summary",
-            json!({"scan_id": scan, "node": llm, "top": 5}),
-        ),
+            json!({"scan_id": scan, "node": llm, "top": top}),
+        )
+    };
+    let aside = [summary(1), summary(4), summary(6), summary(100)];
+    let all = [
+        summary(5),
+        summary(50),
         ask(
             "tree.summary",
             json!({"scan_id": scan, "node": web, "top": 0}),
@@ -134,6 +140,10 @@ async fn what_asks_at_the_same_moment_is_all_answered() {
     }
     let code = given_up.1.1.await.unwrap().unwrap_err().code;
     assert_eq!(code, -32800, "what was cancelled isn't worked out");
+    for (_, (id, answer)) in aside {
+        let code = answer.await.unwrap().unwrap_err().code;
+        assert_eq!(code, -32800, "a later one of its kind came: {id}");
+    }
     for b in busy {
         b.await.unwrap().unwrap();
     }
