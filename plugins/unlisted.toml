@@ -10,3 +10,8 @@
 id = "spaceknife.ai-chat"
 version = "0.3.26"
 why = "点卡片上的「取出来」可能取不出来，却写着「删除篮里没有」，东西还留在删除篮里：用户自己打出用户文件夹里的完整路径、又开着「把用户文件夹换成 ~」时会这样。0.3.27 修好了。"
+
+[[versions]]
+id = "spaceknife.dev-cleanup"
+version = "0.4.4"
+why = "会把程序自己带着的 node_modules、Python 环境列成能重新生成的，删了那个程序就坏了（审查 DC-76），0.4.6 改好了。"
