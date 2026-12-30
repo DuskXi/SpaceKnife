@@ -13,6 +13,7 @@ import { asJson, asText } from "./core/exports.js";
 import { setLanguage, short, size, t } from "./core/i18n.js";
 import { doubt } from "./core/doubt.js";
 import { callsOf, SHOW, userMessage } from "./core/messages.js";
+import { asWritten } from "./core/home.js";
 import { nameOf, samePath, within } from "./core/paths.js";
 import { spoken } from "./core/show.js";
 import { costWords, spending } from "./core/money.js";
@@ -503,12 +504,18 @@ async function settle(c) {
     if (!m.staged?.unknown || m.staged.looked) continue;
     const call = c.messages.flatMap((x) => (x.role === "assistant" ? callsOf(x) : [])).find((x) => x.id === m.call);
     const paths = [call?.args?.paths].flat().filter((p) => typeof p === "string");
-    const there = async () => ((await sk.tools.call("deletion_basket", {})).items ?? []).some((i) => paths.some((p) => samePath(p, i.path) || within(p, i.path)));
+    let sure = true;
+    const there = async () => {
+      const theirs = ((await sk.tools.call("deletion_basket", {})).items ?? []).map((i) => i.path);
+      const own = await asWritten(paths, theirs, call?.args?.scan_id);
+      sure &&= own.sure;
+      return theirs.some((x) => own.paths.some((p) => samePath(p, x) || within(p, x)));
+    };
     try {
       const inside = (await there()) || (await new Promise((r) => setTimeout(r, 2000)), await there());
       if (!m.staged?.unknown) continue; // (taken out meanwhile)
       m.staged.looked = true;
-      if (inside) continue;
+      if (inside || !sure) continue; // (nothing is said to be out that may be in)
       Object.assign(m, { staged: { none: true }, text: JSON.stringify({ error: "stopped by the user; nothing was put into the Delete basket" }) });
     } catch {
       continue; // (it stays "maybe", with the button to take them out)
@@ -522,15 +529,19 @@ async function settle(c) {
 async function unstage(result, paths) {
   const c = chat;
   try {
-    // the program wants them as it wrote them itself; the model may have written them another way
-    const own = ({ items = [] }) => items.filter((i) => i.mine && paths.some((p) => samePath(p, i.path))).map((i) => i.path);
-    const there = own(await sk.tools.call("deletion_basket", {}));
-    const out = there.length ? ((await sk.tools.call("unstage_own", { paths: there })).taken_out ?? []) : [];
+    // the model may have written them another way than the program does: as the program has them, and as they are
+    // for it to find what is the same. Its answer names all of them the way it writes them
+    const own = ({ items = [] }, all) => items.filter((i) => i.mine && all.some((p) => samePath(p, i.path))).map((i) => i.path);
+    const there = own(await sk.tools.call("deletion_basket", {}), paths);
+    const rest = paths.filter((p) => !there.some((x) => samePath(p, x)));
+    const said = there.length || rest.length ? await sk.tools.call("unstage_own", { paths: [...there, ...rest] }) : {};
+    const out = said.taken_out ?? [];
+    const all = [...paths, ...out, ...(said.not_yours ?? []), ...(said.not_there ?? [])];
     // (looked at again, not taken from the answer: what is still in there may be deleted later)
     const now = await sk.tools.call("deletion_basket", {});
-    const left = own(now);
+    const left = own(now, all);
     // put in later with a folder around them: gone from the list, but not from what will be deleted
-    const over = (now.items ?? []).map((i) => i.path).filter((x) => paths.some((p) => within(p, x)));
+    const over = (now.items ?? []).map((i) => i.path).filter((x) => all.some((p) => within(p, x)));
     const before = result.staged?.out ?? [];
     result.staged = { added: 0, before: 0, refused: [], refusedCount: 0, missing: [], inside: null, ...result.staged, out: [...before, ...out], left, over };
     delete result.staged.unknown;

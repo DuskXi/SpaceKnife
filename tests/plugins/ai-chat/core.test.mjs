@@ -1457,6 +1457,36 @@ test("能不能删只问程序：在能清理的文件夹里也算，扩展包�
   assert.deepEqual(await doubts.opinions(["C:\\p"], "s1"), [{ path: "C:\\p", cleanup: "unchecked" }]);
 });
 
+test("用户文件夹写成 ~：模型写的是完整的路径时，问程序它怎么写；问不到就说拿不准", async () => {
+  const { asWritten } = await core("home.js");
+  // 照程序的样子：完整的、~ 开头的都收，答的时候一律写成 ~
+  const program = (home, scan = true) => {
+    const win = home.includes("\\");
+    let asked = 0;
+    host.tools.describe = {
+      run: ({ path }) => {
+        asked++;
+        if (!scan) return err("NOT_FOUND", "no such scan");
+        const p = win ? path.replaceAll("/", "\\") : path;
+        return { path: (win ? p.toLowerCase().startsWith(home.toLowerCase()) : p.startsWith(home)) ? `~${p.slice(home.length)}` : p };
+      },
+    };
+    return () => asked;
+  };
+  program("C:\\Users\\lenny");
+  assert.deepEqual(await asWritten(["C:\\Users\\lenny\\a\\b", "c:/users/LENNY/c", "~\\d", "D:\\a\\b", "C:\\Users\\lenny"], ["~\\a\\b"], "s1"), { paths: ["~\\a\\b", "~\\c", "~\\d", "D:\\a\\b", "~"], sure: true });
+  program("/Users/lenny");
+  assert.deepEqual(await asWritten(["/Volumes/old/a", "/Users/lenny/a", "/Users/lennys/a"], ["~/a"], "s1"), { paths: ["/Volumes/old/a", "~/a", "/Users/lennys/a"], sure: true });
+  // 用不着问的不问：对得上，或者程序那边根本没有 ~
+  const asked = program("/Users/lenny");
+  assert.deepEqual([await asWritten(["/x/a"], ["/x/a", "~/b"], "s1"), await asWritten(["/Users/lenny/a"], ["/x/a"], "s1"), asked()], [{ paths: ["/x/a"], sure: true }, { paths: ["/Users/lenny/a"], sure: true }, 0]);
+  // 尾巴一样、不在用户文件夹里的，不会认错
+  assert.deepEqual(await asWritten(["/backup/Documents/x"], ["~/Documents/x"], "s1"), { paths: ["/backup/Documents/x"], sure: true });
+  // 扫描已经关了：不改，也不说拿得准
+  program("/Users/lenny", false);
+  assert.deepEqual(await asWritten(["/Users/lenny/a"], ["~/a"], "s1"), { paths: ["/Users/lenny/a"], sure: false });
+});
+
 test("路径里有「..」：看着是缓存，其实是别处。工具不收，回答里按真正的地方认", async () => {
   assert.deepEqual(["C:\\data\\Temp\\cache\\..\\..\\Documents", "/a/./b/../c/", "~/x/../y", "~/..", "C:\\..\\a", "a/../b"].map(straighten), ["C:\\data\\Documents", "/a/c", "~/y", null, "C:\\a", null]);
   assert.ok(winding("a\\..\\b") && winding("/a/..") && !winding("/a/..b/c...") && !winding("C:\\a.b"));

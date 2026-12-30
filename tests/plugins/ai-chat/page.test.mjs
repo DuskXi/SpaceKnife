@@ -841,6 +841,58 @@ const CASES = {
     assert.deepEqual(basket, ["C:\\data\\用户自己放的"]);
     await until(() => JSON.stringify([...p.host.store.values()]).includes('"left":[]'), "存下来");
   },
+  async "用户文件夹写成 ~，模型写的是完整的路径：放进去、取出来、放到一半停下，说的都是实情"() {
+    // 照程序的样子：两种写法都收，答的时候一律写成 ~
+    const HOME = "C:\\Users\\lenny";
+    const full = (p) => p.replace(/^~/, HOME);
+    const told = (p) => (p.startsWith(HOME) ? `~${p.slice(HOME.length)}` : p);
+    let basket = [{ path: `${HOME}\\Pictures`, mine: false }];
+    const inside = () => ({ items: basket.map((i) => ({ ...i, path: told(i.path) })) });
+    const p = await open("claude");
+    Object.assign(p.host.tools, {
+      describe: { run: ({ path }) => ({ path: told(full(path)), kind: "dir", size_on_disk: 5 }) },
+      deletion_basket: { run: inside },
+      stage_for_deletion: { run: ({ paths }) => ((basket = [...basket, ...paths.map((x) => ({ path: full(x), mine: true }))]), { added: paths.length, merged: 0, refused: [], basket: inside() }) },
+      unstage_own: {
+        run: ({ paths }) => {
+          const is = (i) => paths.some((x) => full(x) === i.path);
+          const out = basket.filter((i) => i.mine && is(i));
+          basket = basket.filter((i) => !out.includes(i));
+          return { taken_out: out.map((i) => told(i.path)), not_yours: basket.filter(is).map((i) => told(i.path)), not_there: paths.filter((x) => ![...out, ...basket].some((i) => full(x) === i.path)).map((x) => told(full(x))), basket: inside() };
+        },
+      },
+    });
+    const old = `${HOME}\\Downloads\\old`;
+    fake.answer = ({ turn }) => (turn ? { text: "放好了。" } : { calls: [{ name: "stage_for_deletion", args: { scan_id: "s1", paths: [old] } }] });
+    p.ask(`把 ${old} 放进删除篮`);
+    await until(() => p.button("取出来") && !p.busy(), "卡片");
+    assert.match(p.text(".card"), /放进删除篮 1 项.*~\\Downloads\\old/s); // 写的是程序的写法
+    p.click("取出来");
+    await until(() => /取出来了 1 项，不在删除篮里了/.test(p.text(".card")), "取出来了");
+    assert.deepEqual(basket.map((i) => i.path), [`${HOME}\\Pictures`]); // 真的取出来了，用户自己放的不动
+
+    // 以前存下来的卡片：里面还是模型写的那种。之后又并进了大文件夹的，要说大的还在
+    basket.push({ path: `${HOME}\\Downloads`, mine: true });
+    p.ask("再放一次");
+    await until(() => p.all(".card").length === 2 && p.button("取出来") && !p.busy(), "第二张卡片");
+    basket = basket.filter((i) => i.path !== old); // （程序把小的并进大的）
+    p.click(p.all("button").filter((b) => b.textContent === "取出来").at(-1));
+    await until(() => /装着它的文件夹还在删除篮里/.test(p.all(".card").at(-1).textContent), "说大的还在");
+    assert.doesNotMatch(p.all(".card").at(-1).textContent, /删除篮里没有它放的/);
+
+    // 放到一半点停下：其实已经放进去了，不能说没有放
+    basket = [];
+    p.host.tools.stage_for_deletion = { run: ({ paths }, signal) => ((basket = paths.map((x) => ({ path: full(x), mine: true }))), new Promise((_, no) => signal?.addEventListener("abort", () => no(signal.reason)))) };
+    p.ask("第三次");
+    await until(() => basket.length && p.button("停下"), "在放");
+    p.click("停下");
+    await p.idle();
+    await until(() => /可能已经放进删除篮/.test(p.all(".card").at(-1).textContent), "说可能放进去了");
+    await sleep(2300); // （两秒后再看一眼删除篮才下结论）
+    assert.match(p.all(".card").at(-1).textContent, /可能已经放进删除篮/);
+    p.click(p.all("button").filter((b) => b.textContent === "取出来").at(-1));
+    await until(() => /取出来了 1 项/.test(p.all(".card").at(-1).textContent) && !basket.length, "取得出来");
+  },
   async "图：点一行就定位，方向键走得动，名字里的怪字写出来"() {
     const p = await open("claude");
     p.host.tools.list_children = { run: () => ({ folder: { path: "C:\\data", size_on_disk: 1000 }, total: 3, items: [["alpha", 600], ["cod\u202egpj.exe", 300], ["c", 100]].map(([name, size_on_disk]) => ({ name, path: `C:\\data\\${name}`, size_on_disk })) }) };
