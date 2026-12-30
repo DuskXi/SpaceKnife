@@ -2,8 +2,8 @@
 // 给；别的系统上一律答不行。剪贴板里先放好别的程序的字，真的点，一样一样试：两种接口，各种粘贴命令，从原型上找，借子框架里
 // 全新的一套，点在子框架里。读到那段字就算没过；macOS 上还看屏幕上有没有多出那个按钮。
 // 也看该好用的：插件自己写剪贴板，用户在它的输入框里粘贴、选中了复制。
-// macOS 上管这件事的有两层，bridge.js 和网页组件自己的开关：clipopen 两层都拆，按钮该冒出来、再点一下该读到（坐实漏的是
-// 什么，也证明这里试得出来）；clipjs 只留脚本那层，clipnative 只留开关那层，都该挡得住。
+// macOS 上管这件事的有两层，bridge.js 和网页组件自己的开关：clipopen 两层都拆，按钮该冒出来、点它该读到（坐实漏的是什么，
+// 也证明这里试得出来；鼠标不动在原处再点一下只是把按钮收起来，2026-12-30 在 macOS 15 上看到的，每次也写出来）；clipjs 只留脚本那层，clipnative 只留开关那层，都该挡得住。
 // 只在 CI 上跑：它动剪贴板。
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -135,24 +135,29 @@ export async function clip(app, work, test, { sleep, fine, wrong, skip, page, be
   await sleep(2000);
   const at = await page();
   const height = await at.evaluate("innerHeight");
-  const press = async (y) => {
+  const press = async (y, x = 90) => {
     before();
-    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await at.call("Input.dispatchMouseEvent", { type, x: 90, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await at.call("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
   };
   const click = () => press(70);
 
   if (open) {
-    // 两层都拆了：头一下冒出「粘贴」，鼠标不动再点一下就该读到
-    let button = [];
-    for (let i = 0; i < 5 && !(await has("点到 readText")); i++) (await click(), (button = button.concat(await popped())));
-    photo(`${test}-冒出来的按钮`);
-    await click();
-    await sleep(1500);
-    const got = (await said()).find(([w]) => w === "readText")?.[1];
-    await escape();
-    if (!button.length) wrong(`${test}：两层都拆了，「粘贴」的按钮也没有冒出来，这里试不出来（页面说「${got}」）`);
-    else if (got?.includes(OUTSIDE)) fine(`${test}：两层都拆了，点一下冒出按钮（${button.join("；")}），鼠标不动再点一下，页面就读到了别的程序放的字`);
-    else wrong(`${test}：两层都拆了，冒出了按钮（${button.join("；")}），鼠标不动再点一下没有读到（页面说「${got ?? "没有说"}」）`);
+    // 两层都拆了：点一下冒出「粘贴」。头一样鼠标不动在原处再点一下，第二样点在按钮上（它在指针的右下）
+    const got = [];
+    for (const [name, again] of [["readText", () => click()], ["read", () => press(82, 104)]]) {
+      let button = [];
+      for (let i = 0; i < 5 && !(await has(`点到 ${name}`)); i++) (await click(), (button = button.concat(await popped())));
+      photo(`${test}-冒出来的按钮-${name}`);
+      if (button.length) await again();
+      await sleep(1800);
+      got.push({ button, text: (await said()).find(([w]) => w === name)?.[1] ?? "没有说" });
+      await escape();
+      await sleep(500);
+    }
+    const [same, on] = got;
+    if (!same.button.length || !on.button.length) wrong(`${test}：两层都拆了，「粘贴」的按钮也没有冒出来，这里试不出来（页面说「${same.text}」「${on.text}」）`);
+    else if (on.text.includes(OUTSIDE)) fine(`${test}：两层都拆了，点一下冒出按钮（${on.button.join("；")}），点它，页面就读到了别的程序放的字；鼠标不动在原处再点一下，${same.text.includes(OUTSIDE) ? "也读到了" : `没有读到（「${same.text}」）`}`);
+    else wrong(`${test}：两层都拆了，冒出了按钮（${on.button.join("；")}），点它也没有读到（页面说「${on.text}」）`);
     return;
   }
   const up = [];
