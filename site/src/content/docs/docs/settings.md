@@ -177,7 +177,7 @@ Theme, accent color, animation and the look of the visualizations. Changes apply
 | Mouse trail | Off | On `true` · Off `false` | Blocks the mouse passes over fade out. | `appearance.mouse_trail` |
 | Recycle Bin effect | Moving | Moving `"animated"` · Still `"static"` · Off `"off"` | What lies in the Recycle Bin / Trash is shaded and hatched inside a dashed outline, and the bin itself says how much emptying it frees. "Moving": the dashes march and a band of light sweeps across now and then (still with "Reduce motion"). | `appearance.trash_effect` |
 | Point out known places | On | On `true` · Off `false` | Folders SpaceKnife knows (a Steam library, Docker's data, a Git repository) are marked in the picture and say what they are; in paths they are bracketed. It only says what they are, not that they can be deleted. See [Known places](../visualizations/#known-places). | `appearance.known_places` |
-| Mark style | Light | Light `"light"` · Short bar `"bar"` · Words only `"name"` | How known places are marked in the picture: a light along their edge, a short bar in front of the name, or only the words that say what they are. Can be changed when "Point out known places" is on. | `appearance.known_mark` |
+| Mark style | Short bar | Light `"light"` · Short bar `"bar"` · Words only `"name"` | How known places are marked in the picture: a light along their edge, a short bar in front of the name, or only the words that say what they are. Can be changed when "Point out known places" is on. | `appearance.known_mark` |
 | Selection shadow | On | On `true` · Off `false` | The selected block casts a shadow, so it is easier to follow. | `appearance.selection_shadow` |
 
 #### Coloring

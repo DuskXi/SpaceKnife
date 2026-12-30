@@ -189,12 +189,18 @@ export const tokens = {
       "audio": "#743E5A",
       "code": "#496083",
       "data": "#197553",
-      "doc": "#2B2976",
+      "doc": "#2B305E",
       "exec": "#0F483B",
-      "game": "#741008",
+      "game": "#501609",
       "image": "#12457D",
       "other": "#232731",
       "video": "#7C4100"
+    },
+    "classOne": {
+      "file": {
+        "doc": "#535EB8",
+        "game": "#993A33"
+      }
     },
     "classShade": {
       "archive": {
@@ -715,6 +721,12 @@ export const themes: Readonly<Record<ThemeName, Theme>> = {
         "other": "#D8DBE0",
         "video": "#EEA46B"
       },
+      "classOne": {
+        "file": {
+          "doc": "#505DC6",
+          "game": "#BE1022"
+        }
+      },
       "classShade": {
         "archive": {
           "1": "#B38A47",
@@ -1138,6 +1150,8 @@ export const cssVar = {
   "treemap.classFold.image": "var(--sk-treemap-class-fold-image)",
   "treemap.classFold.other": "var(--sk-treemap-class-fold-other)",
   "treemap.classFold.video": "var(--sk-treemap-class-fold-video)",
+  "treemap.classOne.file.doc": "var(--sk-treemap-class-one-file-doc)",
+  "treemap.classOne.file.game": "var(--sk-treemap-class-one-file-game)",
   "treemap.classShade.archive.1": "var(--sk-treemap-class-shade-archive-1)",
   "treemap.classShade.archive.2": "var(--sk-treemap-class-shade-archive-2)",
   "treemap.classShade.archive.3": "var(--sk-treemap-class-shade-archive-3)",

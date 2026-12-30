@@ -136,6 +136,9 @@
       "code": { "$value": "#B3BDD1" },
       "data": { "$value": "#A1DEA9" }
     },
+    "classOne": {
+      "file": { "game": { "$value": "#BE1022", "$description": "同 treemap.class：浅底上不刺眼" }, "doc": { "$value": "#505DC6" } }
+    },
     "classTeal": {
       "file": { "exec": { "$value": "#06AD9E" }, "data": { "$value": "#65D18E" } },
       "fold": { "exec": { "$value": "#46A49A" }, "data": { "$value": "#98D6A3" } }

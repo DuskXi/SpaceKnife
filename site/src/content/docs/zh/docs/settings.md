@@ -177,7 +177,7 @@ SpaceKnife 的设置都在一个「设置」标签页里。改动立即保存，
 | 鼠标拖尾 | 关 | 开 `true` · 关 `false` | 鼠标划过的元素渐隐。 | `appearance.mouse_trail` |
 | 回收站特效 | 动态 | 动态 `"animated"` · 静态 `"static"` · 关 `"off"` | 回收站 / 废纸篓里的东西蒙上一层暗纹、围上虚线，回收站本身标出清空后能释放多少；「动态」时虚线流动、偶尔扫过一道光（「减少动画」时不动）。 | `appearance.trash_effect` |
 | 标出认得的地方 | 开 | 开 `true` · 关 `false` | Steam 游戏库、Docker 数据、Git 仓库这类认得的文件夹，在图上标出来，写明它是什么；路径里也括出来。只说明是什么，不表示可以删。见[认得的地方](../visualizations/#认得的地方)。 | `appearance.known_places` |
-| 标记的样子 | 一道光 | 一道光 `"light"` · 短竖条 `"bar"` · 只写名字 `"name"` | 认得的地方在图上怎么标：边上一道光，名字前面一根短竖条，或者只写它是什么。「标出认得的地方」打开时才能修改。 | `appearance.known_mark` |
+| 标记的样子 | 短竖条 | 一道光 `"light"` · 短竖条 `"bar"` · 只写名字 `"name"` | 认得的地方在图上怎么标：边上一道光，名字前面一根短竖条，或者只写它是什么。「标出认得的地方」打开时才能修改。 | `appearance.known_mark` |
 | 选中投影 | 开 | 开 `true` · 关 `false` | 选中元素带投影，更容易追踪。 | `appearance.selection_shadow` |
 
 #### 配色样式

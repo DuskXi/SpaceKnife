@@ -138,6 +138,7 @@ pub const ACCENTS: [&str; 4] = ["#8B9CFF", "#D4FF3A", "#5EC8B8", "#F2A65A"];
 /// How the file classes are coloured, and the value where the programs are teal: plugins are told
 /// the colours of that one, the others have those of `v1.css` (sk-server, plugins/look.rs).
 pub const CLASS_COLORS: &str = "appearance.class_colors";
+pub const SINGLE: &str = "single";
 pub const TEAL: &str = "single_teal";
 
 const COLOR_MODES: &[(&str, &str)] = &[
@@ -435,10 +436,10 @@ pub(crate) fn registry() -> Vec<Spec> {
             .syn(&["known", "places", "glow", "light", "steam", "docker", "git", "发光"]),
         // the page shows each choice with a sample in its colours (apps/desktop SettingLook.vue)
         Spec::new(CLASS_COLORS, C::Appearance, "配色样式", "类别的配色", "按「类别」配色时，每一类怎么上色。「一类多色」：一类里有好几种颜色，分得最细。「一类一色」：一类只有一种颜色，用深浅分，小块跟着周围走，层数多了也不乱。最后一种把「程序」从绿挪到青，离同样是绿的「数据」远一点", Segmented, s("several"))
-            .opts(&[("several", "一类多色"), ("single", "一类一色"), (TEAL, "一类一色，程序偏青")])
+            .opts(&[("several", "一类多色"), (SINGLE, "一类一色"), (TEAL, "一类一色，程序偏青")])
             .lenient()
             .syn(&["class", "color", "colour", "palette", "scheme", "hue", "contrast", "颜色", "对比", "花", "色弱"]),
-        Spec::new("appearance.known_mark", C::Appearance, "树图视觉", "标记的样子", "认得的地方在图上怎么标：边上一道光，名字前面一根短竖条，或者只写它是什么", Segmented, s("light"))
+        Spec::new("appearance.known_mark", C::Appearance, "树图视觉", "标记的样子", "认得的地方在图上怎么标：边上一道光，名字前面一根短竖条，或者只写它是什么", Segmented, s("bar"))
             .opts(&[("light", "一道光"), ("bar", "短竖条"), ("name", "只写名字")])
             .depends("appearance.known_places")
             .lenient()

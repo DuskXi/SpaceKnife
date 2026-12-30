@@ -365,6 +365,7 @@ const LABELLED = [
   ...CLASSES.flatMap((c) => range(1, 5).map((i) => `treemap.classShade.${c}.${i}`)),
   ...CLASSES.map((c) => `treemap.classFold.${c}`),
   ...["file", "fold"].flatMap((k) => ["exec", "data"].map((c) => `treemap.classTeal.${k}.${c}`)),
+  ...["game", "doc"].map((c) => `treemap.classOne.file.${c}`),
   "treemap.collapsed",
   ...range(0, 4).map((i) => `treemap.diff.grow.${i}`),
   ...range(0, 3).map((i) => `treemap.diff.shrink.${i}`),

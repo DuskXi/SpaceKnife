@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ThemeName } from "@design/tokens";
 
-import { apart, familyOf, foldsOf, hexOfRgb, labelContrast, tintOf } from "@/lib/classShades";
+import { apart, familyOf, foldsOf, hexOfRgb, labelContrast, QUIET, tintOf } from "@/lib/classShades";
 import { applyClassScheme, applyTheme, CLASS_SCHEMES, type ClassScheme, classScheme, palette } from "@/lib/theme";
 import { type RGBA, rgba } from "@/treemap/paint";
 import { inkColors, onGround } from "@/visual/known";
@@ -126,6 +126,36 @@ describe.each(["dark", "light"] as ThemeName[])("%s", (theme) => {
           for (const ink of [l.headerText, l.headerSub, inkColors()[0]]) expect(onGround(ink, ground), `${ink} on ${id}'s ${hexOfRgb(ground)}`).toBeGreaterThanOrEqual(4.5);
         }
     });
+  });
+
+  if (theme === "dark") it.each(SINGLE)("%s: no class glares, however large its blocks", (scheme) => {
+    applyTheme("dark");
+    applyClassScheme(scheme);
+    const pure = (hex: string) => toLch(rgba(hex))[1] / toLch(rgba(hex))[0];
+    for (const id of CLASSES.filter((c) => c !== "other")) {
+      for (const hex of foldsOf(id, base(id), false)) expect(pure(hex), `${id} ${hex}`).toBeLessThan(QUIET + 0.005);
+      expect(pure(base(id)), `${id} ${base(id)}`).toBeLessThan(0.28);
+    }
+    // (a colour of the user is moved a little further where its text needs it)
+    for (const mine of MINE) for (const hex of foldsOf("code", mine, true)) expect(pure(hex), `${mine} ${hex}`).toBeLessThan(QUIET + 0.02);
+    // the red is as strong as the blue and the green beside it, and still none of the other reds
+    const [red, fold] = [base("game"), foldsOf("game", base("game"), false)[0]!];
+    expect(toLch(rgba(red))[1]).toBeLessThan(toLch(rgba(base("image")))[1]);
+    expect(toLch(rgba(fold))[1]).toBeLessThan(toLch(rgba(foldsOf("image", base("image"), false)[0]!))[1]);
+    for (const kind of ["", "protan", "deutan"])
+      for (const [name, other] of [["orange", base("video")], ["mauve", base("audio")], ["danger", palette().color.status.danger]] as const)
+        expect(apart(seenBy(kind, red), seenBy(kind, other)), `${kind} ${name}`).toBeGreaterThan(0.1);
+    // what it was
+    expect(pure("#741008")).toBeGreaterThan(QUIET + 0.05);
+    expect(pure("#BE1022")).toBeGreaterThan(0.38);
+  });
+
+  it("changes two files' colours on dark for that, and none on light", () => {
+    applyTheme(theme);
+    applyClassScheme("several");
+    const before = CLASSES.map(base);
+    applyClassScheme("single");
+    expect(CLASSES.filter((id, i) => base(id) !== before[i])).toEqual(theme === "dark" ? ["doc", "game"] : []);
   });
 
   it("moves two classes only where the programs are teal, away from each other", () => {

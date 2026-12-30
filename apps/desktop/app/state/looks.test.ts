@@ -20,18 +20,18 @@ beforeEach(() => {
 });
 
 it("are used as they arrive", () => {
-  expect([classScheme(), knownMark()]).toEqual(["several", "light"]);
-  arrive({ [SCHEME_KEY]: "single_teal", [MARK_KEY]: "bar" });
-  expect([classScheme(), knownMark()]).toEqual(["single_teal", "bar"]);
+  expect([classScheme(), knownMark()]).toEqual(["several", "bar"]);
+  arrive({ [SCHEME_KEY]: "single_teal", [MARK_KEY]: "light" });
+  expect([classScheme(), knownMark()]).toEqual(["single_teal", "light"]);
   expect(get().settings!.values[SCHEME_KEY]).toBe("single_teal");
   arrive({ [SCHEME_KEY]: "single", [MARK_KEY]: "name" });
   expect([classScheme(), knownMark()]).toEqual(["single", "name"]);
 });
 
-it("are the first choice where the value is none of them", () => {
+it("are the default where the value is none of them", () => {
   for (const bad of ["rainbow", "", 3, null, undefined]) {
-    arrive({ [SCHEME_KEY]: "single", [MARK_KEY]: "bar" });
+    arrive({ [SCHEME_KEY]: "single", [MARK_KEY]: "light" });
     arrive({ [SCHEME_KEY]: bad, [MARK_KEY]: bad });
-    expect([classScheme(), knownMark()], String(bad)).toEqual(["several", "light"]);
+    expect([classScheme(), knownMark()], String(bad)).toEqual(["several", "bar"]);
   }
 });

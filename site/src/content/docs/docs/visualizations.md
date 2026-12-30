@@ -167,7 +167,7 @@ In the last two a small block only has the color of its class: point at it to se
 SpaceKnife knows some folders: a Steam library, Docker's data, a Git repository, a browser's user data and others. They are marked in the picture and say what they are. In the breadcrumb, the details panel, the hover card and the results, the parts of a path that belong to one are bracketed (not those of your own projects).
 
 - Knowing takes evidence, such as install records in the folder. A folder that is only named like one has no mark; in paths it has a gray dashed bracket and says "Named like …". The hover card and the details panel say what it was known by.
-- **Settings › Appearance › Mark style** decides what the mark looks like: a **light** along the edge, from cyan to pink (the default), a **short bar** in front of the name, or the **words only**.
+- **Settings › Appearance › Mark style** decides what the mark looks like: a **short bar** in front of the name (the default), a **light** along the edge, from cyan to pink, or the **words only**.
 - A picture marks at most eight of them, the largest first. What they are is written after the size where it fits; a very large one without the room has only the mark: point at it and read the hover card.
 - A folder that is mostly several of one kind gets one mark for all of them. Your own projects are not marked one by one: a folder with several of them says "Where projects are kept". Places that aren't marked are still named in the hover card and the details panel.
 - It only says what the folder is, **not that it can be deleted**. For that see [Free up space](../cleanup/).
@@ -298,7 +298,7 @@ The defaults, the initial detail level and the "in new views" switches only affe
 | Default coloring for flame graphs and polar flame graphs | Appearance › Visualization | Branch by default |
 | Class detail | Appearance › Coloring | Medium by default |
 | Class colors | Appearance › Coloring | Several colors per class by default |
-| Point out known places, Mark style | Appearance › Treemap visuals | On by default, marked with a light |
+| Point out known places, Mark style | Appearance › Treemap visuals | On by default, marked with a short bar |
 | Reduce motion | Appearance › Animation | Instant zoom and switching, badges instead of flashes, still outlines |
 | Level contrast, Border contrast | Appearance › Treemap visuals | How much folder levels and block edges stand out |
 | Highlight halo levels | Appearance › Treemap visuals | How many ancestors light up on hover or selection (0 to 10) |

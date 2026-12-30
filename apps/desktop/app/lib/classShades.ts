@@ -130,6 +130,11 @@ export function readable(hex: string): string {
   });
 }
 
+/** On dark, how strong a folded folder's colour may be for its lightness (OKLCH chroma over it):
+ * they are the largest blocks there are, and a pure red or indigo over a third of the picture
+ * glares. The tokens keep to it, and what is made of the user's colours. */
+export const QUIET = 0.31;
+
 /** 「一类一色」: what a class's folded folders are drawn in, for each of its five hues. A colour made
  * for them (deeper than the files' on dark, paler on light: they step back from them), not the
  * files' mixed into the grey, which takes from every class what tells it from the others. */
@@ -143,7 +148,11 @@ export function foldsOf(id: string, base: string, own: boolean, scheme: ClassSch
         const t = Math.min(1, Math.max(0, (L - 0.42) / 0.46));
         [L, C] = dark ? [0.36 + 0.15 * t, C * 0.75] : [0.7 + 0.19 * t, C * 0.65];
       }
-      return readable(hexOfRgb(fromLch([L + (dark ? [0, -0.05, 0.05, -0.025, 0.025] : [0, -0.05, 0.03, -0.025, -0.02])[i]!, C * (i === 4 ? 0.8 : 1), h])));
+      // (a dark one has no room below it: deeper, it would go under the grey)
+      const steps = !dark ? [0, -0.05, 0.03, -0.025, -0.02] : L < 0.32 ? [0, 0.045, 0.03, 0.06, 0.015] : [0, -0.05, 0.05, -0.025, 0.025];
+      L += steps[i]!;
+      C *= i === 4 ? 0.8 : 1;
+      return readable(hexOfRgb(fromLch([L, dark ? Math.min(C, QUIET * L) : C, h])));
     }),
   );
 }

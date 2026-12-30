@@ -13,11 +13,13 @@ import type { VisualFrame } from "@/visual/types";
 export const KNOWN_KEY = "appearance.known_places";
 export const showsKnown = (s: AppState = get()): boolean => setting(s, KNOWN_KEY, true);
 
-/** How they are marked in the picture: with the light, a short bar, or their name alone. */
+/** How they are marked in the picture: with the light, a short bar (unless another is chosen), or
+ * their name alone. */
 export const MARK_KEY = "appearance.known_mark";
+const USUAL: KnownMark = "bar";
 export function knownMark(s: AppState = get()): KnownMark {
-  const v = setting<string>(s, MARK_KEY, KNOWN_MARKS[0]);
-  return KNOWN_MARKS.find((m) => m === v) ?? KNOWN_MARKS[0];
+  const v = setting<string>(s, MARK_KEY, USUAL);
+  return KNOWN_MARKS.find((m) => m === v) ?? USUAL;
 }
 
 const made = new WeakMap<VisualFrame, { fontScale: number; mark: KnownMark; rows: KnownRows }>();

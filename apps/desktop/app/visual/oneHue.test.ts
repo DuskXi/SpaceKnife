@@ -93,7 +93,8 @@ describe.each(["dark", "light"] as ThemeName[])("%s", (theme) => {
     const closed = dress(frameOf([[Kind.FOLDER, -1, 1000, [900, 600], ""], [Kind.COLLAPSED, 0, 1000, [880, 560], "game/packs"]]));
     const inside: Row[] = Array.from({ length: 40 }, () => [Kind.COLLAPSED, 1, 20, SMALL_, "game/packs"]);
     const open = dress(frameOf([[Kind.FOLDER, -1, 1000, [900, 600], ""], [Kind.FOLDER, 0, 1000, [880, 560], ""], ...inside, [Kind.MORE, 1, 200, MIDDLE, "game/packs"]]));
-    for (let i = 2; i < open.count; i++) expect(turn(fill(open, i), fill(closed, 1)), `${i}`).toBeLessThan(25);
+    // (「+N 项」 has little of the colour: nearly the grey, its hue says less)
+    for (let i = 2; i < open.count; i++) expect(turn(fill(open, i), fill(closed, 1)), `${i}`).toBeLessThan(open.kind[i] === Kind.MORE ? 35 : 25);
     const plain = levelGround({ ...open, shades: null } as RectFrame, 1, options);
     const own = levelGround(open, 1, options);
     expect(apart(hexOfRgb(own), hexOfRgb(plain))).toBeGreaterThan(0.02);

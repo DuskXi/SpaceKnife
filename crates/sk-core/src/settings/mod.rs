@@ -23,7 +23,7 @@ use sk_protocol::settings::{
     UnitBase,
 };
 
-pub use registry::{ACCENTS, CLASS_COLORS, Kind, LOAD_LEVELS, Spec, TEAL};
+pub use registry::{ACCENTS, CLASS_COLORS, Kind, LOAD_LEVELS, SINGLE, Spec, TEAL};
 
 use crate::i18n::{self, t};
 use crate::{paths, tr};
@@ -905,28 +905,28 @@ mod tests {
             |st: &SettingsStore| [CLASS_COLORS, "appearance.known_mark"].map(|k| st.get_str(k));
         // a file from before these two
         let st = of(r#"{"version": 1, "values": {"treemap.min_element": 16}}"#);
-        assert_eq!(looks(&st), ["several", "light"]);
+        assert_eq!(looks(&st), ["several", "bar"]);
         for (bad, mark) in [(r#""rainbow""#, r#""sparkles""#), ("true", "7")] {
             let st = of(&format!(
                 r#"{{"values": {{"appearance.class_colors": {bad}, "appearance.known_mark": {mark}, "treemap.min_element": 16}}}}"#
             ));
             assert_eq!(st.error(), "", "{bad} {mark}");
             assert_eq!(st.get_int("treemap.min_element"), 16);
-            assert_eq!(looks(&st), ["several", "light"]);
+            assert_eq!(looks(&st), ["several", "bar"]);
         }
         // what is chosen stays, and nothing else can be asked for
         let st = of(r#"{"values": {}}"#);
         st.update(
             &vals(&[
                 (CLASS_COLORS, TEAL.into()),
-                ("appearance.known_mark", "bar".into()),
+                ("appearance.known_mark", "light".into()),
             ]),
             None,
         )
         .unwrap();
         assert_eq!(
             looks(&SettingsStore::new(Some(file.clone()))),
-            [TEAL, "bar"]
+            [TEAL, "light"]
         );
         for key in [CLASS_COLORS, "appearance.known_mark"] {
             assert!(matches!(
