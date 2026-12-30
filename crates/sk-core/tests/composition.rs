@@ -839,7 +839,9 @@ fn a_system_drive() {
             .iter()
             .filter(|x| x.purpose == p)
             .flat_map(|x| &x.places)
+            // (the root ends in a separator, which elsewhere than on Windows is another one)
             .map(|x| (nodes.path_lossy(x.node).replace('\\', "/"), x.by.as_str()))
+            .map(|(p, by)| (p.replace("//", "/"), by))
             .collect();
         all.sort();
         all

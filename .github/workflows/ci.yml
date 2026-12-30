@@ -123,7 +123,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45 # a cold build and the suite take a while; a hang must not hold a runner for hours
+    timeout-minutes: 75 # a cold build and the suite take a while (27 minutes on Windows for 0.3.7, more tests since); a hang must not hold a runner for hours
     strategy:
       fail-fast: false
       matrix:

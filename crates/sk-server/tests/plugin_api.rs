@@ -562,8 +562,9 @@ async fn large_scans_are_asked_about() {
         at
     };
     let (big, deep, other) = (make("big"), make("deep"), make("other"));
-    // (far more than is read in one go)
-    for i in 0..4000 {
+    // (far more than is read in one go: 256 folders on each thread, and there are more threads for
+    // more cores; elsewhere than on Windows they are made in no time)
+    for i in 0..if cfg!(windows) { 4000 } else { 20_000 } {
         std::fs::create_dir_all(deep.join(format!("w{}/{i}", i / 100))).unwrap();
     }
     let tool = |name: &str, args: Value| json!({"name": name, "args": args});
@@ -2325,9 +2326,21 @@ async fn many_questions_at_once() {
     let m = &projects[0]["measures"];
     let of = json!({"name": "describe", "args": {"scan_id": id, "path": at("p0")}});
     let whole = p.call("tools.call", of).await.unwrap();
+    // (on Linux a folder takes space of its own: part of the folder it is in, and no file's)
+    #[cfg(unix)]
+    let own = |rel: &str| {
+        let at = std::fs::metadata(tmp.path().join(rel)).unwrap();
+        std::os::unix::fs::MetadataExt::blocks(&at) as i64 * 512
+    };
+    #[cfg(not(unix))]
+    let own = |_: &str| 0;
+    let inside = ["src", ".git", "node_modules"].map(|d| own(&format!("p0/{d}")));
+    let deeper = ["a", "a/node_modules"].map(|d| own(&format!("p0/node_modules/{d}")));
+    let folders: i64 = inside.iter().chain(&deeper).sum();
+    let files = whole["size_on_disk"].as_i64().unwrap() - folders;
     assert_eq!(
         (&m["all"]["files"], &m["all"]["size_on_disk"]),
-        (&whole["files"], &whole["size_on_disk"])
+        (&whole["files"], &json!(files))
     );
     assert_eq!(
         (&m["sources"]["files"], &m["sources"]["logical_size"]),
