@@ -2,14 +2,14 @@
 // out without a word, and the parts they compare pictures with. The tests themselves need the real
 // program.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { CANNOT } from "../../tests/plugins/isolation/cannot.mjs";
 import { fromPng, Picture, screen } from "../../tests/plugins/isolation/image.mjs";
-import { EDITS, edited } from "../../tests/plugins/isolation/inspectable.mjs";
+import { EDITS, edited, keep, putBack } from "../../tests/plugins/isolation/inspectable.mjs";
 import { Report } from "../../tests/plugins/isolation/report.mjs";
 
 const quiet = { log: () => undefined, ci: true };
@@ -65,6 +65,37 @@ test("every entry of the list has a reason and names a group there is", async ()
 
 test("the program that lets the pages be looked into can be made of the sources as they are", () => {
   for (const edits of Object.values(EDITS)) for (const [name, from, to] of edits) assert.ok(edited(name, from, to).includes(to), name);
+});
+
+// Someone who may start programs as the user could look into SpaceKnife's pages, also when it runs as an
+// administrator, if that were ever in a release.
+test("nothing of that program was left in the sources", () => {
+  const src = new URL("../../apps/desktop/src-tauri/src/", import.meta.url);
+  const files = readdirSync(src, { recursive: true }).filter((f) => f.endsWith(".rs"));
+  assert.ok(files.length > 10);
+  let asked = 0;
+  for (const f of files) {
+    const text = readFileSync(new URL(f.replaceAll("\\", "/"), src), "utf8");
+    assert.ok(!text.includes("SK_TEST_"), `${f}: node tests/plugins/isolation/inspectable.mjs --back`);
+    for (const [, on] of text.matchAll(/\bwith_devtools\(([^)]*)\)/g)) (assert.equal(on, "false", f), asked++);
+    assert.doesNotMatch(text, /\.devtools\(/, f);
+  }
+  assert.ok(asked > 0);
+});
+
+test("what a build that was stopped has left behind is put back, and nothing that was changed since", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sk-inspectable-"));
+  try {
+    const [a, b, kept] = ["a.rs", "b.rs", "kept/x.json"].map((f) => join(dir, f));
+    assert.deepEqual(putBack(kept), []);
+    keep([[a, Buffer.from("a\r\n"), "a!\n"], [b, Buffer.from("b\n"), "b!\n"]], kept);
+    writeFileSync(a, "a!\n");
+    writeFileSync(b, "b, by somebody else\n");
+    assert.deepEqual(putBack(kept), [a]);
+    assert.deepEqual([readFileSync(a, "utf8"), readFileSync(b, "utf8"), existsSync(kept)], ["a\r\n", "b, by somebody else\n", false]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("pictures: one that a browser wrote, and the screen of Xvfb", () => {
