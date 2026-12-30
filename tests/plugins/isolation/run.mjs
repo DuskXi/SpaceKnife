@@ -2569,8 +2569,11 @@ async function clipboard(app, work, test) {
       x("mousemove", ...[left + x0 + px, top + y0 + py].map((n) => String(Math.round(n))), "click", "1", "click", "1");
     },
     popped: async (ms = 900) => {
-      for (const end = Date.now() + ms; MAC && Date.now() < end; await sleep(150)) if (more(had, windows()).length) return more(had, windows()).map((l) => l.split("\t").join(" "));
-      return [];
+      if (!MAC) return [];
+      for (const end = Date.now() + ms; ; await sleep(150)) {
+        const seen = more(had, windows());
+        if (seen.length || Date.now() >= end) return seen.map((l) => l.split("\t").join(" "));
+      }
     },
     escape: async () => { for (let i = 0; i < 3 && MAC && more(had, windows()).length; i++) (x("key", "Escape"), await sleep(500)); },
     photo: (name) => o.out && screen() && keep(`${name}-${o.shell}`, screen()),

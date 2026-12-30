@@ -180,7 +180,7 @@ export async function clip(app, work, test, { sleep, fine, wrong, skip, page, be
     await look(900);
     // （一下一下来：上一样说完了再点下一样）
     for (const late = Date.now() + 10_000; Date.now() < late && ((await said()).length === count || (await said()).at(-1)[0].startsWith("点到")); ) await sleep(150);
-    await look(1); // （出来得慢的：开着的时候网页停着，上面会一直等到头）
+    await look(0); // （出来得慢的：开着的时候网页停着，上面会一直等到头）
     if ((await said()).at(-1)?.[0] === "写：execCommand") {
       const now = take();
       if (now === "SK-COPIED") fine(`${test}：插件自己复制照旧（execCommand）`);
