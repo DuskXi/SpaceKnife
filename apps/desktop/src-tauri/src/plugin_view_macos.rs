@@ -6,9 +6,8 @@
 use std::sync::Arc;
 
 use objc2::rc::Retained;
-use objc2::runtime::AnyClass;
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
+use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{ClassType as _, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
 use objc2_foundation::{
     NSArray, NSDataBase64EncodingOptions, NSDictionary, NSError, NSString, NSURL,
@@ -123,6 +122,8 @@ pub fn build(
             host: "127.0.0.1".into(),
             port: "1".into(),
         }))
+        // (the system fetches the page of a link that is pressed hard, past the rules and the proxy)
+        .with_allow_link_preview(false)
         .with_on_web_content_process_terminate_handler(move || {
             super::ended(&s, &id, End::Crashed);
         })
@@ -145,7 +146,54 @@ pub fn build(
                 .setUIDelegate(Some(ProtocolObject::from_ref(&**deny)));
         }
     });
+    no_menu(&view.webview())?;
     Ok(view)
+}
+
+thread_local! {
+    /// The plugin's view: the one without a menu.
+    static MENULESS: std::cell::Cell<*const AnyObject> = const { std::cell::Cell::new(std::ptr::null()) };
+}
+
+/// No menu for a right click: WebKit's downloads and shares links and searches the web for what is
+/// selected. WebKit asks the view itself before it opens one, and wry's class of views doesn't answer
+/// that, so an answer is added to it. The window's own web view is of that class as well, and keeps its menu.
+fn no_menu(view: &WKWebView) -> Result<()> {
+    unsafe extern "C-unwind" fn open(
+        this: &AnyObject,
+        _asked: Sel,
+        menu: &AnyObject,
+        event: *mut AnyObject,
+    ) {
+        // SAFETY: called by AppKit with a view, an NSMenu and an NSEvent, on the main thread
+        unsafe {
+            if std::ptr::eq(this, MENULESS.get()) {
+                let _: () = msg_send![menu, removeAllItems]; // (one without items isn't opened)
+            } else {
+                let _: () = msg_send![super(this, WKWebView::class()), willOpenMenu: menu, withEvent: event];
+            }
+        }
+    }
+    type Open = unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, *mut AnyObject);
+    let view: &AnyObject = view;
+    MENULESS.set(view);
+    // the class right below WebKit's (what watches a view's properties may have put another over it)
+    let mut class = view.class();
+    while let Some(up) = class.superclass() {
+        if up == WKWebView::class() {
+            let asked = sel!(willOpenMenu:withEvent:);
+            // SAFETY: a method that returns nothing and is given two objects, as its types say. With one
+            // there already (from the view before) this does nothing.
+            unsafe {
+                let open = std::mem::transmute::<Open, Imp>(open);
+                let class: *const AnyClass = class;
+                objc2::ffi::class_addMethod(class.cast_mut(), asked, open, c"v@:@@".as_ptr());
+            }
+            return Ok(());
+        }
+        class = up;
+    }
+    Err("the view is of another class than wry's".into())
 }
 
 /// Compiles the rules, puts them in place, then loads the page: compiling is asynchronous.

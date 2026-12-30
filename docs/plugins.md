@@ -136,6 +136,7 @@ Python 后端时期做过一套（分支 `plugin-integrate`、`dev-plugin`，没
     - 网页进程和程序之间隔着两个 `bwrap`，按父进程找会找不到它，内存上限就悄悄失效：按祖先找。
     - 有没有沙箱看**真的网页进程**，不看设置：打开以后再比一次命名空间。Electron 看 `/proc/<pid>/status`（进程空间和 seccomp），带着 `--no-sandbox` 启动时就是没有。没有的，两个外壳用同一句话说明。
     - 不用给包加依赖：Ubuntu、Debian 的 `libwebkit2gtk-4.1-0` 本来就依赖 `bubblewrap` 和 `xdg-dbus-proxy`；rpm 是 Electron 外壳。
+15. **macOS 上关掉链接预览和右键菜单**（安全审查 54-02）：用力点按一个链接，系统会自己去打开那个网址做预览，不经过我们的内容规则和代理；整页做成一个链接，就能把数据写在网址里带出去。右键菜单里有「下载链接文件」「共享」「搜索」，Linux 和 Windows 上本来就关着。wry 没有关菜单的开关，在它的视图类上加一个 `willOpenMenu:withEvent:`，只对插件的视图清空。只查过类型，还没有在真的 Mac 上试过。
 
 外壳到后端的路：Tauri 在同一个进程里直接调；Electron 的主进程先用后端的令牌开一个视图，换到只对这个视图有效的令牌，文件经 HTTP、消息经一条 WebSocket。带 `Origin` 的请求（网页发的）一律拒绝，后端没有用 `--plugin-views` 启动时这条路根本不存在。
 
