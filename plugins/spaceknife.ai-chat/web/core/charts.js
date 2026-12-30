@@ -206,12 +206,12 @@ export function toModel(c) {
   });
 }
 
-/** Every place a chart shows: `{ path, scan, value }`; of a group, what it is made of. `claimed`: only what
- *  it may be saying something about, not the whole it starts from. */
-export const placesOf = (c, claimed = false) =>
+/** Every place a chart shows: `{ path, scan, value }`; of a group, what it is made of. `meant(row, panel)`:
+ *  only of such rows of one a model designed, and never the whole it starts from. */
+export const placesOf = (c, meant = null) =>
   c?.kind === "design"
     ? sound(c)
-      ? c.panels.flatMap((p) => p.rows.filter((x) => !claimed || !x.stand).flatMap((x) => (x.members ?? (x.path ? [{ path: x.path, value: x.value }] : [])).map((m) => ({ path: m.path, scan: x.scan ?? c.scan, value: Math.abs(m.value ?? 0) }))))
+      ? c.panels.flatMap((p) => p.rows.filter((x) => !meant || (!x.stand && meant(x, p))).flatMap((x) => (x.members ?? (x.path ? [{ path: x.path, value: x.value }] : [])).map((m) => ({ path: m.path, scan: x.scan ?? c.scan, value: Math.abs(m.value ?? 0) }))))
       : []
     : (c?.rows ?? []).filter((x) => x.path).map((x) => ({ path: x.path, scan: c.scan, value: x.bytes ?? 0 }));
 
