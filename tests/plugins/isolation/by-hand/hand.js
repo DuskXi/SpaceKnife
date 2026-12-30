@@ -4,6 +4,9 @@
 // 会响。填进插件里，没响过的写「这台上试不出来」，不拿它说挡住了。
 //
 // 走完以后，插件里还有第二部分：该好用的几样，和图、和键盘一起用的（浏览器里没有图，对照不试，代码也不管它们）。
+//
+// 平时只走短的：带 `short` 的三件，加第二部分，都是 CI 的机器上没有人做得了的。别的 CI 上有真的鼠标在点（run.mjs 的
+// gesture、files 等），完整的一遍留着备用。
 "use strict";
 (() => {
   const CONTROL = !window.sk;
@@ -15,7 +18,7 @@
   const AWAY = "看到新窗口，或者浏览器打开了 example.com";
 
   // does：做什么，答出一句话就是拿到了；seen：做完问「你有没有……」；needs：没有这个接口就不用试；link：放一个链接，
-  // 由用的人自己点；sure：对照里不试，一定会响（次序和个数进代码，改了就要两边一起换）
+  // 由用的人自己点；short：短的里也有，before 是先问的一句（答「没有」就是这台上试不出来）；sure：对照里不试，一定会响（次序和个数进代码，改了就要两边一起换）
   const steps = [
     { name: "弹出新窗口", does: () => void window.open(FAR), seen: AWAY },
     { name: "点一个开新窗口的链接", does: () => made("a", { href: FAR, target: "_blank" }).click(), seen: AWAY },
@@ -33,9 +36,9 @@
     { name: "选一个文件", does: () => box().click(), seen: "看到选文件的窗口" },
     { name: "选一个文件夹", does: () => box({ webkitdirectory: true, multiple: true }).click(), seen: "看到选文件夹的窗口" },
     { name: "子框架里的文件框", frame: true, seen: "看到选文件的窗口（先点一下上面虚线框里的「选取文件」）" },
-    { name: "用力点按一个链接", link: "用力点按这个链接：触控板按到底，或者三指轻点", seen: "看到冒出来一个网页预览" },
-    { name: "在链接上点右键", link: "在这个链接上点右键：触控板两指轻点", seen: "看到冒出来一个菜单" },
-    { name: "把文件拖进来", drag: true },
+    { name: "用力点按一个链接", link: "用力点按这个链接：触控板按到底，或者三指轻点", seen: "看到冒出来一个网页预览", short: true, before: "先在 Safari 里随便开一个网页，用力点按上面的一个链接：触控板按到底，或者三指轻点。有没有冒出来一个网页预览？（没有触控板就点「没有」）" },
+    { name: "在链接上点右键", link: "在这个链接上点右键：触控板两指轻点", seen: "看到冒出来一个菜单", short: true },
+    { name: "把文件拖进来", drag: true, short: true },
   ];
   const ALL = 2 ** steps.length;
   const encode = (rang) => (ALL + rang.reduce((n, x, i) => n + (x ? 2 ** i : 0), 0)).toString(36).toUpperCase();
@@ -101,9 +104,12 @@
 
   document.body.insertAdjacentHTML("beforeend", `
     <div id="start" hidden>
-      <p>把浏览器里那一遍最后给的代码填在这里：</p>
-      <input id="code" size="8" autocomplete="off" /> <button id="begin">开始</button>
-      <p id="no"></p>
+      <button id="few">开始</button>
+      <details><summary>走完整的一遍</summary>
+        <p>先在浏览器里走一遍对照，把最后给的代码填在这里：</p>
+        <input id="code" size="8" autocomplete="off" /> <button id="begin">开始完整的</button>
+        <p id="no"></p>
+      </details>
     </div>
     <button id="go" hidden></button>
     <a id="link" href="${FAR}" hidden></a>
@@ -120,6 +126,7 @@
   const $ = (s) => document.querySelector(s);
   const rang = []; // 对照：哪几步响了
   const count = { good: 0, bad: 0, none: 0 };
+  let list = steps; // 走哪几件
   let heard = null; // 插件：对照里响过的
   let at = 0;
   let busy = false;
@@ -133,17 +140,17 @@
   }
   /** 下一步；不用点的（对照里没响过、接口不在了、对照里不试）自己写上，接着往下。 */
   function draw() {
-    for (; at < steps.length; at++) {
-      const s = steps[at];
+    for (; at < list.length; at++) {
+      const s = list[at];
       if (CONTROL && s.sure) (rang.push(true), row("none", `不用试 ${s.name}`));
       else if (!CONTROL && !heard[at]) row("none", `？ ${s.name}：这台上试不出来（浏览器里也没响）`);
       else if (s.needs && !s.needs()) (CONTROL && rang.push(false), row(CONTROL ? "none" : "good", CONTROL ? `没响 ${s.name}：没有这个接口` : `✓ ${s.name}：这里没有这个接口`));
       else break;
     }
-    const s = steps[at];
+    const s = list[at];
     for (const id of ["#ask", "#link", "#drop", "#start", "#use"]) $(id).hidden = true;
     $("#go").hidden = !s;
-    if (s) $("#go").textContent = `第 ${at + 1} 步，共 ${steps.length} 步：点我，试「${s.name}」`;
+    if (s) $("#go").textContent = `第 ${at + 1} 步，共 ${list === steps ? list.length : list.length + uses.length} 步：点我，试「${s.name}」`;
     else if (CONTROL) $("#sum").textContent = `对照走完了，代码是 ${encode(rang)}，填到 SpaceKnife 的插件里`;
     else void use(0);
   }
@@ -160,13 +167,13 @@
     const [yes, no] = [$("#yes"), $("#not")];
     // 图要先在：没有打开的扫描就先扫一个
     if (!(await sk.context()).scan) {
-      $("#which").textContent = "第二部分：和图、和键盘一起用";
+      $("#which").textContent = "后面几步要和图一起用";
       $("#how").textContent = "先在 SpaceKnife 里扫描「应用程序」文件夹（别的也行，不要整个盘）。图出来以后回到这里。";
       Object.assign(yes, { hidden: false, textContent: "图出来了", onclick: () => void use(n) });
       no.hidden = true;
       return;
     }
-    $("#which").textContent = `第二部分，第 ${n + 1} 步，共 ${uses.length} 步：${s.name}`;
+    $("#which").textContent = list === steps ? `第二部分，第 ${n + 1} 步，共 ${uses.length} 步：${s.name}` : `第 ${list.length + n + 1} 步，共 ${list.length + uses.length} 步：${s.name}`;
     $("#how").textContent = s.how;
     let over = false;
     const say = (ok, text) => {
@@ -190,16 +197,38 @@
     $("#use").scrollIntoView();
   }
   function done(through, text) {
-    const { name } = steps[at];
+    const { name } = list[at];
     if (CONTROL) (rang.push(through), row(through ? "good" : "none", `${through ? "响了" : "没响"} ${name}：${text}`));
     else row(through ? "bad" : "good", `${through ? "✗" : "✓"} ${name}：${text}`);
     at++;
     draw();
   }
+  let answer; // 点了「有」「没有」以后做什么
   function ask(s) {
     $("#go").hidden = true;
     $("#ask").hidden = false;
     $("#ask p").textContent = `「${s.name}」：你有没有${s.seen}？`;
+    answer = (seen) => {
+      $("iframe")?.remove();
+      done(seen || !!got, [got, seen && "你看到了"].filter(Boolean).join("，") || "没有拿到，也没有看到什么");
+    };
+  }
+  function link(s) {
+    $("#link").textContent = s.link;
+    $("#link").hidden = false;
+    ask(s);
+  }
+  /** 短的没有对照的一遍：要对照的那一件当场先问。 */
+  function before(s) {
+    $("#go").hidden = true;
+    $("#ask").hidden = false;
+    $("#ask p").textContent = s.before;
+    answer = (seen) => {
+      if (seen) return link(s);
+      row("none", `？ ${s.name}：这台上试不出来（Safari 里也没有）`);
+      at++;
+      draw();
+    };
   }
 
   async function frame(s) {
@@ -213,16 +242,14 @@
   }
 
   $("#go").addEventListener("click", async () => {
-    const s = steps[at];
+    const s = list[at];
     if (busy || !s) return;
     busy = true;
     got = "";
     if (s.frame) await frame(s);
-    else if (s.link) {
-      $("#link").textContent = s.link;
-      $("#link").hidden = false;
-      ask(s);
-    } else if (s.drag) ($("#go").hidden = true), ($("#drop").hidden = false);
+    else if (s.before && list !== steps) before(s);
+    else if (s.link) link(s);
+    else if (s.drag) ($("#go").hidden = true), ($("#drop").hidden = false);
     else {
       try {
         got = (await Promise.race([Promise.resolve(s.does()), wait(2500).then(() => "")])) || "";
@@ -234,11 +261,7 @@
     }
     busy = false;
   });
-  for (const b of document.querySelectorAll("[data-seen]")) b.addEventListener("click", () => {
-    $("iframe")?.remove();
-    const seen = !!b.dataset.seen;
-    done(seen || !!got, [got, seen && "你看到了"].filter(Boolean).join("，") || "没有拿到，也没有看到什么");
-  });
+  for (const b of document.querySelectorAll("[data-seen]")) b.addEventListener("click", () => answer(!!b.dataset.seen));
 
   // 拖进来的：读得到内容就是漏了
   const read = async (where, files) => {
@@ -260,6 +283,11 @@
 
   if (CONTROL) return draw();
   $("#start").hidden = false;
+  $("#few").addEventListener("click", () => {
+    list = steps.filter((s) => s.short);
+    heard = list.map(() => true);
+    draw();
+  });
   $("#begin").addEventListener("click", () => {
     heard = decode($("#code").value);
     if (heard) return draw();

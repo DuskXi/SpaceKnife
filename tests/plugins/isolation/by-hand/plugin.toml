@@ -2,7 +2,7 @@
 # 用，先是 macOS。后面还有几步是该好用的：和图、和键盘一起用。它只看扫描结果，不联网，读到的东西也只写在自己的页面上。
 manifest = 1
 id = "lenny.by-hand"
-version = "1.2.0"
+version = "1.3.0"
 name = "用手试隔离"
 license = "MIT"
 

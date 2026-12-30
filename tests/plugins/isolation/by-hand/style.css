@@ -2,7 +2,7 @@ body { margin: 12px; font: 14px/1.5 system-ui, sans-serif; background: #fff; col
 button, input { font: inherit; }
 button { padding: 8px 14px; margin: 4px 6px 4px 0; }
 [hidden] { display: none !important; }
-#go { width: 100%; min-height: 72px; font-size: 17px; }
+#go, #few { width: 100%; min-height: 72px; font-size: 17px; }
 #code, #typed { padding: 8px; font-size: 17px; }
 #code { text-transform: uppercase; }
 #link { display: block; margin: 10px 0; padding: 18px 8px; font-size: 17px; background: #eef; }
