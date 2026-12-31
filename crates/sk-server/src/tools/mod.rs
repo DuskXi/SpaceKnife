@@ -1153,11 +1153,9 @@ pub fn plain_path(p: &str) -> String {
 /// to a drive letter is theirs to scan.
 fn local_path(p: &str) -> RpcResult<String> {
     let p = plain_path(p);
-    let network = cfg!(windows)
-        && ["\\\\", "//", "\\/", "/\\"]
-            .iter()
-            .any(|start| p.starts_with(start));
-    if network {
+    // (`\??\UNC\server\share` is one too)
+    let start: String = p.chars().take(4).collect::<String>().replace('/', "\\");
+    if cfg!(windows) && (start.starts_with(r"\\") || start == r"\??\") {
         return Err(RpcError::invalid_params(format!(
             "{p} is a network path: SpaceKnife does not open those for an assistant (Windows \
              would sign in to that computer with the user's account). Map the share to a drive \
@@ -1167,48 +1165,90 @@ fn local_path(p: &str) -> RpcResult<String> {
     Ok(p)
 }
 
+/// `path` with every link on its way replaced by what it says, as Windows goes through them. One that
+/// leads to another computer is refused, without going there. Every name is looked at as the disk has it
+/// (`\\?\`), for so it is gone through; asked for plainly, some are others to Windows: `two.` is `two`,
+/// `nul` a device. `..` goes by the text, before any link.
+#[cfg(windows)]
+fn followed(path: &str) -> RpcResult<PathBuf> {
+    let no = |why: &str| RpcError::invalid_params(format!("{path} {why}"));
+    let exact = |p: &Path| -> PathBuf {
+        let mut exact = std::ffi::OsString::new();
+        if !p.to_string_lossy().starts_with(r"\\?\") {
+            exact.push(r"\\?\");
+        }
+        exact.push(p);
+        exact.into()
+    };
+    local_path(path)?;
+    if sk_core::ops::trash::win32_trims(path) {
+        // (it is opened plainly in the end)
+        return Err(no(
+            "has a name in it that ends in a dot or a space, and Windows opens another one for that: \
+             scan a folder above it",
+        ));
+    }
+    let mut at = std::path::absolute(path).map_err(|e| no(&format!("is no path: {e}")))?;
+    if at.as_os_str().as_encoded_bytes().get(1..3) != Some(br":\") {
+        return Err(no("is no folder on a drive of this computer"));
+    }
+    let mut links = 0;
+    'again: loop {
+        let parts: Vec<PathBuf> = at.ancestors().map(Path::to_path_buf).collect();
+        for part in parts.into_iter().rev() {
+            if !std::fs::symlink_metadata(exact(&part)).is_ok_and(|m| m.is_symlink()) {
+                continue;
+            }
+            links += 1;
+            if links > 40 {
+                return Err(no("leads in a circle"));
+            }
+            let to = std::fs::read_link(exact(&part)).ok();
+            let to = to.and_then(|to| to.into_os_string().into_string().ok());
+            let to = to.ok_or_else(|| no("has a link in it that can't be read"))?;
+            let to = match to.starts_with(char::is_whitespace) {
+                true => to, // the name of something next to the link
+                false => plain_path(&to),
+            };
+            // (a drive without a letter, or one that is mounted in a folder)
+            if !to.starts_with(r"\\?\Volume{") {
+                local_path(&to).map_err(|_| {
+                    no(
+                        "leads to a network path: SpaceKnife does not open those for an assistant \
+                         (Windows would sign in to that computer with the user's account)",
+                    )
+                })?;
+                // (`\folder` of the same drive reads as the system's own `\Device\Mup\server\share` does)
+                if to.starts_with(['\\', '/']) {
+                    return Err(no("has a link in it that names no drive"));
+                }
+            }
+            let rest = at.strip_prefix(&part).unwrap_or(Path::new(""));
+            let next = part.parent().unwrap_or(&part);
+            let next = next.join(to.replace('/', "\\")).join(rest);
+            at = PathBuf::new();
+            for name in next.components() {
+                match name {
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir => _ = at.pop(),
+                    name => at.push(name),
+                }
+            }
+            continue 'again;
+        }
+        return Ok(exact(&at));
+    }
+}
+
 /// Where a path leads, its links followed. On Windows one that ends on another computer is refused
 /// without going there: only looking signs in to it with the user's account.
 pub fn real_path(path: &str) -> RpcResult<PathBuf> {
     let given = Path::new(path);
+    #[cfg(not(windows))]
+    let at = given;
     #[cfg(windows)]
-    {
-        let (mut at, mut links) = (given.to_path_buf(), 0);
-        'again: loop {
-            let parts: Vec<PathBuf> = at.ancestors().map(Path::to_path_buf).collect();
-            for part in parts.into_iter().rev() {
-                let link = std::fs::symlink_metadata(&part).is_ok_and(|m| m.is_symlink());
-                let Some(to) = link.then(|| std::fs::read_link(&part).ok()).flatten() else {
-                    continue;
-                };
-                let to = to.to_string_lossy().replace('/', "\\");
-                links += 1;
-                if links > 40 {
-                    return Err(RpcError::invalid_params(format!(
-                        "{path} leads in a circle"
-                    )));
-                }
-                let to = plain_path(&to);
-                if to.starts_with(r"\\?\Volume{") {
-                    continue; // a drive that is mounted in a folder
-                }
-                local_path(&to).map_err(|_| {
-                    RpcError::invalid_params(format!(
-                        "{path} leads to a network path: SpaceKnife does not open those for an \
-                         assistant (Windows would sign in to that computer with the user's account)"
-                    ))
-                })?;
-                let rest = at
-                    .strip_prefix(&part)
-                    .unwrap_or(Path::new(""))
-                    .to_path_buf();
-                at = part.parent().unwrap_or(&part).join(&to).join(rest);
-                continue 'again;
-            }
-            break;
-        }
-    }
-    let Ok(real) = std::fs::canonicalize(given) else {
+    let at = followed(path)?; // (what was looked at is opened, and nothing else)
+    let Ok(real) = std::fs::canonicalize(at) else {
         return Ok(given.to_path_buf()); // the scan says what is wrong with it
     };
     let text = plain_path(&real.to_string_lossy());
@@ -1229,8 +1269,34 @@ pub fn stage_places(args: &Value) -> RpcResult<(String, Vec<String>)> {
     if a.paths.is_empty() {
         return Err(RpcError::invalid_params("give the paths to stage"));
     }
-    let paths = a.paths.iter().map(|p| plain_path(p)).collect();
-    Ok((a.scan_id, paths))
+    Ok((a.scan_id, stageable(&a.paths)?))
+}
+
+/// What may be put into the basket is looked at on the disk first, through links: one that leads to
+/// another computer is refused before that. (A share that the user scanned themselves is theirs; and a
+/// name that Windows opens as another one is refused later, without a look at the disk.)
+fn stageable(paths: &[String]) -> RpcResult<Vec<String>> {
+    let paths: Vec<String> = paths.iter().map(|p| plain_path(p)).collect();
+    #[cfg(windows)]
+    for p in &paths {
+        if local_path(p).is_err() || sk_core::ops::trash::win32_trims(p) {
+            continue;
+        }
+        let there = followed(p)?;
+        // (a name that is no text is shown as `t\ud800o`, and can't be looked at by that)
+        let low = p.to_lowercase();
+        let mut ends = low.split(r"\ud").skip(1).map(|x| x.as_bytes());
+        let shown = ends.any(|x| {
+            matches!(x, [b'8'..=b'9' | b'a'..=b'f', a, b, ..] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit())
+        });
+        if shown && std::fs::symlink_metadata(there).is_err() {
+            return Err(RpcError::invalid_params(format!(
+                "{p} has a name in it that is no text, which can't be looked at on the disk first: \
+                 only the user can put it there"
+            )));
+        }
+    }
+    Ok(paths)
 }
 
 /// What the tool `scan` is asked to read, and how long its caller waits.
@@ -2069,6 +2135,8 @@ impl Tools {
         if a.paths.is_empty() {
             return Err(RpcError::invalid_params("give the paths to stage"));
         }
+        let paths = a.paths.clone();
+        crate::compute::blocking(move || stageable(&paths)).await??;
         let h = self.scan_handle(&a.scan_id)?;
         // the ids go with the numbering they were read in: a tree renumbered meanwhile (compacted
         // after many changes, or replaced by a quick scan) is refused, and read again once
@@ -3105,6 +3173,11 @@ mod tests {
             "//server/share",
             r"\/server",
             r"\\?\UNC\server\share",
+            r"\\?\unc\server\share",
+            r"\\.\UNC\server\share",
+            r"\\?\GLOBALROOT\Device\Mup\server\share",
+            r"\??\UNC\server\share",
+            "/??/UNC/server/share",
         ] {
             for start in ["", " ", "\t", "\r\n", "\u{3000}", "\u{a0} "] {
                 for end in ["", " ", "\n"] {
@@ -3113,6 +3186,234 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A link with this very target: the ordinary ways put it in order first.
+    #[cfg(windows)]
+    fn raw_link(at: &Path, target: &str) -> std::io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::System::IO::DeviceIoControl;
+        std::fs::create_dir(at)?;
+        let name: Vec<u8> = target.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let n = name.len() as u16;
+        let mut data = 0xA000_000C_u32.to_le_bytes().to_vec(); // IO_REPARSE_TAG_SYMLINK
+        for x in [12 + 2 * n, 0, 0, n, n, n, 0, 0] {
+            data.extend(x.to_le_bytes()); // (the last two: the target is no relative one)
+        }
+        data.extend(&name);
+        data.extend(&name);
+        let (len, mut got) = (data.len() as u32, 0);
+        let mut open = std::fs::OpenOptions::new();
+        let f = open.write(true).custom_flags(0x0220_0000).open(at)?; // the folder, not what it leads to
+        let (h, out) = (f.as_raw_handle(), std::ptr::null_mut());
+        // FSCTL_SET_REPARSE_POINT
+        let ok = unsafe {
+            let data = data.as_ptr().cast();
+            DeviceIoControl(
+                h,
+                0x0009_00A4,
+                data,
+                len,
+                out,
+                0,
+                &mut got,
+                std::ptr::null_mut(),
+            )
+        };
+        match ok {
+            0 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    }
+
+    /// On Windows a name opened by its path can be another one than the one that is gone through: whether a
+    /// place is on another computer must not be told from the wrong one (security review, 65-04 and 65-05).
+    /// The share is one that this computer doesn't have.
+    #[cfg(windows)]
+    #[test]
+    fn no_odd_name_hides_a_link_to_another_computer() {
+        use std::ffi::{OsStr, OsString};
+        use std::os::windows::ffi::OsStringExt as _;
+        use std::os::windows::fs::symlink_dir;
+        let tmp = tempfile::tempdir().unwrap();
+        let raw = |p: &Path| PathBuf::from(format!(r"\\?\{}", p.display()));
+        let share = r"\\127.0.0.1\sk-no-such-share\x";
+        // (a link takes a right that not every account has)
+        if let Err(e) = symlink_dir(share, tmp.path().join("try")) {
+            eprintln!("skipped, no links here: {e}");
+            return;
+        }
+        // the drive by its number, as a link can name it
+        let drive = &tmp.path().to_string_lossy()[..2];
+        let out = std::process::Command::new("mountvol")
+            .args([drive, "/L"])
+            .output()
+            .unwrap();
+        let volume = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        assert!(volume.starts_with(r"\\?\Volume{"), "{volume}");
+        let by_volume = |p: &Path| PathBuf::from(&volume).join(&p.to_string_lossy()[3..]);
+        let far = tmp.path().join("far away");
+        std::fs::create_dir_all(far.join("in")).unwrap();
+        let joint = |link: &Path, to: &Path| {
+            let mut c = std::process::Command::new("cmd");
+            let done = c.args(["/c", "mklink", "/J"]).arg(link).arg(to).output();
+            assert!(done.unwrap().status.success(), "{}", link.display());
+        };
+
+        let names = [
+            "two",
+            " two",
+            "\u{3000}two",
+            "two ",
+            "two.",
+            "two\u{3000}",
+            "two. ",
+            "two ..",
+            ".two",
+            "...",
+            "nul",
+            "aux",
+            "con",
+            "com1",
+            "aux.txt",
+            "nul .x",
+            "conin$",
+        ];
+        let mut names: Vec<OsString> = names.iter().map(OsString::from).collect();
+        names.push(OsString::from_wide(&[0x74, 0xd800, 0x6f])); // (no text)
+        for (i, name) in names.iter().enumerate() {
+            let dir = tmp.path().join(i.to_string());
+            std::fs::create_dir_all(dir.join("home")).unwrap();
+            let there = raw(&dir).join(name);
+            let of = |start: &str, end: &str| {
+                let mut p = OsString::from(start);
+                p.push(name);
+                p.push(end);
+                p
+            };
+            symlink_dir(share, &there).unwrap();
+            symlink_dir(name, dir.join("one")).unwrap();
+            symlink_dir(of("", r"\in"), dir.join("deep")).unwrap();
+            symlink_dir(of(r"..\", ""), dir.join(r"home\up")).unwrap();
+            symlink_dir(&there, dir.join("whole")).unwrap();
+            symlink_dir(by_volume(&dir).join(name), dir.join("volume")).unwrap();
+            symlink_dir(by_volume(&dir), dir.join("again")).unwrap();
+            // (into a link and out again is where one was, not beside where it leads)
+            symlink_dir(&far, dir.join("far")).unwrap();
+            symlink_dir(of(r"far\..\", ""), dir.join("back")).unwrap();
+            joint(&dir.join("joint"), &dir);
+            let mut last = OsString::from("one");
+            for n in 0..10 {
+                let next = format!("chain{n}");
+                symlink_dir(&last, dir.join(&next)).unwrap();
+                last = next.into();
+            }
+            let mut ways: Vec<OsString> = [
+                "back",
+                r"far\..\one",
+                r"joint\one",
+                r"joint\..\0\..\again\one",
+                "chain9",
+                "one",
+                r"one\in",
+                "deep",
+                r"home\up",
+                "whole",
+                "volume",
+                r"again\one",
+            ]
+            .iter()
+            .map(OsString::from)
+            .collect();
+            if name.to_str().is_some() {
+                ways.extend([
+                    of("", r"\in"),
+                    of("", "/in"),
+                    of(r"again\", r"\in"),
+                    of(r"home\..\", r"\in"),
+                    of(r"far\..\", r"\in"),
+                    of(r"joint\", r"\in"),
+                    of("", r"::$INDEX_ALLOCATION\in"),
+                ]);
+            }
+            for way in ways {
+                let path = dir.join(&way);
+                let r = real_path(path.to_str().unwrap());
+                assert!(r.is_err(), "{name:?}, {way:?}: {r:?}");
+            }
+            std::fs::remove_dir(there).unwrap(); // (not followed when all is cleared away)
+        }
+
+        for given in [
+            r"\??\UNC\127.0.0.1\sk-no-such-share\x",
+            "/??/UNC/127.0.0.1/sk-no-such-share/x",
+            r"\\?\UNC\127.0.0.1\sk-no-such-share\x",
+            r"\\?\GLOBALROOT\Device\Mup\127.0.0.1\sk-no-such-share\x",
+            share,
+        ] {
+            assert!(real_path(given).is_err(), "{given}");
+        }
+
+        // links that no ordinary way makes: the system's own names, written as they are
+        for (i, target) in [
+            r"\Device\Mup\127.0.0.1\sk-no-such-share\x",
+            r"\GLOBAL??\UNC\127.0.0.1\sk-no-such-share\x",
+            r"\DosDevices\UNC\127.0.0.1\sk-no-such-share\x",
+            r"\??\UNC\127.0.0.1\sk-no-such-share\x",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let made = tmp.path().join(format!("made{i}"));
+            if let Err(e) = raw_link(&made, target) {
+                eprintln!("skipped, no such link here: {target}: {e}");
+                continue;
+            }
+            for path in [made.clone(), made.join("in")] {
+                let r = real_path(path.to_str().unwrap());
+                assert!(r.is_err(), "{target}: {r:?}");
+            }
+            std::fs::remove_dir(made).unwrap();
+        }
+
+        // what stays on this computer is followed as before
+        joint(&tmp.path().join("joint"), &far);
+        let got = real_path(tmp.path().join("joint").to_str().unwrap()).unwrap();
+        assert_eq!(raw(&got), far.canonicalize().unwrap());
+        for (i, name) in ["near", " near", "\u{3000}near", "near\u{3000}", "near."]
+            .iter()
+            .enumerate()
+        {
+            let (dir, to) = (raw(&tmp.path().join(name)), |n: &str| {
+                tmp.path().join(format!("to{i}{n}"))
+            });
+            std::fs::create_dir_all(dir.join("in")).unwrap();
+            symlink_dir(name, to("")).unwrap();
+            symlink_dir(by_volume(tmp.path()).join(name), to("v")).unwrap();
+            for link in [to(""), to("v")] {
+                let real = |p: &Path| p.canonicalize().unwrap();
+                let got = |p: &Path| raw(&real_path(p.to_str().unwrap()).unwrap());
+                assert_eq!(got(&link), real(&dir), "{name:?}");
+                assert_eq!(got(&link.join("in")), real(&dir.join("in")), "{name:?}");
+            }
+        }
+        // Windows would open `near` for these
+        for name in ["near.", "near ", r"near.\in", r"near \in"] {
+            let r = real_path(tmp.path().join(OsStr::new(name)).to_str().unwrap());
+            assert!(
+                r.unwrap_err().message.contains("ends in a dot or a space"),
+                "{name:?}"
+            );
+        }
+        let round = tmp.path().join("round");
+        symlink_dir("round", &round).unwrap();
+        assert!(
+            real_path(round.to_str().unwrap())
+                .unwrap_err()
+                .message
+                .contains("in a circle")
+        );
     }
 
     #[test]

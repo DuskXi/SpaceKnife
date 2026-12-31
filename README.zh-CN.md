@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/DuskXi/SpaceKnife/releases"><img alt="最新版本" src="https://img.shields.io/github/v/release/DuskXi/SpaceKnife?include_prereleases&label=%E7%89%88%E6%9C%AC"></a>
-  <a href="https://duskxi.github.io/spaceknife-stats/"><img alt="下载次数" src="https://img.shields.io/github/downloads/DuskXi/SpaceKnife/total?label=%E4%B8%8B%E8%BD%BD"></a>
+  <a href="https://duskxi.github.io/spaceknife-stats/"><img alt="下载次数" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fduskxi.github.io%2Fspaceknife-stats%2Fdownloads.json&amp;label=%E4%B8%8B%E8%BD%BD"></a>
   <a href="https://github.com/DuskXi/SpaceKnife/stargazers"><img alt="GitHub Star" src="https://img.shields.io/github/stars/DuskXi/SpaceKnife?style=flat&label=Star"></a>
   <a href="https://github.com/DuskXi/SpaceKnife/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/DuskXi/SpaceKnife/ci.yml?branch=main&label=CI"></a>
   <a href="https://github.com/DuskXi/SpaceKnife/commits/dev"><img alt="最近提交" src="https://img.shields.io/github/last-commit/DuskXi/SpaceKnife/dev?label=%E6%9C%80%E8%BF%91%E6%8F%90%E4%BA%A4"></a>
@@ -78,7 +78,7 @@ SpaceKnife 用嵌套树图实时展示每个文件夹、每个文件占了多少
 
 ## 下载
 
-安装包在 [Releases](https://github.com/DuskXi/SpaceKnife/releases)（目前是预发布版）；最新版本的主要安装包也可以从[官网](https://spaceknife.kaltsit.dev/zh/#download)下载，经 Cloudflare 提供（暂未上线，近期将会上线），在从 GitHub 下载很慢的地方（比如国内）通常快得多。各系统的文件：
+安装包在 [Releases](https://github.com/DuskXi/SpaceKnife/releases)（目前是预发布版）；最新版本的主要安装包也可以从[官网](https://spaceknife.kaltsit.dev/zh/#download)下载，经 Cloudflare 提供，在从 GitHub 下载很慢的地方（比如国内）通常快得多。各系统的文件：
 
 | 系统 | 文件 |
 |---|---|
