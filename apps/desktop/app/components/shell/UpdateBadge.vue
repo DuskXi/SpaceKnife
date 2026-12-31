@@ -13,7 +13,7 @@ import { announced, downloading, downloadOf, downloadPct } from "@/state/updates
 import UpdateCard from "./UpdateCard.vue";
 
 const status = useApp((s) => s.update);
-const open = useApp((s) => s.updateOpen);
+const open = useApp((s) => s.updateOpen && !s.updating?.leaving);
 const anchor = ref<HTMLDivElement | null>(null);
 const badge = ref<HTMLButtonElement | null>(null);
 watch(

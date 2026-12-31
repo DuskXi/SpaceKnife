@@ -61,6 +61,7 @@ const reveal = (path: string) => window.sk.shell.showItemInFolder(path);
 const choices = computed(() => installChoices(props.status.install_kind));
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const installError = useApp((s) => s.updateInstallError);
+const preparing = useApp((s) => s.updating !== null);
 
 // closing SpaceKnife stops a running scan: the first click says so, the second goes on
 function go(path: string, how: InstallHow, step: InstallStep): void {
@@ -176,11 +177,17 @@ function go(path: string, how: InstallHow, step: InstallStep): void {
           <Icon name="warning" :size="14" />
           {{ t("这个版本没有发布校验和，文件未经校验") }}
         </div>
-        <div v-if="choices.length > 0" class="uc-line">
+        <!-- after the click: the shell gets the new version ready (a portable copy's is unpacked and
+             asked whether it starts here, which takes a while), then SpaceKnife closes -->
+        <template v-if="preparing">
+          <div class="uc-progress" role="status">{{ t("正在准备新版本，准备好以后 SpaceKnife 会关闭…") }}</div>
+          <div class="uc-bar indeterminate" aria-hidden="true"><span /></div>
+        </template>
+        <div v-else-if="choices.length > 0" class="uc-line">
           <Icon name="info" :size="14" />
           {{ t("选一种方式安装：只有你点了才会开始，扫描数据和设置都会保留") }}
         </div>
-        <div v-if="confirming" class="uc-line warn">
+        <div v-if="confirming && !preparing" class="uc-line warn">
           <Icon name="warning" :size="14" />
           {{ t("还有扫描在进行，更新会中断它（已扫描的部分不会保存）") }}
         </div>
@@ -190,7 +197,7 @@ function go(path: string, how: InstallHow, step: InstallStep): void {
           <span>{{ installError }}</span>
         </div>
       </div>
-      <div v-if="choices.length > 0" class="uc-choices">
+      <div v-if="choices.length > 0 && !preparing" class="uc-choices">
         <button v-for="{ how, step } in choices" :key="how" :class="['uc-choice', how, { confirm: confirming === how }]" @click="go(readyPath, how, step)">
           <Icon :name="how === 'seamless' ? 'bolt' : step === 'reveal' ? 'folder' : 'play'" :size="18" />
           <span class="uc-choice-text">
@@ -227,7 +234,8 @@ function go(path: string, how: InstallHow, step: InstallStep): void {
     <div class="uc-actions">
       <button v-if="!browser && busy" class="ghost" @click="cancelUpdate()">{{ t("取消") }}</button>
       <template v-else>
-        <span v-if="!inline" class="uc-later">
+        <!-- (not once it is under way: it would only close the card) -->
+        <span v-if="!inline && !preparing" class="uc-later">
           <button class="text-btn" @click="closeUpdate">{{ t("以后再说") }}</button>
           <button
             v-if="series && !status.muted"

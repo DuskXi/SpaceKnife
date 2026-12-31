@@ -88,6 +88,16 @@
  "恢复提示": "Turn prompts back on",
  "有新版本 {version}（已跳过 {series} 的提示）": "Version {version} is available (prompts for {series} are off)",
  "发现新版本 {version}（已跳过 {series} 的提示，见「关于与更新」）": "Found version {version} (prompts for {series} are off: see About & updates)",
+ "正在准备新版本，准备好以后 SpaceKnife 会关闭…": "Getting the new version ready. SpaceKnife closes when that is done…",
+ "正在换上新版本": "Putting the new version in place",
+ "SpaceKnife 马上会自己重新打开，请稍等": "SpaceKnife will open again by itself in a moment.",
+ "SpaceKnife 正在退出": "SpaceKnife is quitting",
+ "安装向导会接着打开，按步骤装好新版本": "The installer's wizard opens next: go through its steps to install the new version.",
+ "磁盘映像已经打开：把 SpaceKnife 拖进「应用程序」替换旧版本": "The disk image is open: drag SpaceKnife into Applications to replace the old version.",
+ "安装包已经打开：用系统的软件安装程序装好新版本": "The package is open: install the new version with the system's software installer.",
+ "更新没有按时开始": "The update didn't start in time",
+ "已经等了 1 分钟，SpaceKnife 还没有关闭。请关掉它再打开，在「关于与更新」里看看版本；还是旧版本的话，再更新一次": "SpaceKnife is still open after a minute. Close it, open it again and look at the version in About & updates. If it is still the old one, update once more.",
+ "更新：后端已停下，SpaceKnife 马上关闭": "Update: the backend has stopped, SpaceKnife is about to close",
  "更新没有完成：{reason}": "The update didn't complete: {reason}",
  "在文件夹中显示日志": "Show the log in its folder"
 }

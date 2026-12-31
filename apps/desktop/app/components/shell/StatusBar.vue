@@ -9,6 +9,7 @@ import { t } from "@/lib/i18n";
 import { rootMark } from "@/lib/places";
 import { activeTip, levelName, levelText, methodText, scanPercent } from "@/lib/scanProgress";
 import { LEVEL_CAP, monitorText } from "@/lib/statusBar";
+import { leavingText } from "@/lib/updateCard";
 import { continueScan, updateSettings } from "@/state/actions";
 import { endOf } from "@/state/pluginLook";
 import { launchPlugin, pluginInSight } from "@/state/plugins";
@@ -19,6 +20,8 @@ const scan = useApp((s) => (tab.value.scanId ? s.scans[tab.value.scanId] : undef
 const monitorOn = useApp((s) => setting(s, "scan.monitor", true));
 const live = computed(() => monitorText(scan.value, monitorOn.value));
 const conn = useApp((s) => s.conn);
+const late = useApp((s) => s.updating?.late ?? false);
+const leaving = useApp((s) => (s.updating?.leaving ? leavingText(s.update?.install_kind ?? "unknown", s.updating.step, late.value).title : null));
 const volumes = useApp((s) => s.volumes);
 const warnings = useApp((s) => s.logs.filter((l) => l.level === "WARNING" || l.level === "ERROR").length);
 // the start page shows its chosen target and load level (UI-W1-13, UI-W1-14)
@@ -73,7 +76,12 @@ function toggleMonitor(): void {
 <template>
   <footer class="statusbar">
     <button class="status-item" :title="warnings ? t('{n} 条警告', { n: warnings }) : t('扫描统计与日志')" @click="toggleLog()">
-      <span v-if="conn !== 'ready'" class="danger">
+      <!-- the backend stopped for an update that closes SpaceKnife: no lost connection -->
+      <template v-if="leaving">
+        <Icon :name="late ? 'warning' : 'up'" :size="14" />
+        <span :class="late ? 'danger' : 'strong'">{{ leaving }}</span>
+      </template>
+      <span v-else-if="conn !== 'ready'" class="danger">
         <Icon name="warning" :size="14" /> {{ conn === "failed" ? t("后端不可用") : t("后端连接中断 · 正在重连") }}
       </span>
       <span v-else-if="!scan">{{ t("尚未扫描 · 选择位置后开始") }}</span>

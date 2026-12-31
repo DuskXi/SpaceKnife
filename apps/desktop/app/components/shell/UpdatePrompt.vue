@@ -7,7 +7,7 @@ import { hasUpdate, visibleSurface } from "@/state/updates";
 import UpdateCard from "./UpdateCard.vue";
 
 const status = useApp((s) => s.update);
-const surface = useApp((s) => visibleSurface(s.update, s.updateOpen));
+const surface = useApp((s) => visibleSurface(s.update, s.updateOpen, s.updating?.leaving));
 </script>
 
 <template>

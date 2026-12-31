@@ -5,8 +5,8 @@
 //!
 //! This module is the one place that starts and stops it and tells the page: [`start`] runs from
 //! setup (lib.rs) and again when an update could not start ([`crate::install`]); [`stop`] on exit
-//! and before an update replaces the files. [`Backend::set`] keeps the state for `backend_state`
-//! and emits it as `sk://backend`.
+//! and before an update replaces the files (the page is told first: [`BackendState::Updating`]).
+//! [`Backend::set`] keeps the state for `backend_state` and emits it as `sk://backend`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,9 +33,18 @@ pub struct BackendInfo {
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum BackendState {
     Starting,
-    Ready { info: BackendInfo },
-    Failed { message: String },
-    Exited { code: Option<i32> },
+    Ready {
+        info: BackendInfo,
+    },
+    Failed {
+        message: String,
+    },
+    Exited {
+        code: Option<i32>,
+    },
+    /// Stopped for an update, after which the app quits: the end of the page's connection is meant
+    /// (state/updating.ts). `Starting` follows when the update could not start after all
+    Updating,
 }
 
 /// The running server: enough to stop it and to know where it downloads updates.
@@ -283,6 +292,7 @@ mod tests {
             json(&BackendState::Exited { code: None }),
             r#"{"state":"exited","code":null}"#
         );
+        assert_eq!(json(&BackendState::Updating), r#"{"state":"updating"}"#);
     }
 
     #[test]

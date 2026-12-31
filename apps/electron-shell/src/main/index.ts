@@ -359,6 +359,7 @@ async function installUpdate(file: string, how: InstallHow): Promise<string> {
         // system's installer: either replaces files of this app, so it quits once the file is open
         const error = await shell.openPath(file);
         if (error) return mt("updateStartFailed", { error });
+        setBackend({ state: "updating" }); // it stops as the app quits
         setTimeout(() => app.quit(), 500);
         return "";
       }
@@ -380,6 +381,7 @@ async function restartInto(start: () => Promise<void>): Promise<string> {
   const running = backend;
   backend = null;
   quitting = true; // before-quit: nothing left to stop
+  setBackend({ state: "updating" }); // its end is meant: the page says so (state/updating.ts)
   await running?.stop();
   try {
     await start();

@@ -15,7 +15,10 @@ export type BackendState =
   | { state: "starting" }
   | { state: "ready"; info: BackendInfo }
   | { state: "failed"; message: string }
-  | { state: "exited"; code: number | null };
+  | { state: "exited"; code: number | null }
+  /** the shell stops it now, for an update that closes the window next: its end is no failure
+   * (state/updating.ts). "starting" follows when the update could not start after all */
+  | { state: "updating" };
 
 export interface FileDialogOptions {
   title: string;

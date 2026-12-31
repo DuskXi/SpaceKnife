@@ -32,6 +32,7 @@ const state = useApp((s) => s.settings);
 const page = useApp((s) => s.settingsPage);
 const query = useApp((s) => s.settingsQuery);
 const conn = useApp((s) => s.conn);
+const leaving = useApp((s) => s.updating?.leaving ?? false); // for an update: UpdateLeaving.vue lies over the page
 const toRead = useApp((s) => s.pluginsToRead);
 const meta = computed(() => state.value?.meta ?? EMPTY_META);
 // the search also matches the page names, in the interface language (t() is reactive)
@@ -82,7 +83,7 @@ const openFile = () => state.value && void window.sk.shell.openPath(state.value.
     </nav>
     <div class="settings-main">
       <div class="settings-scroll">
-        <div v-if="conn !== 'ready'" class="settings-banner warn">{{ t("与后端的连接已断开，设置暂不可修改") }}</div>
+        <div v-if="conn !== 'ready' && !leaving" class="settings-banner warn">{{ t("与后端的连接已断开，设置暂不可修改") }}</div>
         <div v-if="state?.error" class="settings-banner warn">{{ state.error }}</div>
         <div v-if="!state" class="muted">{{ t("正在读取设置…") }}</div>
         <template v-else-if="hits">

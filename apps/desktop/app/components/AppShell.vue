@@ -26,6 +26,7 @@ import Palette from "@/components/shell/Palette.vue";
 import StatusBar from "@/components/shell/StatusBar.vue";
 import TitleBar from "@/components/shell/TitleBar.vue";
 import Toolbar from "@/components/shell/Toolbar.vue";
+import UpdateLeaving from "@/components/shell/UpdateLeaving.vue";
 import UpdatePrompt from "@/components/shell/UpdatePrompt.vue";
 import WindowButtons from "@/components/shell/WindowButtons.vue";
 import { inBrowser } from "@/lib/host";
@@ -44,7 +45,7 @@ const conn = useApp((s) => s.conn);
 const message = useApp((s) => s.connMessage);
 const toastText = useApp((s) => s.toast);
 const paletteOpen = useApp((s) => s.paletteOpen);
-const updateDialog = useApp((s) => visibleSurface(s.update, s.updateOpen) === "dialog");
+const updateDialog = useApp((s) => visibleSurface(s.update, s.updateOpen, s.updating?.leaving) === "dialog");
 // a modal layer above the window: nothing behind it takes the focus or the pointer
 const inert = computed(() => paletteOpen.value || updateDialog.value);
 
@@ -81,6 +82,7 @@ onScopeDispose(() => {
       <h2>{{ inBrowser() ? t("连不上 SpaceKnife") : t("后端没有启动") }}</h2>
       <p class="mono">{{ message }}</p>
     </div>
+    <UpdateLeaving />
     <div v-if="toastText" class="toast" role="status">{{ toastText }}</div>
   </div>
   <WindowButtons />

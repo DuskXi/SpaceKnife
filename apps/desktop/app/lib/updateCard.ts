@@ -21,6 +21,28 @@ export function choiceTitle(kind: InstallKind, step: InstallStep): string {
   }
 }
 
+/** What the window says once the backend stopped for it, before the window goes too (UpdateLeaving.vue,
+ * the status bar has the title); `step` null: not known. `late`: the window is still here a minute
+ * later, and nobody can tell from inside whether the update goes on. */
+export function leavingText(kind: InstallKind, step: InstallStep | null, late: boolean): { title: string; text: string } {
+  if (late)
+    return {
+      title: t("更新没有按时开始"),
+      text: t("已经等了 1 分钟，SpaceKnife 还没有关闭。请关掉它再打开，在「关于与更新」里看看版本；还是旧版本的话，再更新一次"),
+    };
+  switch (step) {
+    case "wizard":
+      return { title: t("SpaceKnife 正在退出"), text: t("安装向导会接着打开，按步骤装好新版本") };
+    case "open":
+      return {
+        title: t("SpaceKnife 正在退出"),
+        text: kind === "dmg" ? t("磁盘映像已经打开：把 SpaceKnife 拖进「应用程序」替换旧版本") : t("安装包已经打开：用系统的软件安装程序装好新版本"),
+      };
+    default:
+      return { title: t("正在换上新版本"), text: t("SpaceKnife 马上会自己重新打开，请稍等") };
+  }
+}
+
 /** What the button does, in one line under its title. */
 export function choiceHint(kind: InstallKind, step: InstallStep): string {
   switch (step) {

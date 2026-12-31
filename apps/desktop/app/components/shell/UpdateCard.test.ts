@@ -78,6 +78,15 @@ describe("UpdateCard", () => {
     card.unmount();
   });
 
+  it("says that the new version is being got ready after the click, and offers no second one", () => {
+    set({ updating: { step: "swap", leaving: false, late: false } });
+    const card = mount(UpdateCard, { props: { status: status({ state: "done", version: "0.3.6", path: "C:\\u\\f.zip", verified: true }), placement: "anchored" } });
+    expect(card.text()).toContain("正在准备新版本");
+    expect(card.find(".uc-choice").exists()).toBe(false);
+    expect(card.text()).not.toContain("以后再说"); // it can't be put off any more
+    card.unmount();
+  });
+
   it("says nothing of the kind when there was no such click", () => {
     for (const state of ["idle", "verifying", "done"] as const) {
       const card = mount(UpdateCard, { props: { status: status({ state, version: "0.3.6", path: state === "done" ? "C:\\u\\f.zip" : null, verified: true }), placement: "anchored" } });

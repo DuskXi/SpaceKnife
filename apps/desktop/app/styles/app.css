@@ -1307,6 +1307,13 @@ body.row-resizing .col-resizer::after { background: var(--sk-color-accent-defaul
 .fatal { position: fixed; inset: 88px 0 28px; z-index: 90; display: grid; place-content: center; gap: 8px; text-align: center; background: var(--sk-color-bg-window); }
 .fatal h2 { margin: 0; color: var(--sk-color-status-danger); }
 .fatal-actions { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
+/* … or SpaceKnife closes for an update (shell/UpdateLeaving.vue): no failure, unless it is late */
+.fatal.leaving { justify-items: center; padding: 0 24px; }
+.fatal.leaving > svg { color: var(--sk-color-accent-default); }
+.fatal.leaving h2 { color: var(--sk-color-text-primary); }
+.fatal.leaving p { margin: 0; max-width: 56ch; color: var(--sk-color-text-secondary); }
+.fatal.leaving .uc-bar { width: 220px; margin-top: 10px; }
+.fatal.leaving.late > svg { color: var(--sk-color-status-warning); }
 
 /* W5 unified context menu */
 .ctxmenu { position: fixed; z-index: 60; width: 272px; padding: 4px; border-radius: var(--sk-radius-lg); background: var(--sk-color-bg-overlay); box-shadow: var(--sk-shadow-popover); outline: none; font-size: 13px; }

@@ -35,7 +35,8 @@ import { compareWhenDone, onCompareProgress, releaseCompare } from "./compare";
 import { moveTo, placeTab, stepIndex } from "./tabOrder";
 import { FramePairer, frameKey } from "./frames";
 import { announced, downloading, downloadOf, hasUpdate, rolledBack, seriesName, visibleSurface } from "./updates";
-import type { InstallHow } from "@/shared/install";
+import { leaveForUpdate, prepareUpdate, stayAfterAll, WORD_MS } from "./updating";
+import { type InstallHow, installStep, stepQuits } from "@/shared/install";
 import { isThemeSetting, type ThemeSetting } from "@/shared/theme";
 import { getLang, setLang, t } from "@/lib/i18n";
 import { applyAccent, applyClassScheme, applyTheme, SCHEME_KEY } from "@/lib/theme";
@@ -83,6 +84,11 @@ export async function boot(): Promise<void> {
 let backendGone = false; // exited / failed: stop reconnecting until a new backend is ready
 
 async function onBackend(st: BackendState): Promise<void> {
+  if (st.state === "updating") return leaveForUpdate();
+  if (get().updating?.leaving) {
+    if (st.state === "exited") return; // as it was asked to
+    stayAfterAll(); // there is more to come of the backend: the update did not start
+  }
   backendGone = st.state === "exited" || st.state === "failed";
   if (st.state === "starting") set({ conn: "starting" });
   else if (st.state === "failed") set({ conn: "failed", connMessage: st.message });
@@ -90,11 +96,27 @@ async function onBackend(st: BackendState): Promise<void> {
   else if (st.state === "ready" && (!backendInfo || backendInfo.url !== st.info.url)) {
     if (backendInfo) resetLogSeq(); // a new backend numbers its records from 1 again
     backendInfo = st.info;
-    await connect();
+    await connectAgain();
   }
 }
 
 let connectedOnce = false;
+let attempt = 0; // the running attempt to connect: an earlier one has no say any more
+
+/** After a lost session, connecting must also reopen the views (reconnect), not just connect. */
+const connectAgain = (): Promise<unknown> => (connectedOnce ? reconnect() : connect());
+
+/** … in a moment, unless something else has connected by then. */
+const retryIn = (ms: number) => setTimeout(() => void (rpc ? undefined : connectAgain()), ms);
+
+/** The connection ended by itself. */
+function lost(): void {
+  if (rpc || backendGone) return; // back already, or the shell said what became of the backend
+  set({ conn: "lost" });
+  if (get().updating?.leaving) addLocalLog("INFO", t("更新：后端已停下，SpaceKnife 马上关闭"));
+  else addLocalLog("WARNING", t("与后端的连接已断开，正在重连…"));
+  retryIn(800);
+}
 
 const pluginListeners = new Set<() => void>();
 
@@ -104,20 +126,26 @@ export function onPluginsChanged(f: () => void): () => void {
   return () => void pluginListeners.delete(f);
 }
 
-async function connect(): Promise<void> {
-  if (!backendInfo) return;
+/** True: connected, and what the page starts with is there. */
+async function connect(): Promise<boolean> {
+  if (!backendInfo) return false;
+  const mine = ++attempt;
   const r = new Rpc();
   try {
     const hello = await r.connect(backendInfo.url, backendInfo.token, { name: "spaceknife-desktop", version: window.sk.version });
+    if (mine !== attempt) {
+      r.close();
+      return false;
+    }
     rpc = r;
     frames.clear();
     set({ conn: "ready", connMessage: "", serverVersion: hello.server.version });
   } catch (err) {
-    if (backendGone) return; // keep the 「后端已退出」 message; a new 'ready' starts over
+    if (mine !== attempt) return false;
+    if (backendGone) return false; // keep the 「后端已退出」 message; a new 'ready' starts over
     set({ conn: "lost", connMessage: String(err) });
-    // after a lost session, retrying must also reopen the views (reconnect), not just connect
-    setTimeout(() => void (connectedOnce ? reconnect() : connect()), 1000);
-    return;
+    retryIn(1000);
+    return false;
   }
   connectedOnce = true;
   r.onBinary((f) => frames.accept(f));
@@ -143,10 +171,11 @@ async function connect(): Promise<void> {
   r.onClose(() => {
     if (rpc !== r) return;
     rpc = null;
-    if (backendGone) return;
-    set({ conn: "lost" });
-    addLocalLog("WARNING", t("与后端的连接已断开，正在重连…"));
-    setTimeout(() => void reconnect(), 800);
+    // an update is being prepared: the shell may just have stopped the backend for it, and its word
+    // may come after the end of the connection
+    const u = get().updating;
+    if (u && !u.leaving) setTimeout(lost, WORD_MS);
+    else lost();
   });
   void r.call("$/subscribe", { topic: "log", params: { backlog: 500, min_level: "INFO" } }).catch(() => {});
   const [vocab, volumes, snapshots, scans, settings, basket, visuals, update] = await Promise.all([
@@ -172,14 +201,14 @@ async function connect(): Promise<void> {
   });
   if (update) applyUpdateStatus(update);
   for (const s of scans.scans) if (s.state === "scanning" || s.state === "queued") void watchScan(s.scan_id);
+  return true;
 }
 
 /** After a reconnect the views of the old session are gone: reopen every scan tab, each view with
  * the visualization and display settings it had. */
 async function reconnect(): Promise<void> {
   const before = get().views;
-  await connect();
-  if (!rpc) return;
+  if (!(await connect())) return;
   addLocalLog("INFO", t("已重新连接"));
   const tabs = get().tabs.filter((t) => t.kind === "scan" && t.scanId);
   // comparisons lived in the old backend: those tabs leave compare mode
@@ -1093,13 +1122,18 @@ export const downloadUpdate = (version: string) => updateCall("update.download",
 export const cancelUpdate = () => updateCall("update.cancel", {});
 
 /** One of the card's two big buttons: 「无缝更新」 or the classic way (shared/install.ts). Main does it
- * (main/index.ts installUpdate); the app quits once that has started, else the reason is shown: in
- * a toast, and on the card until the next click or until it is closed. Only ever from a click:
- * nothing installs by itself. */
+ * (main/index.ts installUpdate); the app quits once that has started (state/updating.ts: what the
+ * window says meanwhile), else the reason is shown: in a toast, and on the card until the next click
+ * or until it is closed. Only ever from a click: nothing installs by itself, and nothing twice. */
 export async function installUpdate(path: string, how: InstallHow): Promise<void> {
+  if (get().updating) return;
+  const kind = get().update?.install_kind;
+  const step = kind ? installStep(kind, how) : null;
   set({ updateInstallError: null });
-  const reason = await window.sk.update.install(path, how);
+  if (step && stepQuits(step)) prepareUpdate(step);
+  const reason = await window.sk.update.install(path, how).catch((err: unknown) => String(err));
   if (!reason) return;
+  stayAfterAll();
   set({ updateInstallError: reason });
   toast(reason);
 }

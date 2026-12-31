@@ -23,7 +23,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::backend::{self, Backend};
+use crate::backend::{self, Backend, BackendState};
 use crate::text::{TextKey, mt};
 use crate::update::{MAC_APP, portable_version_for, swap_helper};
 
@@ -349,6 +349,7 @@ pub fn install_update(app: &AppHandle, file: &Path, how: &str) -> String {
             {
                 return failed(&e);
             }
+            app.state::<Backend>().set(app, BackendState::Updating);
             let app = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(500));
@@ -470,6 +471,7 @@ fn place_new(part: &Path, to: &Path) -> std::io::Result<()> {
 /// Stop the backend (its files must be free before they are replaced), start what puts the new
 /// version in place, and exit. When that can't start, the backend comes back and the app goes on.
 fn restart_into(app: &AppHandle, start: impl FnOnce() -> std::io::Result<()>) -> String {
+    app.state::<Backend>().set(app, BackendState::Updating);
     backend::stop(app, STOP_TIMEOUT);
     if let Err(e) = start() {
         tracing::warn!("[update] could not start the update: {e}");

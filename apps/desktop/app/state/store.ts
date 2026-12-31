@@ -45,6 +45,7 @@ import type { Quote } from "@/state/quote";
 import type { Looked, Looking } from "@/state/pluginLook";
 import { storedInspectorWidth } from "@/lib/inspectorWidth";
 import { onThemeChange, themeName } from "@/lib/theme";
+import type { InstallStep } from "@/shared/install";
 
 /** plugin: the page of the open one (state/plugins.ts), at most one */
 export type TabKind = "start" | "scan" | "settings" | "help" | "machine" | "plugin";
@@ -151,6 +152,16 @@ export interface Hint {
 }
 
 export type ConnState = "starting" | "ready" | "lost" | "failed";
+
+/** An update the user started that closes SpaceKnife (state/updating.ts). */
+export interface Updating {
+  /** what the click does; null: this page was loaded after it */
+  step: InstallStep | null;
+  /** the shell stopped the backend for it, the window goes next */
+  leaving: boolean;
+  /** … and is still here a minute later */
+  late: boolean;
+}
 
 export const SETTINGS_PAGES = ["general", "appearance", "treemap", "scan", "classes", "tags", "keys", "plugins", "advanced", "about"] as const;
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number];
@@ -295,6 +306,8 @@ export interface AppState {
   /** why the last click on one of the card's install buttons did not start the update (the
    * shell's words, 「无法启动更新：…」): the card keeps it until the next click or until it is closed */
   updateInstallError: string | null;
+  /** an update that closes SpaceKnife is under way, from the click on; null: none */
+  updating: Updating | null;
   /** 「本机磁盘」 (machine.disks): the start page's card and the page; null until first read */
   machine: MachineDisks | null;
   /** Date.now() of that read, 0 before it */
@@ -391,6 +404,7 @@ function initialState(): AppState {
     update: null,
     updateOpen: false,
     updateInstallError: null,
+    updating: null,
     machine: null,
     machineAt: 0,
     machineLoading: false,

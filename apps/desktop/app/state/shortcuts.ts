@@ -30,6 +30,7 @@ export function onKey(e: KeyboardEvent): unknown {
   const st = view?.state;
   const done = () => e.preventDefault();
 
+  if (s.updating?.leaving) return; // SpaceKnife closes for an update: nothing to do here any more
   if (visibleSurface(s.update, s.updateOpen) === "dialog") return; // a major release's dialog is modal: no shortcuts behind it
   if (ctrl && key.toLowerCase() === "k") return (done(), set({ paletteOpen: !s.paletteOpen }));
   // F1: the help, on the page for where the user is (the backend's app.help names the key too)

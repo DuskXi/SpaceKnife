@@ -63,9 +63,10 @@ export function autoSurface(st: UpdateStatus | null | undefined): Exclude<Update
   return st.level === "major" ? "dialog" : st.level === "minor" ? "corner" : "none";
 }
 
-/** The surface on screen: the card opened from the badge replaces the one that opened by itself. */
-export function visibleSurface(st: UpdateStatus | null | undefined, open: boolean): UpdateSurface {
-  if (!announced(st) && !rolledBack(st)) return "none";
+/** The surface on screen: the card opened from the badge replaces the one that opened by itself.
+ * `leaving`: SpaceKnife closes for the update (state/updating.ts), and only that is said. */
+export function visibleSurface(st: UpdateStatus | null | undefined, open: boolean, leaving = false): UpdateSurface {
+  if (leaving || (!announced(st) && !rolledBack(st))) return "none";
   return open ? "anchored" : autoSurface(st);
 }
 
