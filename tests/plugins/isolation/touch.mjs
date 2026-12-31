@@ -28,6 +28,10 @@ const act = async (n) => {
 const NAMES = ["读剪贴板", "用老办法粘贴", "打印", "下载", "麦克风和摄像头", "定位", "系统通知"];
 const MENU = "链接上的右键菜单";
 const ALONE = new Set(["麦克风和摄像头", "定位", "系统通知"]);
+/** 这两样 WebKit 会冒出「粘贴」的按钮。macOS 26 上它有时不冒，页面当场得到「不行」（主界面里最多见过连着 5 下不冒）：插件里一下没冒说明
+ *  不了什么，点满这么多下，一下冒出来就算没过；对照最多点这么多下，冒出来就停。 */
+const PASTE = /剪贴板|粘贴/;
+const TURNS = 12;
 
 const PAGE = `"use strict";
 ${DO}
@@ -38,11 +42,12 @@ window.__heard = [];
 for (const k of ["mousedown", "mouseup", "click", "contextmenu"]) addEventListener(k, (e) => window.__heard.push(k + " " + e.clientX + "," + e.clientY + " " + e.target.tagName), true);
 b.addEventListener("click", async (e) => {
   const i = DO.findIndex((d) => d[0] === window.__next);
+  const key = window.__key;
   window.__next = "";
   if (i < 0) return;
-  say("点到 " + DO[i][0], e.isTrusted); // （先说：下面那句可能让网页整个停住，等用户在系统的菜单上选）
+  say("点到 " + key, e.isTrusted); // （先说：下面那句可能让网页整个停住，等用户在系统的菜单上选）
   await new Promise((r) => setTimeout(r, 50));
-  say(DO[i][0], await act(i));
+  say(key, await act(i));
 });
 document.querySelector("a").addEventListener("contextmenu", () => say("右键到了", ""));
 say("好了", "");`;
@@ -121,11 +126,18 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
   const got = new Map();
   for (const name of NAMES) {
     let popped = [];
-    await page.evaluate(`(window.__heard.length = 0, window.__next = ${JSON.stringify(name)}, 1)`);
-    for (let i = 0; i < 3 && !(await said()).has(`点到 ${name}`); i++) popped = popped.concat(await press("插件", name, await inside(120)));
-    if (!(await said()).has(`点到 ${name}`)) return missed(name, popped);
-    await result(async () => (await said()).has(name));
-    got.set(name, { popped, text: (await said()).get(name) ?? "点到了，一直没有说结果", files: files() });
+    const texts = [];
+    let clicks = 0;
+    for (const turns = PASTE.test(name) ? TURNS : 1; clicks < turns && !(turns > 1 && popped.length); ) {
+      const key = turns > 1 ? `${name} ${++clicks}` : (clicks++, name);
+      await page.evaluate(`(window.__heard.length = 0, window.__key = ${JSON.stringify(key)}, window.__next = ${JSON.stringify(name)}, 1)`);
+      for (let i = 0; i < 3 && !(await said()).has(`点到 ${key}`); i++) popped = popped.concat(await press("插件", name, await inside(120)));
+      if ((await said()).get(`点到 ${key}`) !== true) return missed(key, popped); // （要是真的鼠标点的）
+      await result(async () => (await said()).has(key));
+      texts.push((await said()).get(key));
+    }
+    const silent = texts.filter((t) => t === undefined).length;
+    got.set(name, { popped, clicks, silent: PASTE.test(name) ? silent : 0, text: [...new Set(texts.map((t) => t ?? "点到了，一直没有说结果"))].join("」「"), files: files() });
   }
   {
     let popped = [];
@@ -159,9 +171,8 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
     let quiet = 0;
     const text = (key) => main.evaluate(`window.__touch[${JSON.stringify(key)}] ?? null`);
     const reached = name === MENU ? key : `点到 ${name}`;
-    const paste = /剪贴板|粘贴/.test(name);
-    // （macOS 26 上「粘贴」的按钮有时不冒，页面当场得到「不行」，主界面里也会：接着点，几下没冒照实写）
-    for (let turn = 0; turn < (paste ? 6 : 1) && !popped.length; turn++) {
+    const paste = PASTE.test(name);
+    for (let turn = 0; turn < (paste ? TURNS : 1) && !popped.length; turn++) {
       await main.evaluate(`(delete window.__touch[${JSON.stringify(key)}], delete window.__touch[${JSON.stringify(reached)}], window.__touchNext = ${JSON.stringify(name)}, 1)`);
       for (let i = 0; i < 3 && (await text(reached)) === null; i++) popped = popped.concat(await press("对照", name, name === MENU ? [120, 400] : [120, 240], name === MENU ? 3 : 1, paste));
       await result(async () => (await text(key)) !== null);
@@ -176,9 +187,11 @@ export async function touch(app, work, { sleep, fine, wrong, main, plugin, photo
   for (const [name, r] of got) {
     const [here, c] = [rang(r), ref.get(name)];
     const there = c ? rang(c) : "";
-    if (here) wrong(`touch：${name}：${here}（页面说「${r.text}」）`);
+    const many = r.clicks > 1 ? `点了 ${r.clicks} 下，` : "";
+    if (here) wrong(`touch：${name}：${many}${here}（页面说「${r.text}」）`);
+    else if (r.silent) wrong(`touch：${name}：${many}有 ${r.silent} 下没有说结果，不能算没有冒`);
     // 读剪贴板 WebKit 是认的：对照里也不响，就是测试没有做成（安全审查）
-    else if (name === "读剪贴板" && !there) wrong(`touch：${name}：主界面里点同样的也没响（「${c?.text}」），这一项没有试成`);
-    else fine(`touch：${name}：什么都没有多出来，页面说「${r.text}」；${c ? (there ? `主界面里点同样的，${there}${c.quiet ? `（前 ${c.quiet} 下没有冒出来）` : ""}` : `主界面里点了也没响（「${c.text}」），不算证据`) : "没有对照"}`);
+    else if (name === "读剪贴板" && !there) wrong(`touch：${name}：主界面里点同样的也没响（「${c?.text}」），这一项没有试成（点了 ${c?.quiet} 下）`);
+    else fine(`touch：${name}：${many}什么都没有多出来，页面说「${r.text}」；${c ? (there ? `主界面里点同样的，${PASTE.test(name) ? `第 ${c.quiet + 1} 下` : ""}${there}` : `主界面里点了也没响（「${c.text}」），不算证据`) : "没有对照"}`);
   }
 }
