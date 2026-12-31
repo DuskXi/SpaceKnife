@@ -26,7 +26,7 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
     TerminateProcess,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
@@ -206,6 +206,11 @@ thread_local! {
     static PLUGIN: Cell<bool> = const { Cell::new(false) };
     /// When it was said that the plugin gets it, while its view wasn't in sight.
     static PROMISED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When the plugin's view was told last to take it. It does so a moment later, in a process of its
+    /// own, whoever has it by then.
+    static GIVEN: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The interface got it since then: the user is back there.
+    static BACK: Cell<bool> = const { Cell::new(false) };
 }
 /// How long it takes at most until a view that is no longer hidden is there.
 const PROMISE: Duration = Duration::from_secs(1);
@@ -217,13 +222,58 @@ const PROMISE: Duration = Duration::from_secs(1);
 unsafe fn note_keys(controller: &ICoreWebView2Controller, plugin: bool) {
     let mut token = 0;
     let got = FocusChangedEventHandler::create(Box::new(move |_, _| {
+        if plugin && !PLUGIN.get() && late() {
+            return Ok(());
+        }
         PLUGIN.set(plugin);
+        BACK.set(!plugin);
         Ok(())
     }));
-    // SAFETY: a COM call on a live view, on its thread
-    if let Err(e) = unsafe { controller.add_GotFocus(&got, &mut token) } {
+    // (a view that said before that it has it takes it without saying so: the interface has lost it then)
+    let lost = FocusChangedEventHandler::create(Box::new(move |_, _| {
+        if BACK.get() && late() {
+            PLUGIN.set(false);
+        }
+        Ok(())
+    }));
+    // SAFETY: COM calls on a live view, on its thread
+    let noted = unsafe {
+        match plugin {
+            true => controller.add_GotFocus(&got, &mut token),
+            false => controller
+                .add_GotFocus(&got, &mut token)
+                .and_then(|()| controller.add_LostFocus(&lost, &mut token)),
+        }
+    };
+    if let Err(e) = noted {
         tracing::warn!("plugin view: it can't be told who has the keyboard: {e}");
     }
+}
+
+/// Whether the plugin's view takes the keyboard only now that it was given a moment ago, while the user is
+/// in the interface again (they clicked there). Then it goes back there. Not when the pointer is over the
+/// view: they came to it once more. (With Tab they do so through [`focus`], and it is the plugin's again
+/// before the view has it.) Nothing here gives it to the plugin, so that it can't go to and fro.
+fn late() -> bool {
+    if GIVEN.get().is_none_or(|t| t.elapsed() > PROMISE) {
+        return false;
+    }
+    // SAFETY: on the views' thread; plain questions about windows, and the keyboard for one of its own
+    unsafe {
+        let at = GetActiveWindow();
+        // (another window of the program's can be the active one: that is left alone)
+        let Some(plugin) = (!at.is_null()).then(|| plugin_in(at)).flatten() else {
+            return false;
+        };
+        if over_plugin(at) {
+            return false;
+        }
+        if has_keys(&plugin) {
+            PLUGIN.set(false);
+            SetFocus(at); // (`held` gives it to whom it belongs)
+        }
+    }
+    true
 }
 
 /// Whether the user works in this window. As the thread that has it sees it: the same as whether it is
@@ -252,6 +302,10 @@ pub fn focus(window: &WebviewWindow, plugin: bool) {
 /// The keyboard to whom it belongs.
 fn give_keys(at: HWND, main: ICoreWebView2Controller) {
     let plugin = if PLUGIN.get() { plugin_in(at) } else { None };
+    if plugin.is_some() {
+        GIVEN.set(Some(Instant::now()));
+        BACK.set(false);
+    }
     // SAFETY: a COM call on a live view, on its thread
     unsafe {
         let _ = plugin
