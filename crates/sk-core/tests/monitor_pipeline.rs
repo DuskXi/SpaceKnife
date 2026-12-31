@@ -1046,6 +1046,30 @@ impl MonitorHooks for Told {
     }
 }
 
+/// A subtree is listed again level by level, a whole drive for minutes: the views hear of the new
+/// ids after every level, not at the end of it all (till then they had no picture to look in).
+#[cfg(windows)]
+#[test]
+fn every_level_of_a_subtree_that_is_listed_again_is_told_at_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tree(tmp.path());
+    std::fs::create_dir_all(root.join("one/two/three")).unwrap();
+    std::fs::write(root.join("one/two/three/file"), vec![0; 5000]).unwrap();
+    let s = scanned(&[&root]);
+    let mut mon = monitor(&s, false, None);
+    let mut hooks = Told::default();
+    mon.handle().rescan(&root);
+    mon.step(&mut hooks);
+    let levels = hooks.0.iter().filter(|x| **x == "remapped").count();
+    assert!(levels >= 4, "{:?}", hooks.0);
+    for (i, what) in hooks.0.iter().enumerate() {
+        if *what == "remapped" {
+            assert_eq!(hooks.0.get(i + 1), Some(&"applied"), "{:?}", hooks.0);
+        }
+    }
+    assert!(same_as_disk(s.store(), &[&root]));
+}
+
 /// A folder listed again moves its rows: the views get a frame with the new ids, and the old rows
 /// are cleared away, although no size changed.
 #[cfg(windows)]

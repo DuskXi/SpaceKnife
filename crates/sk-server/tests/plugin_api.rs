@@ -4016,3 +4016,119 @@ async fn allowed_for_good_is_for_that_code() {
     (p.view, p.inbox) = (o.view.id.clone(), o.inbox);
     scans(&mut p, &big, true).await;
 }
+
+/// Lists a folder again as it is, as the monitor does it: all that is in it gets new rows. The views
+/// hear of that at once (`told`), or, one that is just being drawn, before its next picture.
+fn list_again(server: &Arc<Server>, h: &sk_server::scans::ScanHandle, folder: u32, told: bool) {
+    let mut w = h.store.write();
+    let mut all = sk_store::EntryBatch::with_capacity(16, 0);
+    for c in w.children(folder) {
+        let name = w.name_bytes(c).to_vec();
+        let ext = w.ext(c);
+        all.push(match w.is_dir(c) {
+            true => sk_store::Entry::dir(&name),
+            false => sk_store::Entry {
+                ext,
+                ..sk_store::Entry::file(&name, w.size(c), w.alloc(c))
+            },
+        });
+    }
+    let r = sk_store::mutate::relist(&mut w, folder, &all).unwrap();
+    if told {
+        let moved: std::collections::HashMap<u32, u32> =
+            r.moved_from.into_iter().zip(r.moved_to).collect();
+        let moved = Arc::new(moved);
+        let now = |id: u32| Some(moved.get(&id).copied().unwrap_or(id));
+        server.views.remap(&h.id, &now, &|| {
+            let moved = moved.clone();
+            Arc::new(move |id| Some(moved.get(&id).copied().unwrap_or(id)))
+        });
+    }
+}
+
+/// After a storm of changes the monitor lists a whole drive again, folder by folder, which takes
+/// minutes: everything has new rows then, and there is no picture of them till the next one is drawn.
+/// What is pointed at lights up all the same (in 0.3.8 nothing did, and nobody was told why).
+#[tokio::test]
+async fn pointing_while_a_drive_is_listed_again() {
+    let _g = LOCK.lock().await;
+    let mut p = Page::open(&["scan.read"], &["scan.read"]).await;
+    let tmp = sample_tree();
+    let id = scan(&p.c, tmp.path()).await["scan_id"].clone();
+    p.srv.server.monitors.stop(id.as_str().unwrap());
+    let port = json!({"width": 800, "height": 600, "dpr": 1});
+    let v =
+        p.c.ok("view.open", json!({"scan_id": id, "viewport": port}))
+            .await;
+    let view = v["state"]["view_id"].clone();
+    let here = json!({"theme": "dark", "view_id": view});
+    p.c.ok("plugin.context", here).await;
+    let h = p.srv.server.scans.lookup(id.as_str().unwrap()).unwrap();
+    let node = |rel: &str| h.store.read().find_shown(&tmp.path().join(rel)).unwrap();
+    let server = p.server().clone();
+    // the window's own lists and legends ask the same way
+    for told in [true, false] {
+        list_again(&server, &h, node(""), told);
+        let row = json!({"view_id": view, "paths": [tmp.path().join("b")]});
+        let lit = p.c.ok("view.lit", row).await;
+        assert_eq!(lit["nodes"], json!([node("b")]), "{lit}");
+    }
+    let paths = json!({"scan_id": id, "paths": [tmp.path().join("b")]});
+    let filter = json!({"scan_id": id, "filter": "*.mp4"});
+    for (what, told) in [
+        (&paths, true),
+        (&filter, true),
+        (&paths, false),
+        (&filter, false),
+    ] {
+        let was = node("b");
+        list_again(&server, &h, node(""), told);
+        assert_ne!(node("b"), was, "it has a new row");
+        let call = p.begin("view.hover", what.clone());
+        let q = loop {
+            let q = asked(&p.c, "hover").await;
+            // (nor what is lit already, in the next picture)
+            if q["hover"]["finding"] != true && q["hover"]["again"] != true {
+                break q;
+            }
+        };
+        let answer = json!({"view": p.view, "request": q["request"], "hovered": {"lit": true}});
+        p.c.ok("plugin.answer", answer).await;
+        let r = p.over(call).await.1.unwrap();
+        assert_eq!(q["hover"]["nodes"], json!([node("b")]), "{r}");
+        assert_eq!((&r["shown"], &r["nearest"]), (&json!(1), &json!(0)), "{r}");
+    }
+    // and while everything is listed again all the time, with a new picture each time
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (server, over, of) = (p.server().clone(), stop.clone(), h.clone());
+    let top = node("");
+    let busy = std::thread::spawn(move || {
+        let _rt = server.rt.enter();
+        while !over.load(std::sync::atomic::Ordering::Relaxed) {
+            list_again(&server, &of, top, true);
+            server.views.flash(&server, &of.id, &Default::default());
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    });
+    for _ in 0..12 {
+        assert_eq!(p.call("view.hover", Value::Null).await, Ok(Value::Null));
+        p.c.drain_events().await;
+        let what = json!({"scan_id": id, "paths": [tmp.path().join("b")]});
+        let call = p.begin("view.hover", what);
+        let q = loop {
+            let q = asked(&p.c, "hover").await;
+            if q["hover"]["view_id"] != "" && q["hover"]["finding"] != true {
+                break q;
+            }
+        };
+        let h = &q["hover"];
+        assert_eq!(h["nodes"].as_array().map(Vec::len), Some(1), "{h}");
+        assert_eq!((&h["inside"], &h["late"]), (&json!([]), &json!(false)));
+        let answer = json!({"view": p.view, "request": q["request"], "hovered": {"lit": true}});
+        p.c.ok("plugin.answer", answer).await;
+        assert_eq!(p.over(call).await.1.unwrap()["shown"], 1);
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    busy.join().unwrap();
+    p.end().await;
+}

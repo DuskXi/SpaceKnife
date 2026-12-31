@@ -6826,6 +6826,11 @@
           },
           "type": "array"
         },
+        "late": {
+          "default": false,
+          "description": "It wasn't found in time: the picture hasn't come up with the tree. Nothing lights up, and the\nuser is told (the page isn't: for it that is as when they are busy)",
+          "type": "boolean"
+        },
         "levels": {
           "default": 0,
           "description": "The picture shows so many levels",

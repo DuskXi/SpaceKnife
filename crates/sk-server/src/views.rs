@@ -586,7 +586,8 @@ impl ViewManager {
         }
     }
 
-    fn push_change(&self, server: &Arc<Server>, host: &Arc<ViewHost>) {
+    /// Draws it again, as after a change of the files; [`ViewHost::redrawn`] says when it is there.
+    pub fn push_change(&self, server: &Arc<Server>, host: &Arc<ViewHost>) {
         if host.unseen {
             return;
         }

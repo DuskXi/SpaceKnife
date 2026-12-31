@@ -252,7 +252,7 @@ pub fn install(r: &mut Router, _t: &mut TopicRegistry) {
             special,
         };
         let found = tokio::select! {
-            f = lit::find(host.clone(), ask, |_| ()) => f,
+            f = lit::find(&call.server, host.clone(), ask, |_| ()) => f,
             _ = newer.wait_for(|n| *n != mine) => return Err(RpcError::superseded()),
         };
         // (no picture yet, or the tree was numbered anew: nothing of it is there)

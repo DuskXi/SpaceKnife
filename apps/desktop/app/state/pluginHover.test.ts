@@ -60,6 +60,19 @@ describe("what the pointer is on in a plugin", () => {
       await hover(h);
       expect(hint()!.says).toContain(says);
     }
+    // the picture hasn't come up with the tree in time: said as well, and nobody waits for an answer
+    said.length = 0;
+    expect(await hover({ late: true, generation: 0 })).toBeUndefined();
+    expect(hint()).toMatchObject({ nodes: [], inside: [] });
+    expect(hint()!.says).toBe("插件「A」指着的，图上一时找不到：图还没跟上刚才的变化，过一会儿再指一次");
+    user("pointermove");
+    pointerAway();
+    expect(hint()).toBeUndefined();
+    // (not while the pointer is in the window's own page)
+    user("pointermove");
+    await hover({ late: true });
+    expect(hint()).toBeUndefined();
+    pointerAway();
     await hover({ view_id: "" });
     expect(hint()).toBeUndefined();
     await hover({ nodes: [5] });

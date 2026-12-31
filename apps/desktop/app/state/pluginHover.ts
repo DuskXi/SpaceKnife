@@ -130,6 +130,7 @@ const blocks = (h: PluginHover): Set<string> => new Set([...h.nodes, ...h.inside
 /** What the program says of it in a corner of the picture. */
 function words(h: PluginHover, name: string): string {
   if (h.finding) return t("正在找插件「{name}」指着的…", { name });
+  if (h.late) return t("插件「{name}」指着的，图上一时找不到：图还没跟上刚才的变化，过一会儿再指一次", { name });
   const size = fmtSize(h.total);
   if (!h.nodes.length && !h.inside.length && !(h.special && h.total)) {
     if (h.outside) return t("插件「{name}」指着的不在现在放大的这个文件夹里", { name });
@@ -161,7 +162,7 @@ export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<
   const h = ev.hover;
   const mine = ++asked;
   const answer = async (lit: boolean): Promise<void> => {
-    if (!h!.finding) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit } }).catch(() => undefined);
+    if (!h!.finding && !h!.late) await call("plugin.answer", { view: ev.view, request: ev.request, path: null, hovered: { lit } }).catch(() => undefined);
   };
   if (h?.view_id && !may(h) && saysNothing()) {
     await new Promise((r) => setTimeout(r, LATE_MS));
@@ -179,7 +180,7 @@ export async function hoverForPlugin(ev: PluginAskEvent, name: string): Promise<
   const inside = h.inside.map((i) => ({ node: i.key, part: i.part, label: i.name ? partLabel(i, h.levels) : undefined }));
   const what: Hint = { generation: h.generation, nodes: h.nodes, inside, special: (h.special || undefined) as "free" | undefined, color: h.color || undefined, by: name, says: words(h, name) };
   if (!ok || (lit && lit !== h.view_id)) endHover(); // (or it was another picture)
-  if (ok && (h.finding || !flickers(blocks(h)))) light(h.view_id, what, h.again);
+  if (ok && (h.finding || h.late || !flickers(blocks(h)))) light(h.view_id, what, h.again);
   else if (!lit) ok = false; // (it went on and out too often: not again for a moment)
   await answer(ok);
 }

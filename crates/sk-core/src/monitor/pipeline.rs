@@ -1079,8 +1079,14 @@ impl ScanMonitor {
         while !targets.is_empty() {
             let applied = self.relist(&targets, hooks, running);
             moved |= applied.moved;
-            flashes.extend(applied.flashes);
             changes += applied.changes;
+            if rescan && (applied.moved || !applied.flashes.is_empty()) {
+                // a level at a time, and a whole drive takes minutes: the pictures were dropped with the
+                // rows they were of, and nothing is found in a view till it is drawn again
+                hooks.applied(&applied.flashes);
+            } else {
+                flashes.extend(applied.flashes);
+            }
             self.hand_over(&applied.readable); // before their new subfolders (the next feed)
             self.scan_new(&applied.pending, running);
             // a subtree rescan goes on below every folder that stayed

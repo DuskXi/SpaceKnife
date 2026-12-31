@@ -343,6 +343,7 @@
  "插件「{name}」开的": "Opened by the plugin “{name}”",
  "插件「{name}」扫完了「{title}」，在后面的标签里": "The plugin “{name}” has scanned “{title}”; it is in a tab behind this one",
  "插件「{name}」指的是这里": "The plugin “{name}” means this",
+ "插件「{name}」指着的，图上一时找不到：图还没跟上刚才的变化，过一会儿再指一次": "What the plugin “{name}” points at can’t be found in the picture just now: it hasn’t caught up with the latest changes. Point at it again in a moment.",
  "插件「{name}」指着的一共 {size}": "What the plugin “{name}” points at is {size} in all",
  "插件「{name}」指着的一共 {size}，图上亮着其中 {share}": "What the plugin “{name}” points at is {size} in all; {share} of it is lit here",
  "插件「{name}」指着的一共 {size}，在每一块里都太少，没有标出来": "What the plugin “{name}” points at is {size} in all, too little of any one block to be marked",

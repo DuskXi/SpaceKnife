@@ -849,6 +849,10 @@ pub struct PluginHover {
     /// It isn't known yet: a filter over a large scan takes a moment
     #[serde(default)]
     pub finding: bool,
+    /// It wasn't found in time: the picture hasn't come up with the tree. Nothing lights up, and the
+    /// user is told (the page isn't: for it that is as when they are busy)
+    #[serde(default)]
+    pub late: bool,
     /// What is lit already, in a picture that was drawn anew: the page did not say it again
     #[serde(default)]
     pub again: bool,

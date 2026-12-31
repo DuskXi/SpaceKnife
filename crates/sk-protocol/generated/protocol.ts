@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "75e41860cbb4bf9e";
+export const SCHEMA_HASH = "4a33fdd40751377f";
 
 export interface AgeCond {
   end: number;
@@ -1927,6 +1927,11 @@ export interface PluginHover {
   hidden: number;
   /** It is a part of these */
   inside: LitPart[];
+  /**
+   * It wasn't found in time: the picture hasn't come up with the tree. Nothing lights up, and the
+   * user is told (the page isn't: for it that is as when they are busy)
+   */
+  late: boolean;
   /** The picture shows so many levels */
   levels: number;
   missing: number;

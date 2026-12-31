@@ -5,12 +5,14 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use sk_core::composition::{self, Purpose};
 use sk_core::filter::moment::resolve;
 use sk_core::filter::{FilterResult, of_files};
+use sk_core::layout::DrawList;
 use sk_core::layout::rows::kind;
 use sk_core::view::ViewContext;
 use sk_core::view::lit::{self, Lit};
@@ -19,6 +21,7 @@ use sk_protocol::filter_expr::{Expr, Moment, Query};
 use sk_protocol::view::LitPart;
 use sk_store::{Flags, NodeId, Nodes};
 
+use crate::app::Server;
 use crate::compute;
 use crate::tools::plain_path;
 use crate::views::ViewHost;
@@ -29,6 +32,10 @@ const KEPT: usize = 32;
 const LONGEST: usize = 8192;
 /// Longer than this and somebody may want to say that it is being looked up.
 const AT_ONCE: Duration = Duration::from_millis(150);
+/// For a picture of the tree as it is now to be drawn, and so many of them: where files change all the
+/// time the next one may be old again, and then what is found in it has to do.
+const DRAWN_WITHIN: Duration = Duration::from_secs(8);
+const PICTURES: usize = 3;
 
 /// Files and folders of the scan.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +81,15 @@ pub struct Found {
     pub inside: Vec<LitPart>,
     /// how many levels the picture shows
     pub levels: u32,
+}
+
+/// What came of looking at the picture that there is.
+enum Look {
+    /// `old`: rows of the picture are gone, so there may be more of it than was found
+    Found { found: Found, old: bool },
+    /// there is none of the tree as it is now: its rows have other numbers, and it was dropped for that
+    /// ([`sk_core::view::View::remap`]), or it is of another numbering
+    Old,
 }
 
 /// What a condition means: where it looks and what holds there, its times as points in time.
@@ -292,9 +308,58 @@ fn for_purpose(host: &ViewHost, ctx: &ViewContext, ask: &Ask, p: Purpose) -> Opt
     Some(of_files(&nodes, matched))
 }
 
-/// Looks for it in the picture as it is; None: there is no picture, or another tree by now. Dropped,
-/// it stops. `slow` is called (once) when a condition takes a moment, with the tree's generation.
-pub async fn find(host: Arc<ViewHost>, ask: Ask, slow: impl FnOnce(u64)) -> Option<Found> {
+/// Rows of the picture that the tree doesn't have any more: a folder has been listed again since it was
+/// drawn, and what is in it has other rows now, in the same numbering.
+fn outdated(draw: &DrawList, nodes: &Nodes) -> bool {
+    let gone =
+        |n: NodeId| n > 0 && (n as usize) < nodes.len() && nodes.flags(n).intersects(Flags::GONE);
+    let real = draw.node.iter().zip(&draw.kind);
+    real.filter(|(n, k)| **n > 0 && **k <= kind::PENDING)
+        .any(|(n, _)| gone(*n as NodeId))
+        || draw.members.values().flatten().any(|n| gone(*n))
+}
+
+/// Looks for it in the picture, one of the tree as it is now: where files change, there may be none, or
+/// one that names rows that are gone, and then the next one is waited for. (After a storm of changes the
+/// monitor lists a whole drive again. In 0.3.8 the next picture came when that was over, after minutes;
+/// till then there was none to look in, nothing lit up and nobody was told why.) None: no picture came
+/// in time, or it is another tree by now. Dropped, it stops. `slow` is called (once) when it takes a
+/// moment, with the picture's generation, 0 when that isn't known yet.
+pub async fn find(
+    server: &Arc<Server>,
+    host: Arc<ViewHost>,
+    ask: Ask,
+    slow: impl FnOnce(u64),
+) -> Option<Found> {
+    let generation = AtomicU64::new(0);
+    let mut all = std::pin::pin!(async {
+        let until = tokio::time::Instant::now() + DRAWN_WITHIN;
+        let mut redrawn = host.redrawn.subscribe();
+        let mut best = None;
+        for left in (0..PICTURES).rev() {
+            match look(host.clone(), ask.clone(), &generation).await? {
+                Look::Found { found, old } if !old || left == 0 => return Some(found),
+                Look::Found { found, .. } => best = Some(found),
+                Look::Old => (),
+            }
+            server.views.push_change(server, &host);
+            let drawn = tokio::time::timeout_at(until, redrawn.changed()).await;
+            if !matches!(drawn, Ok(Ok(()))) {
+                break;
+            }
+        }
+        // (what is only "somewhere in the drive" there is no answer, it is why this waited)
+        best.filter(|f: &Found| !f.lit.nodes.is_empty())
+    });
+    tokio::select! {
+        r = &mut all => return r,
+        () = tokio::time::sleep(AT_ONCE) => slow(generation.load(Relaxed)),
+    }
+    all.await
+}
+
+/// Looks for it in the picture that there is.
+async fn look(host: Arc<ViewHost>, ask: Ask, drawn: &AtomicU64) -> Option<Look> {
     // is it known already?
     let (h, of) = (host.clone(), Meaning::of(&ask));
     let of2 = of.clone();
@@ -308,7 +373,12 @@ pub async fn find(host: Arc<ViewHost>, ask: Ask, slow: impl FnOnce(u64)) -> Opti
         });
         Some((v.ctx.clone(), f.generation, found))
     };
-    let (ctx, generation, known) = compute::blocking(look).await.ok()??;
+    let Some((ctx, generation, known)) = compute::blocking(look).await.ok()? else {
+        return Some(Look::Old);
+    };
+    drawn.store(generation, Relaxed);
+    // (these numbers are of one numbering: in another they mean something else)
+    let numbers = matches!(&ask.places, Some(Places::Nodes(..)));
     if matches!(&ask.places, Some(Places::Nodes(_, g)) if *g != generation) {
         return None;
     }
@@ -322,25 +392,24 @@ pub async fn find(host: Arc<ViewHost>, ask: Ask, slow: impl FnOnce(u64)) -> Opti
                 Some(p) => for_purpose(&h, &of, &ask, p),
                 None => Some(of.evaluate(ask.query.as_ref()?, None)),
             };
-            let mut all = std::pin::pin!(compute::stoppable(look));
-            let r = tokio::select! {
-                r = &mut all => r,
-                () = tokio::time::sleep(AT_ONCE) => {
-                    slow(generation);
-                    all.await
-                }
-            };
-            Some(r.ok()??)
+            Some(compute::stoppable(look).await.ok()??)
         }
         false => None,
     };
 
     let find = move || {
         let v = host.view.lock();
-        // (drawn again meanwhile: fine, while the numbers mean what they did)
-        let frame = v.last.as_ref().filter(|f| f.generation == generation)?;
         let nodes = ctx.store.read();
+        // (drawn again meanwhile: fine, while the numbers mean what they did, there and in the tree)
+        let same = |g: u64| g == generation && ctx.store.generation() == generation;
+        let frame = match v.last.as_ref() {
+            Some(f) if same(f.generation) => f,
+            Some(_) if numbers => return None,
+            _ => return Some(Look::Old),
+        };
         let ids = ask.places.as_ref().map(|p| p.ids(&nodes));
+        let wanted = ids.as_ref().map_or(0, |i| i.iter().flatten().count());
+        let condition = r.is_some() || known.is_some();
         let kind_of = match ask.special {
             Special::Free => Some(kind::FREE),
             Special::Unknown => Some(kind::UNKNOWN),
@@ -390,12 +459,16 @@ pub async fn find(host: Arc<ViewHost>, ask: Ask, slow: impl FnOnce(u64)) -> Opti
                 .map_or_else(String::new, |n| nodes.name(n).into_owned()),
             size: i.only.map_or(0, |n| nodes.effective_size(n).1),
         };
-        Some(Found {
+        // (each of them has its own block there: whatever else is old, this isn't)
+        let all_there = !condition && lit.nodes.len() == wanted;
+        let old = kind_of.is_none() && !all_there && outdated(&frame.draw, &nodes);
+        let found = Found {
             generation,
             levels: v.detail,
             inside: lit.inside.iter().map(part).collect(),
             lit,
-        })
+        };
+        Some(Look::Found { found, old })
     };
     compute::blocking(find).await.ok()?
 }

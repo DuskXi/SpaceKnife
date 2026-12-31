@@ -252,6 +252,7 @@ fn lit_now(view_id: &str, f: Found, special: Special, color: &str) -> Option<Plu
         view_id: view_id.to_owned(),
         generation: f.generation,
         finding: false,
+        late: false,
         again: false,
         nodes: lit.nodes,
         inside: f.inside,
@@ -297,9 +298,7 @@ async fn light(
     let view_id = host.id.clone();
     let until = Instant::now() + LASTS;
     let redrawn = host.redrawn.subscribe();
-    let mut said = false;
     let slow = |generation| {
-        said = true;
         let finding = PluginHover {
             view_id: view_id.clone(),
             generation,
@@ -310,7 +309,7 @@ async fn light(
     };
     // it ends as soon as the pointer is on something else
     let mut newer = view.hovers.newest.subscribe();
-    let find = lit::find(host.clone(), ask.clone(), slow);
+    let find = lit::find(server, host.clone(), ask.clone(), slow);
     let found = tokio::select! {
         r = tokio::time::timeout(FIND_WITHIN, find) => r,
         _ = newer.wait_for(|n| *n != mine) => return not_lit("not_now"),
@@ -319,9 +318,12 @@ async fn light(
         return not_lit("not_now");
     }
     let Ok(Some(f)) = found else {
-        if said {
-            tell(None);
-        }
+        let late = PluginHover {
+            view_id: view_id.clone(),
+            late: true,
+            ..PluginHover::default()
+        };
+        tell(Some(late));
         return not_lit("not_now");
     };
     let (outside, missing) = (f.lit.outside, f.lit.missing);
@@ -340,9 +342,11 @@ async fn light(
         "size_on_disk": h.total,
         "in_view": h.seen,
     });
-    if show(server, view, mine, h).await != Some(true) {
+    let shown = show(server, view, mine, h).await;
+    if shown == Some(false) {
         return not_lit("not_now");
     }
+    // (no word yet from a window that is busy: it lights up all the same, a moment later)
     let stays = Stays {
         host,
         ask,
@@ -358,6 +362,9 @@ async fn light(
         .spawn(crate::compute::on_behalf(caller, true, async move {
             tokio::time::timeout_at(until, work).await
         }));
+    if shown.is_none() {
+        return not_lit("not_now");
+    }
     Ok(answer)
 }
 
@@ -386,7 +393,7 @@ impl Stays {
                     return;
                 }
                 let t = Instant::now();
-                let find = lit::find(self.host.clone(), self.ask.clone(), |_| ());
+                let find = lit::find(&server, self.host.clone(), self.ask.clone(), |_| ());
                 // (None: drawn anew once more meanwhile, and that one comes next)
                 if let Some(f) = find.await {
                     let h = lit_now(&self.host.id, f, self.ask.special, &self.color);

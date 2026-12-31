@@ -48,7 +48,7 @@
 // 远程调试口。Windows 本机要在隐藏桌面里跑（packaging/hidden-desktop.ps1），不弹到别人眼前。
 
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
@@ -1705,6 +1705,34 @@ async function hover(app, work) {
   await ask(null);
   if (still.shown >= 1 && steady.layers > 0 && steady.frames > 60 && steady.least === 1 && steady.silent === 0 && after !== before) fine(`hover：写了 ${wrote} 次文件，${steady.frames} 帧里没有一帧变暗，大小跟着变（${before} → ${after}）`);
   else wrong(`hover：盘上在变的时候不对（${JSON.stringify(out.steady)}）`);
+  // 整个重读一遍（按 F5，或者一下子变动太多）：一层一层往下，每一样都换新编号，大的盘要好几分钟。读到一半时指着，
+  // 照样亮在那一块上（0.3.8 上读完以前后端手里没有图，什么都不亮，也不说为什么）。一万多个文件夹，套着好几层，让它读上
+  // 一阵；在别处建好再移进来，只算一次变动：一下子变得太多，监视器自己就会先重读一遍
+  for (let i = 0; i < 40; i++) for (let k = 0; k < 75; k++) mkdirSync(join(work, "深", `${i}`, `${k}`, "一", "二", "三", "四"), { recursive: true });
+  renameSync(join(work, "深"), at("缓存/深"));
+  const { scan_id } = (await b.call("scan.list", {})).scans.find((s) => s.state === "done");
+  const node = async (path) => (await b.call("tree.find", { scan_id, path: at(path) })).node?.id;
+  const find = () => node("视频");
+  const deep = () => node("缓存/深/39/74/一/二/三/四");
+  for (let i = 0; i < 120 && !(await deep()); i++) await sleep(500);
+  await sleep(2000); // （监视器把移进来的读完）
+  const [was, last] = [await find(), await deep()];
+  await b.call("scan.rescan", { scan_id, node: 1 });
+  const heard = [];
+  let [during, done] = [0, 0];
+  for (const stop = Date.now() + 40_000; Date.now() < stop && done < 3; ) {
+    // （第一层已经换了编号，最后一层还没有：正读到一半）
+    const half = (await find()) !== was && (await deep()) === last;
+    const r = await ask({ paths: [at("视频")] });
+    if (half) during++;
+    else if ((await deep()) !== last) done++;
+    heard.push(`${half ? "读到一半" : "别的时候"} ${r.why ?? (r.nearest ? "只算在上级里" : r.shown ? "亮了" : JSON.stringify(r))}`);
+    await sleep(60); // （一直指着同一样，中间不灭：一秒里亮灭满 5 次，程序就不让它再闪了）
+  }
+  await ask(null);
+  out.again = { during, heard: [...new Set(heard)].map((x) => `${x} ${heard.filter((y) => y === x).length} 次`) };
+  if (during > 0 && done === 3 && heard.every((x) => x.endsWith("亮了"))) fine(`hover：整个重读一遍，读到一半时指了 ${during} 次，每次都亮在那一块上`);
+  else wrong(`hover：整个重读一遍时不对（${JSON.stringify(out.again)}，读完 ${done}）`);
   return out;
 }
 
