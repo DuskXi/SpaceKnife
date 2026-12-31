@@ -639,10 +639,10 @@ async function portable() {
       }, 180_000);
       seen.swapLog = refusal;
       console.log(refusal.trim());
-      // OLD says why on its card (「无法启动更新：…」, naming the user's files). It started its
-      // backend again, whose download state is "done" only once it has checked the file again
-      // (its first check, a minute after the start): until then the card shows the download, not
-      // the reason; how long that took is in the log
+      // OLD says why on its card (「无法启动更新：…」, naming the user's files). Up to 0.3.8 it
+      // had stopped its backend first and started it again, whose download state is "done" only
+      // once it has checked the file again (its first check, a minute after the start): until then
+      // the card shows the download, not the reason; how long that took is in the log
       const refusedAt = Date.now();
       const said = await until(`${OLD}'s card to say why it did not update`, async () => {
         const text = await page.evaluate(CARD_ERROR).catch(() => "");
@@ -651,6 +651,15 @@ async function portable() {
         throw new Error(`${e.message}: the card says ${JSON.stringify(await page.evaluate("(document.querySelector('.update-card') || {}).innerText || null").catch(() => null))}`);
       });
       console.log(`${OLD}'s card says, ${Math.round((Date.now() - refusedAt) / 1000)} s after the refusal: ${JSON.stringify(said)}`);
+      // from 0.3.9 on the helper is asked first: the backend OLD started with still runs, and with it
+      // the scans that are open (install.rs restart_once_started, index.ts restartOnceStarted)
+      if (compareVersions(OLD, "0.3.9") >= 0) {
+        const same = await hello(old.info.url, old.info.token).catch((e) => {
+          throw new Error(`${OLD} stopped its backend although the swap did not start: ${e.message}`);
+        });
+        same.close();
+        console.log(`${OLD}'s backend (pid ${old.info.pid}) never stopped`);
+      }
     } else {
       step(`「无缝更新」 as ${OLD}'s button does it (src-tauri install.rs replace_portable), with the user's files next to it`);
       swap = shellSwap({ app, folder, updates, file, electron, env: appEnv(feed.url, readyNew, extra) });

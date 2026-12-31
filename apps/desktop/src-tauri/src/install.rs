@@ -482,6 +482,28 @@ fn restart_into(app: &AppHandle, start: impl FnOnce() -> std::io::Result<()>) ->
     String::new()
 }
 
+/// [`restart_into`] for a start that asks first and may well say no: the swap's helper looks at the
+/// folder and has the new version start here for a trial, which takes a while (at most
+/// [`SWAP_ANSWER`]). The backend, with the scans that are open, goes on until it has said yes; the
+/// helper touches nothing of the app's before this process has ended.
+fn restart_once_started(app: &AppHandle, start: impl FnOnce() -> std::io::Result<()>) -> String {
+    start_then_leave(start, || {
+        app.state::<Backend>().set(app, BackendState::Updating);
+        backend::stop(app, STOP_TIMEOUT);
+        app.exit(0);
+    })
+}
+
+/// `leave` once `start` has succeeded ("" then), else why it did not, and nothing else.
+fn start_then_leave(start: impl FnOnce() -> std::io::Result<()>, leave: impl FnOnce()) -> String {
+    if let Err(e) = start() {
+        tracing::warn!("[update] could not start the update: {e}");
+        return mt(TextKey::UpdateStartFailed, &[("error", &e.to_string())]);
+    }
+    leave();
+    String::new()
+}
+
 /// Start a program on its own: it outlives the app.
 fn launch(file: &Path, args: &[&str]) -> std::io::Result<()> {
     sk_core::update::swap::launch(file, args)
@@ -606,7 +628,7 @@ fn replace_portable(app: &AppHandle, file: &Path, updates: &Path) -> String {
         "[update] {version} unpacked: its program swaps the files once the app has quit ({})",
         plan_file.display()
     );
-    restart_into(app, || start_swap(&helper, &plan_file, updates))
+    restart_once_started(app, || start_swap(&helper, &plan_file, updates))
 }
 
 /// Start the new version's program in its `--apply-update` mode, detached. Ok once it says the plan
@@ -748,6 +770,27 @@ fn unpack(file: &Path, into: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_version_that_says_no_stops_nothing() {
+        // the backend and the scans open in it: closed only once the swap's helper has said yes
+        let done = std::cell::RefCell::new(Vec::new());
+        let run = |answer: std::io::Result<()>| {
+            done.borrow_mut().clear();
+            let said = start_then_leave(
+                || {
+                    done.borrow_mut().push("asked");
+                    answer
+                },
+                || done.borrow_mut().push("left"),
+            );
+            (said, done.borrow().clone())
+        };
+        let (said, steps) = run(Err(std::io::Error::other("no WebView2 here")));
+        assert!(said.contains("no WebView2 here"), "{said}");
+        assert_eq!(steps, ["asked"]);
+        assert_eq!(run(Ok(())), (String::new(), vec!["asked", "left"]));
+    }
 
     #[test]
     fn starts_the_installer_as_0_3_4_does() {

@@ -4,10 +4,27 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { type FileProbe, type InstallKind, installKind, installRefusal, installStep, nsisUpdateArgs, portableVersion, projectPage, stepQuits, swapHelpers, swapPlanJson } from "./update";
+import { type FileProbe, type InstallKind, installKind, installRefusal, installStep, nsisUpdateArgs, portableVersion, projectPage, startThenLeave, stepQuits, swapHelpers, swapPlanJson } from "./update";
 
 const none = () => false;
 const only = (...paths: string[]) => (path: string) => paths.includes(path);
+
+describe("startThenLeave", () => {
+  // the backend and the scans open in it: closed only once the swap's helper has said yes
+  it("stops nothing for a new version that says no, or before it has said yes", async () => {
+    const done: string[] = [];
+    const leave = async () => void done.push("left");
+    expect(await startThenLeave(() => Promise.reject(new Error("no WebView2 here")), leave)).toEqual({ error: "no WebView2 here" });
+    expect(done).toEqual([]);
+    let yes = () => {};
+    const asked = startThenLeave(() => new Promise<void>((ok) => (yes = ok)), leave);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(done).toEqual([]);
+    yes();
+    expect(await asked).toBeNull();
+    expect(done).toEqual(["left"]);
+  });
+});
 
 describe("installKind", () => {
   it("is dev when not packaged and portable with a data folder, on every platform", () => {

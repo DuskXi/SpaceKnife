@@ -30,7 +30,7 @@ import { endForSure, PLUGIN_SCHEME, pluginPreload, PluginViews, resolverRules } 
 import { terminalCommands } from "./terminal";
 import { type Lang, mt, setLang } from "./text";
 import { ThemeKeeper } from "./theme";
-import { type InstallHow, installKind, installRefusal, installStep, MAC_APP, nsisUpdateArgs, portableVersion, projectPage, swapHelpers, swapPlanJson } from "./update";
+import { type InstallHow, installKind, installRefusal, installStep, MAC_APP, nsisUpdateArgs, portableVersion, projectPage, startThenLeave, swapHelpers, swapPlanJson } from "./update";
 
 // The swap helper's question before it puts this version of a portable copy in place
 // (cli.ts STARTUP_CHECK): the libraries loaded, so the answer is yes; then the end. Answered
@@ -395,6 +395,24 @@ async function restartInto(start: () => Promise<void>): Promise<string> {
   return "";
 }
 
+/** restartInto for a start that asks first and may well say no: the swap's helper looks at the folder
+ *  and has the new version start here for a trial, which takes a while (startSwap: at most 30 s). The
+ *  backend, with the scans that are open, goes on until it has said yes; the helper touches nothing of
+ *  the app's before this process has ended. */
+async function restartOnceStarted(start: () => Promise<void>): Promise<string> {
+  const failed = await startThenLeave(start, async () => {
+    const running = backend;
+    backend = null;
+    quitting = true; // before-quit: nothing left to stop
+    setBackend({ state: "updating" });
+    await running?.stop();
+    app.exit(0);
+  });
+  if (!failed) return "";
+  console.warn(`[update] could not start the update: ${failed.error}`);
+  return mt("updateStartFailed", failed);
+}
+
 /** Start a program on its own (it outlives the app); resolves once it runs. `env`: this process's
  *  when not given. */
 function launch(file: string, args: string[], env?: NodeJS.ProcessEnv): Promise<void> {
@@ -484,7 +502,7 @@ async function replacePortable(file: string, updates: string): Promise<string> {
   const planFile = join(updates, `update-${version}.json`);
   await writeFile(planFile, swapPlanJson(plan), "utf8");
   console.info(`[update] ${version} unpacked: its spaceknife-cli swaps the files once the app has quit (${planFile})`);
-  return restartInto(() => startSwap(helper, planFile, updates));
+  return restartOnceStarted(() => startSwap(helper, planFile, updates));
 }
 
 /** Start the new version's program in its --apply-update mode (sk_core::update::swap): detached, so

@@ -166,5 +166,17 @@ export function swapHelpers(staged: string, platform: "win32" | "linux" | "darwi
   return [path.join(staged, `spaceknife-cli${exe}`), path.join(staged, "resources", "backend", `spaceknife-backend${exe}`)];
 }
 
+/** `leave` once `start` has succeeded (null then), else why it did not, and nothing else: what is open
+ *  in the app goes on. */
+export async function startThenLeave(start: () => Promise<void>, leave: () => Promise<void>): Promise<{ error: string } | null> {
+  try {
+    await start();
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+  await leave();
+  return null;
+}
+
 /** The app bundle in a macOS portable copy's folder (tools/build_package.py make_portable). */
 export const MAC_APP = "SpaceKnife.app";
