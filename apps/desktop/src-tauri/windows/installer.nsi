@@ -402,8 +402,9 @@ LangString skCheckExit ${LANG_ENGLISH} "it ended with exit code $0."
 LangString skUpdateFailed ${LANG_ENGLISH} "SpaceKnife ${VERSION} could not be installed."
 LangString skSeeLog ${LANG_ENGLISH} "What happened is in $TEMP\SpaceKnife-install.log"
 LangString skRunAgain ${LANG_ENGLISH} "The installer: $EXEPATH"
-LangString skBannerWebView2 ${LANG_ENGLISH} "Installing WebView2 for SpaceKnife…"
+LangString skBannerWebView2 ${LANG_ENGLISH} "Installing WebView2…"
 LangString skBannerInstalling ${LANG_ENGLISH} "Installing SpaceKnife ${VERSION}…"
+LangString skBannerReopens ${LANG_ENGLISH} "It will open again by itself."
 !endif
 !ifdef LANG_SIMPCHINESE
 LangString skDataTitle ${LANG_SIMPCHINESE} "你的数据"
@@ -431,8 +432,9 @@ LangString skCheckExit ${LANG_SIMPCHINESE} "它以退出码 $0 结束。"
 LangString skUpdateFailed ${LANG_SIMPCHINESE} "SpaceKnife ${VERSION} 没有装上。"
 LangString skSeeLog ${LANG_SIMPCHINESE} "经过写在 $TEMP\SpaceKnife-install.log"
 LangString skRunAgain ${LANG_SIMPCHINESE} "安装程序：$EXEPATH"
-LangString skBannerWebView2 ${LANG_SIMPCHINESE} "正在安装 SpaceKnife 需要的 WebView2…"
+LangString skBannerWebView2 ${LANG_SIMPCHINESE} "正在安装 WebView2…"
 LangString skBannerInstalling ${LANG_SIMPCHINESE} "正在安装 SpaceKnife ${VERSION}…"
+LangString skBannerReopens ${LANG_SIMPCHINESE} "装好以后会自己重新打开。"
 !endif
 
 ; ------------------------------------------------------------------ installer
@@ -494,7 +496,7 @@ Function .onInit
   ${If} $SkScope == "machine"
   ${AndIf} $SkIsAdmin <> 1
   ${AndIf} $SkInner <> 1
-    Banner::show "$(skBannerInstalling)"
+    Banner::show /set 76 "${PRODUCTNAME}" "$(skBannerInstalling)"
     Banner::getWindow
     Pop $SkOwnerHwnd
     Call SkRunElevated
@@ -658,6 +660,10 @@ Section Install
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
+
+  ; an update SpaceKnife closed for: a small window says so until the new version starts
+  ; (.onInstSuccess) or the reason why not is told (SkFailed)
+  !insertmacro SK_BANNER_UPDATE
 
   ; 0. room for the new files before the old ones go: the estimate + 64 MB
   ${GetRoot} "$INSTDIR" $R0
@@ -896,6 +902,7 @@ Section Install
 SectionEnd
 
 Function .onInstSuccess
+  !insertmacro SK_BANNER_HIDE
   ; /R or --force-run, silent and passive runs (the finish page has its own box); the elevated
   ; copy leaves this to the instance that started it (which is the desktop user)
   ${If} $SkInner <> 1

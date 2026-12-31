@@ -82,6 +82,7 @@ Var SkProcPids       ; " pid pid … "
 Var SkProcInfo       ; "name (pid), …" (the log)
 Var SkProcStuck      ; "name (pid): error N, …": what could not be ended
 Var SkHeldFile       ; SkCheckReplaceable: the first file another program keeps from being replaced
+Var SkBanner         ; 1: a banner is up (SK_BANNER_SHOW, SK_BANNER_UPDATE)
 Var SkWv2Seen        ; un.SkEndWebView2In: the WebView2 processes it last set out to end (the log)
 Var SkWv2Stuck       ; un.SkEndWebView2In: the WebView2 processes it could not end, as last logged
 
@@ -1682,16 +1683,34 @@ Function SkWebView2Version
   ${EndIf}
 FunctionEnd
 
-; A small window while a silent run does something long (the WebView2 download): nothing else is on
-; the screen then. Not in a run with the wizard (its own page says it).
+; A small window while a silent run does something long: nothing else is on the screen then. Not in
+; a run with the wizard (its own page says it). One at a time: the next one takes its place. Its two
+; lines (76 and 1030 of MUI's IDD_VERIFY) hold about 30 letters each; 76 not given says "Please wait
+; while Setup is loading..." in every language.
 !macro SK_BANNER_SHOW TEXT
   ${If} ${Silent}
-    Banner::show "${TEXT}"
+    !insertmacro SK_BANNER_HIDE
+    Banner::show /set 76 "${PRODUCTNAME}" "${TEXT}"
+    StrCpy $SkBanner 1
+  ${EndIf}
+!macroend
+; … the one of an update: SpaceKnife has closed for it and opens again only once it is done, and
+; without a word in between that looks like it is gone (「无缝更新」, --updated /S --force-run: from the
+; first step that takes time until the new version, or the message why not, is on its way). An
+; administrator's /S shows nothing.
+!macro SK_BANNER_UPDATE
+  ${If} ${Silent}
+  ${AndIf} $UpdateMode = 1
+  ${AndIf} $SkRun = 1
+    !insertmacro SK_BANNER_HIDE
+    Banner::show /set 76 "$(skBannerInstalling)" /set 1030 "$(skBannerReopens)" "$(skBannerInstalling)"
+    StrCpy $SkBanner 1
   ${EndIf}
 !macroend
 !macro SK_BANNER_HIDE
-  ${If} ${Silent}
+  ${If} $SkBanner = 1
     Banner::destroy
+    StrCpy $SkBanner 0
   ${EndIf}
 !macroend
 
@@ -1876,6 +1895,7 @@ FunctionEnd
 ; update (/S of an administrator's script) shows nothing.
 Function SkFailed
   Push $0
+  !insertmacro SK_BANNER_HIDE
   Call SkDropStage
   Call SkRestartPrevious
   Call SkFailureLevel

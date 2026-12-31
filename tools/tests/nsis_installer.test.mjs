@@ -274,6 +274,33 @@ test("a failed silent update says why, and nothing half placed is started again"
   assert.equal(update[at(update, "${If} $SkIsAdmin = 1") + 1], 'StrCpy $2 "true"');
 });
 
+test("an update SpaceKnife closed for has a small window until the new version or the reason why not", () => {
+  // the app has gone and the new one is not there yet: without it nothing at all is on the screen
+  const install = body(installer, "Install");
+  before(install, "!insertmacro SK_BANNER_UPDATE", "${DriveSpace}", "the first steps go by without it");
+  before(install, "!insertmacro SK_BANNER_UPDATE", "Call SkMakeStage");
+  assert.equal(at(install, "SK_BANNER_HIDE"), -1, "it goes before the installation is done");
+  const success = body(installer, ".onInstSuccess");
+  assert.equal(success[1], "!insertmacro SK_BANNER_HIDE", "in the elevated copy as well, whatever it starts");
+  before(success, "SK_BANNER_HIDE", "SK_START_APP", "it lies over the new version");
+  const failed = body(helpers, "SkFailed");
+  before(failed, "SK_BANNER_HIDE", "Call SkRestartPrevious");
+  before(failed, "SK_BANNER_HIDE", "MessageBox", "it says that the installation goes on beside the message that it failed");
+  // the macros: only in such an update, one at a time, and none is ended that is not there
+  const macro = (name) => {
+    const lines = codeLines(helpers).map((l) => l.line);
+    const from = lines.findIndex((l) => l === `!macro ${name}` || l.startsWith(`!macro ${name} `));
+    assert.ok(from >= 0, `no ${name}`);
+    return lines.slice(from + 1, lines.indexOf("!macroend", from));
+  };
+  assert.deepEqual(macro("SK_BANNER_UPDATE").slice(0, 4), ["${If} ${Silent}", "${AndIf} $UpdateMode = 1", "${AndIf} $SkRun = 1", "!insertmacro SK_BANNER_HIDE"]);
+  before(macro("SK_BANNER_SHOW"), "SK_BANNER_HIDE", "Banner::show");
+  for (const name of ["SK_BANNER_UPDATE", "SK_BANNER_SHOW"]) before(macro(name), "Banner::show", "StrCpy $SkBanner 1");
+  assert.deepEqual(macro("SK_BANNER_HIDE"), ["${If} $SkBanner = 1", "Banner::destroy", "StrCpy $SkBanner 0", "${EndIf}"]);
+  // 「Please wait while Setup is loading...」 is English in every language: each says something else there
+  for (const l of [...codeLines(installer), ...codeLines(helpers)]) if (l.line.startsWith("Banner::show")) assert.match(l.line, /^Banner::show \/set 76 /);
+});
+
 test("the UAC prompt belongs to a window in front, which goes only once it is answered", () => {
   const leave = body(installer, "SkPageScopeLeave");
   assert.equal(at(leave, "HideWindow"), -1, "the wizard hides before the prompt");
@@ -286,7 +313,7 @@ test("the UAC prompt belongs to a window in front, which goes only once it is an
   // .onInit has no window of its own yet: a banner
   const init = body(installer, ".onInit");
   const elevate = at(init, "Call SkRunElevated");
-  before(init, 'Banner::show "$(skBannerInstalling)"', "Call SkRunElevated");
+  before(init, 'Banner::show /set 76 "${PRODUCTNAME}" "$(skBannerInstalling)"', "Call SkRunElevated");
   before(init, "Pop $SkOwnerHwnd", "Call SkRunElevated");
   assert.ok(init.findIndex((l, i) => i > elevate && l === "Banner::destroy") > elevate);
   // the elevated copy of the wizard skips the pages the outer instance showed
