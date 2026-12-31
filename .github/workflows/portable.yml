@@ -106,7 +106,7 @@ jobs:
       run:
         shell: bash
     env:
-      GH_TOKEN: ${{ github.token }} # gh release download v0.3.4
+      GH_TOKEN: ${{ github.token }} # gh, for packaging/release-034.mjs
     steps:
       - uses: actions/checkout@v7
         with:
@@ -271,7 +271,7 @@ jobs:
           set -euo pipefail
           old="SpaceKnife-0.3.4-${{ matrix.target }}-portable.${{ matrix.ext }}"
           mkdir -p "$RUNNER_TEMP/v034"
-          gh release download v0.3.4 --repo DuskXi/SpaceKnife --dir "$RUNNER_TEMP/v034" --pattern "$old" --pattern "SHA256SUMS-portable-${{ matrix.target }}.txt"
+          node packaging/release-034.mjs "$RUNNER_TEMP/v034" "$old" "SHA256SUMS-portable-${{ matrix.target }}.txt"
           (cd "$RUNNER_TEMP/v034" && sha256sum -c "SHA256SUMS-portable-${{ matrix.target }}.txt")
           gh attestation verify "$RUNNER_TEMP/v034/$old" --repo DuskXi/SpaceKnife
           machine=$([[ "${{ matrix.target }}" == *arm64 ]] && echo arm64 || echo x64)
@@ -285,7 +285,7 @@ jobs:
         run: |
           set -euo pipefail
           old=SpaceKnife-0.3.4-win-x64-portable.zip
-          gh release download v0.3.4 --repo DuskXi/SpaceKnife --dir "$RUNNER_TEMP/v034" --pattern "$old" --pattern SHA256SUMS-portable-win-x64.txt
+          node packaging/release-034.mjs "$RUNNER_TEMP/v034" "$old" SHA256SUMS-portable-win-x64.txt
           (cd "$RUNNER_TEMP/v034" && sha256sum -c SHA256SUMS-portable-win-x64.txt)
           node packaging/update-from-034.mjs portable "$RUNNER_TEMP/v034/$old" "$archive" --expect-machine arm64
 
@@ -331,7 +331,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/v034"
-          gh release download v0.3.4 --repo DuskXi/SpaceKnife --dir "$RUNNER_TEMP/v034" --pattern spaceknife_0.3.4_amd64.deb --pattern SHA256SUMS.txt --clobber
+          node packaging/release-034.mjs "$RUNNER_TEMP/v034" spaceknife_0.3.4_amd64.deb SHA256SUMS.txt
           (cd "$RUNNER_TEMP/v034" && grep ' spaceknife_0.3.4_amd64.deb$' SHA256SUMS.txt | sha256sum -c -)
           xvfb-run -a node packaging/update-from-034.mjs deb "$RUNNER_TEMP/v034/spaceknife_0.3.4_amd64.deb" target/installers/spaceknife_*.deb
 

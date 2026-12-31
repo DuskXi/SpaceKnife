@@ -71,7 +71,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory share | Out-Null
-          gh release download v0.3.4 --repo DuskXi/SpaceKnife --dir share --pattern SpaceKnife-0.3.4-Setup-x64.exe --pattern SHA256SUMS.txt
+          node packaging/release-034.mjs share SpaceKnife-0.3.4-Setup-x64.exe SHA256SUMS.txt
+          if ($LASTEXITCODE) { throw 'no 0.3.4 installer' }
           $want = (Select-String -Path share/SHA256SUMS.txt -Pattern ' SpaceKnife-0\.3\.4-Setup-x64\.exe$').Line.Split(' ')[0]
           if ((Get-FileHash -Algorithm SHA256 share/SpaceKnife-0.3.4-Setup-x64.exe).Hash.ToLower() -ne $want) { throw 'SpaceKnife-0.3.4-Setup-x64.exe does not match the v0.3.4 release' }
           $setup = @(Get-ChildItem candidate -Recurse -Filter 'SpaceKnife-*-Setup-x64.exe')

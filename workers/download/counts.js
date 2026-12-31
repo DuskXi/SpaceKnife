@@ -29,7 +29,7 @@ export function started(request) {
   if (request.method !== "GET") return null;
   const range = request.headers.get("Range");
   if (range !== null && !/^bytes=0-/.test(range)) return null;
-  // the Download check workflow
+  // ourselves: the Download check workflow, and the tests that take 0.3.4's files (packaging/release-034.mjs)
   if (request.headers.get("User-Agent")?.startsWith("SpaceKnife-check")) return null;
   const t = target(new URL(request.url).pathname);
   return t?.tag ? { tag: t.tag, file: t.file } : null;

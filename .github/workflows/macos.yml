@@ -209,7 +209,7 @@ jobs:
           set -euo pipefail
           a=${{ matrix.arch }}
           mkdir -p "$RUNNER_TEMP/v034"
-          gh release download v0.3.4 --repo DuskXi/SpaceKnife --dir "$RUNNER_TEMP/v034"             --pattern "SpaceKnife-0.3.4-mac-$a-portable.zip" --pattern "SpaceKnife-0.3.4-mac-$a.dmg" --pattern "SHA256SUMS-mac-$a.txt"
+          node packaging/release-034.mjs "$RUNNER_TEMP/v034" "SpaceKnife-0.3.4-mac-$a-portable.zip" "SpaceKnife-0.3.4-mac-$a.dmg" "SHA256SUMS-mac-$a.txt"
           (cd "$RUNNER_TEMP/v034" && shasum -a 256 -c "SHA256SUMS-mac-$a.txt")
           for f in "$RUNNER_TEMP"/v034/SpaceKnife-0.3.4-*; do gh attestation verify "$f" --repo DuskXi/SpaceKnife; done
           node packaging/update-from-034.mjs portable "$RUNNER_TEMP/v034/SpaceKnife-0.3.4-mac-$a-portable.zip" target/mac/*-portable.zip --expect-machine "$a"

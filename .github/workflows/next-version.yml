@@ -192,7 +192,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir share
-          gh release download v0.3.4 -R DuskXi/SpaceKnife --dir share --pattern SpaceKnife-0.3.4-Setup-x64.exe
+          node packaging/release-034.mjs share SpaceKnife-0.3.4-Setup-x64.exe
           cp old/SpaceKnife-*-Setup-x64.exe new/SpaceKnife-*-Setup-x64.exe share/
           old=$(basename old/SpaceKnife-*-Setup-x64.exe); new=$(basename new/SpaceKnife-*-Setup-x64.exe)
           old=${old#SpaceKnife-}; new=${new#SpaceKnife-}
