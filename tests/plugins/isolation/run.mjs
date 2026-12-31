@@ -1912,7 +1912,9 @@ async function warm(app, work) {
   const seen = await b.call("plugin.inspect", { path: dir });
   await b.call("settings.update", { values: ALONE });
   await b.call("plugin.install", { preview_id: seen.preview_id, permissions: {} });
-  await sleep(QUIET);
+  // （先试要等 5 秒没人动才开始，自己要两三秒。GitHub 的 Windows 上 10 秒里有三分之一做不完：还没做完就打开，程序从头再试一遍，
+  // 正好多等两秒，2026-12-31。这里看的是做完以后快不快）
+  await sleep(2 * QUIET);
   const at = Date.now();
   await b.call("plugin.show", { id: "lenny.slow" });
   const up = await b.news(["ready", "ended"], 30);
@@ -2036,7 +2038,8 @@ async function comeBack({ app, b, win, main, page, view, tree }) {
   await main.evaluate(`(window.sk.plugins.focus(false), 1)`);
   await sleep(200);
   await win("back");
-  await sleep(500);
+  // （键盘自己回到主界面以后，头半秒打的键界面一律不收，见 pluginShow.ts 的 SHIELD_MS：过了再按）
+  await sleep(1200);
   await win("key", "F9");
   await sleep(500);
   let now = await state();
