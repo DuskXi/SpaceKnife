@@ -189,34 +189,30 @@ pub trait MonitorHooks {
 pub struct NoHooks;
 impl MonitorHooks for NoHooks {}
 
-/// Old ids to new ones over the relists of one batch (each relist moves rows at most once).
+/// Old ids to new ones over the relists of one batch. One table for all of them: a level of a drive has
+/// hundreds of thousands of folders, and every one of them is asked for while the store is held (a
+/// table for each folder made that the square of their number: 40 000 kept everybody out for 4 s).
 #[derive(Clone, Debug, Default)]
 pub struct IdRemap {
-    steps: Vec<(Vec<NodeId>, Vec<NodeId>)>,
+    now: HashMap<NodeId, NodeId>,
 }
 
 impl IdRemap {
     fn add(&mut self, old: &[NodeId], new: &[NodeId]) {
-        if old.is_empty() {
-            return;
-        }
-        let mut pairs: Vec<(NodeId, NodeId)> =
-            old.iter().copied().zip(new.iter().copied()).collect();
-        pairs.sort_unstable();
-        self.steps.push(pairs.into_iter().unzip());
+        self.now
+            .extend(old.iter().copied().zip(new.iter().copied()));
     }
 
     pub fn is_empty(&self) -> bool {
-        self.steps.is_empty()
+        self.now.is_empty()
     }
 
     /// The id `id` has now; None when it left the tree.
     pub fn map(&self, nodes: &Nodes, id: NodeId) -> Option<NodeId> {
         let mut out = id;
-        for (old, new) in &self.steps {
-            if let Ok(at) = old.binary_search(&out) {
-                out = new[at];
-            }
+        // (a row that moved is always at the end of the store: this ends)
+        while let Some(&new) = self.now.get(&out) {
+            out = new;
         }
         ((out as usize) < nodes.len() && !nodes.flags(out).intersects(Flags::GONE)).then_some(out)
     }
