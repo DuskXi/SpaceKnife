@@ -43,6 +43,12 @@ use crate::session::Session;
 pub const PUSH_INTERVAL: Duration = Duration::from_millis(250);
 /// Between filter re-evaluations during a scan.
 pub const REFILTER_INTERVAL: Duration = Duration::from_secs(1);
+/// After a picture drawn because files changed the next one waits so many times as long as that one
+/// took, a second at most: where files change all the time, or a drive is listed again level by level,
+/// or a page asks for a picture to find something in, drawing takes a fifth of one core and no more. A
+/// small scan's take a few milliseconds, nobody sees them wait.
+const CHANGE_REST: u32 = 4;
+pub const CHANGE_GAP: Duration = Duration::from_secs(1);
 pub const MAX_VIEWS: usize = 64;
 const LISTENER: &str = "views";
 
@@ -89,6 +95,8 @@ pub struct ViewHost {
     pending: Arc<Mutex<Vec<PendingRemap>>>,
     /// size of the last binary frame: the next one's buffer is allocated that large once
     frame_hint: Arc<AtomicUsize>,
+    /// how long the last picture took to draw, µs
+    took: AtomicU64,
     /// the zoom node and its ancestors at the last render: where a view goes when its zoom
     /// node leaves the tree (a node that goes loses its parent)
     chain: Mutex<Vec<NodeId>>,
@@ -97,6 +105,14 @@ pub struct ViewHost {
 impl ViewHost {
     pub fn session(&self) -> Option<Arc<Session>> {
         self.session.upgrade()
+    }
+
+    /// The view, with the ids as they are now (those that moved while it was busy too). On a
+    /// blocking thread, and never while the store is held.
+    pub fn settled(&self) -> parking_lot::MutexGuard<'_, View> {
+        let mut v = self.view.lock();
+        apply_pending(&self.pending, &mut v);
+        v
     }
 }
 
@@ -341,6 +357,7 @@ impl ViewManager {
             results: Arc::new(Mutex::new(ResultsCache::default())),
             pending: Arc::new(Mutex::new(Vec::new())),
             frame_hint: Arc::new(AtomicUsize::new(0)),
+            took: AtomicU64::new(0),
             chain: Mutex::new(Vec::new()),
         });
         self.views.lock().insert(host.id.clone(), host.clone());
@@ -579,6 +596,20 @@ impl ViewManager {
         }
     }
 
+    /// Views whose picture went with the rows it was of ([`View::remap`]) get another.
+    pub fn redraw_lost(&self, server: &Arc<Server>, scan_id: &str) {
+        for host in self.hosts(scan_id) {
+            let srv = server.clone();
+            server.rt.spawn(async move {
+                let h = host.clone();
+                let lost = crate::compute::blocking(move || h.settled().last.is_none());
+                if lost.await.unwrap_or(true) {
+                    srv.views.push_change(&srv, &host);
+                }
+            });
+        }
+    }
+
     /// The free space of the scan's volumes moved: free and unknown space are drawn again.
     pub fn volumes_changed(&self, server: &Arc<Server>, scan_id: &str) {
         for host in self.hosts(scan_id) {
@@ -586,7 +617,8 @@ impl ViewManager {
         }
     }
 
-    /// Draws it again, as after a change of the files; [`ViewHost::redrawn`] says when it is there.
+    /// Draws it again, as after a change of the files, not at once when the last one was only just
+    /// drawn ([`CHANGE_GAP`]); [`ViewHost::redrawn`] says when it is there.
     pub fn push_change(&self, server: &Arc<Server>, host: &Arc<ViewHost>) {
         if host.unseen {
             return;
@@ -680,6 +712,15 @@ impl ViewManager {
 
     async fn push(&self, host: &Arc<ViewHost>, mut is_final: bool, mut reason: &'static str) {
         loop {
+            if reason == "change" {
+                let last = host.push.lock().last_push;
+                let took = Duration::from_micros(host.took.load(Ordering::Relaxed));
+                let gap = (took * CHANGE_REST).min(CHANGE_GAP);
+                let rest = last.map_or(Duration::ZERO, |t| gap.saturating_sub(t.elapsed()));
+                if !rest.is_zero() {
+                    tokio::time::sleep(rest).await;
+                }
+            }
             {
                 let _guard = host.lock.lock().await;
                 let refilter = {
@@ -746,7 +787,10 @@ fn render_locked(
     request: Option<&RequestId>,
 ) -> (FrameInfo, Vec<u8>) {
     let seq = h.seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let began = Instant::now();
     let frame = v.render();
+    let took = began.elapsed().as_micros() as u64;
+    h.took.store(took, Ordering::Relaxed);
     let mut buf = Vec::with_capacity(h.frame_hint.load(Ordering::Relaxed));
     if let Err(e) = encode_frame_into(frame, &h.id, seq, request, &mut buf) {
         tracing::error!("encoding a frame of {} failed: {e}", h.id);

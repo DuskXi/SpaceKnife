@@ -130,6 +130,7 @@ const blocks = (h: PluginHover): Set<string> => new Set([...h.nodes, ...h.inside
 /** What the program says of it in a corner of the picture. */
 function words(h: PluginHover, name: string): string {
   if (h.finding) return t("正在找插件「{name}」指着的…", { name });
+  if (h.late && h.reading) return t("插件「{name}」指着的，图上一时找不到：SpaceKnife 正在重读磁盘，过一会儿再指一次", { name });
   if (h.late) return t("插件「{name}」指着的，图上一时找不到：图还没跟上刚才的变化，过一会儿再指一次", { name });
   const size = fmtSize(h.total);
   if (!h.nodes.length && !h.inside.length && !(h.special && h.total)) {

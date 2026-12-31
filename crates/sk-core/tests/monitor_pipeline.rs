@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-use sk_core::monitor::pipeline::{ASK_FILES, ASK_SHARE, UsnRead};
+use sk_core::monitor::pipeline::{ASK_FILES, ASK_SHARE, MonitorHandle, UsnRead};
 use sk_core::monitor::pipeline::{MonitorHooks, MonitorOptions, ScanMonitor, UsnSource};
 #[cfg(windows)]
 use sk_core::monitor::win::RdcwWatcher;
@@ -1044,10 +1044,13 @@ impl MonitorHooks for Told {
     fn applied(&mut self, _: &HashMap<NodeId, i64>) {
         self.0.push("applied");
     }
+    fn level_listed(&mut self) {
+        self.0.push("level");
+    }
 }
 
-/// A subtree is listed again level by level, a whole drive for minutes: the views hear of the new
-/// ids after every level, not at the end of it all (till then they had no picture to look in).
+/// A subtree is listed again level by level, a whole drive for minutes: the views hear of it after every
+/// level, not at the end of it all (till then they had no picture to look in).
 #[cfg(windows)]
 #[test]
 fn every_level_of_a_subtree_that_is_listed_again_is_told_at_once() {
@@ -1057,6 +1060,26 @@ fn every_level_of_a_subtree_that_is_listed_again_is_told_at_once() {
     std::fs::write(root.join("one/two/three/file"), vec![0; 5000]).unwrap();
     let s = scanned(&[&root]);
     let mut mon = monitor(&s, false, None);
+    /// Whether the monitor says that it is reading when the views hear of it.
+    struct Reads(MonitorHandle, Vec<bool>);
+    impl MonitorHooks for Reads {
+        fn applied(&mut self, _: &HashMap<NodeId, i64>) {
+            self.1.push(self.0.reading());
+        }
+        fn level_listed(&mut self) {
+            self.1.push(self.0.reading());
+        }
+    }
+    let mut reads = Reads(mon.handle(), Vec::new());
+    mon.handle().rescan(&root);
+    mon.step(&mut reads);
+    // (all but the last: that is when it is over)
+    assert_eq!(reads.1.pop(), Some(false));
+    assert!(
+        reads.1.len() >= 4 && reads.1.iter().all(|r| *r),
+        "{:?}",
+        reads.1
+    );
     let mut hooks = Told::default();
     mon.handle().rescan(&root);
     mon.step(&mut hooks);
@@ -1064,9 +1087,11 @@ fn every_level_of_a_subtree_that_is_listed_again_is_told_at_once() {
     assert!(levels >= 4, "{:?}", hooks.0);
     for (i, what) in hooks.0.iter().enumerate() {
         if *what == "remapped" {
-            assert_eq!(hooks.0.get(i + 1), Some(&"applied"), "{:?}", hooks.0);
+            assert_eq!(hooks.0.get(i + 1), Some(&"level"), "{:?}", hooks.0);
         }
     }
+    // (the sizes at the end)
+    assert_eq!(hooks.0.iter().filter(|x| **x == "applied").count(), 1);
     assert!(same_as_disk(s.store(), &[&root]));
 }
 

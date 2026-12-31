@@ -179,6 +179,12 @@ pub trait MonitorHooks {
     /// after every change of ids ([`MonitorHooks::remapped`], [`MonitorHooks::compacted`]), with
     /// an empty map when no size changed: what is on screen still names the old ones.
     fn applied(&mut self, _flashes: &HashMap<NodeId, i64>) {}
+    /// A level of a subtree that is listed again is through, there is more below it, and of a whole
+    /// drive that takes minutes. A view that shows what has moved ([`MonitorHooks::remapped`]) has no
+    /// picture now and needs another; the others keep theirs, their sizes come at the end ([`applied`]).
+    ///
+    /// [`applied`]: MonitorHooks::applied
+    fn level_listed(&mut self) {}
     /// A root's volume was read again and its free or used space changed.
     fn volumes_changed(&mut self, _roots: &[RootInfo]) {}
     /// A line for the log panel (events topic "monitor").
@@ -279,6 +285,7 @@ struct Inbox {
 pub struct MonitorHandle {
     inbox: Arc<Inbox>,
     stop: Arc<AtomicBool>,
+    reading: Arc<AtomicBool>,
 }
 
 impl MonitorHandle {
@@ -325,6 +332,12 @@ impl MonitorHandle {
     pub fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }
+
+    /// A subtree is being listed again now (F5, or too many changes at once): of a whole drive that
+    /// takes minutes.
+    pub fn reading(&self) -> bool {
+        self.reading.load(Ordering::SeqCst)
+    }
 }
 
 impl Inbox {
@@ -354,6 +367,8 @@ pub struct ScanMonitor {
     watchers: Vec<(PathBuf, Box<dyn Watcher>)>,
     inbox: Arc<Inbox>,
     stop: Arc<AtomicBool>,
+    /// see [`MonitorHandle::reading`]
+    reading: Arc<AtomicBool>,
     /// folders whose children still wait in the scan's queue
     deferred: HashSet<PathBuf>,
     /// subtrees to list again once quiet (or overdue: `dirty_at`)
@@ -517,6 +532,7 @@ impl ScanMonitor {
                 woken: Mutex::new(false),
             }),
             stop: Arc::new(AtomicBool::new(false)),
+            reading: Arc::new(AtomicBool::new(false)),
             deferred: HashSet::new(),
             trees: HashSet::new(),
             dirty_at: None,
@@ -674,6 +690,7 @@ impl ScanMonitor {
         MonitorHandle {
             inbox: self.inbox.clone(),
             stop: self.stop.clone(),
+            reading: self.reading.clone(),
         }
     }
 
@@ -1072,16 +1089,14 @@ impl ScanMonitor {
             }
         }
         let mut moved = false;
+        self.reading.store(rescan, Ordering::SeqCst);
         while !targets.is_empty() {
             let applied = self.relist(&targets, hooks, running);
             moved |= applied.moved;
+            flashes.extend(applied.flashes);
             changes += applied.changes;
-            if rescan && (applied.moved || !applied.flashes.is_empty()) {
-                // a level at a time, and a whole drive takes minutes: the pictures were dropped with the
-                // rows they were of, and nothing is found in a view till it is drawn again
-                hooks.applied(&applied.flashes);
-            } else {
-                flashes.extend(applied.flashes);
+            if rescan && applied.moved {
+                hooks.level_listed();
             }
             self.hand_over(&applied.readable); // before their new subfolders (the next feed)
             self.scan_new(&applied.pending, running);
@@ -1096,6 +1111,7 @@ impl ScanMonitor {
                 }
             }
         }
+        self.reading.store(false, Ordering::SeqCst);
         if !running {
             // a new name of a file that counts already flashes by 0, not by its size
             for (id, d) in self.settle_links() {

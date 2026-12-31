@@ -4,7 +4,7 @@
 export const PROTOCOL_VERSION = "1.1";
 export const SUBPROTOCOL = "spaceknife.v1";
 export const WS_PATH = "/v1";
-export const SCHEMA_HASH = "4a33fdd40751377f";
+export const SCHEMA_HASH = "fc7b69f575705233";
 
 export interface AgeCond {
   end: number;
@@ -1939,6 +1939,8 @@ export interface PluginHover {
   nodes: number[];
   /** So many of the places are not in the folder that the picture shows, or not in the scan */
   outside: number;
+  /** Why it is late: folders where much has changed are being read again */
+  reading: boolean;
   seen: number;
   /** The block of the free space (`free`) or of the unknown (`unknown`); "" for neither */
   special: string;

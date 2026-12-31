@@ -136,6 +136,12 @@ impl MonitorHooks for ServerHooks {
         self.publish = true;
     }
 
+    fn level_listed(&mut self) {
+        if let Some(server) = self.server.upgrade() {
+            server.views.redraw_lost(&server, &self.scan_id);
+        }
+    }
+
     fn volumes_changed(&mut self, roots: &[RootInfo]) {
         let (Some(server), Some(h)) = (self.server.upgrade(), self.scan.upgrade()) else {
             return;
@@ -367,6 +373,15 @@ impl MonitorManager {
             return Some(s);
         }
         Some(m.status.lock().clone())
+    }
+
+    /// Folders of the scan are being listed again with all that is below them
+    /// ([`MonitorHandle::reading`]).
+    pub fn reading(&self, scan_id: &str) -> bool {
+        let of = |map: &Mutex<HashMap<String, Arc<Mon>>>| {
+            map.lock().get(scan_id).is_some_and(|m| m.handle.reading())
+        };
+        of(&self.monitors) || of(&self.passive)
     }
 
     /// The scan's last folders get their watches now.

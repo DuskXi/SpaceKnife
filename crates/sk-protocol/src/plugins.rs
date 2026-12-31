@@ -853,6 +853,9 @@ pub struct PluginHover {
     /// user is told (the page isn't: for it that is as when they are busy)
     #[serde(default)]
     pub late: bool,
+    /// Why it is late: folders where much has changed are being read again
+    #[serde(default)]
+    pub reading: bool,
     /// What is lit already, in a picture that was drawn anew: the page did not say it again
     #[serde(default)]
     pub again: bool,

@@ -364,7 +364,7 @@ async fn look(host: Arc<ViewHost>, ask: Ask, drawn: &AtomicU64) -> Option<Look> 
     let (h, of) = (host.clone(), Meaning::of(&ask));
     let of2 = of.clone();
     let look = move || {
-        let v = h.view.lock();
+        let v = h.settled();
         let f = v.last.as_ref()?;
         let found = of2.and_then(|of| {
             let known = h.lights.known.lock();
@@ -398,7 +398,7 @@ async fn look(host: Arc<ViewHost>, ask: Ask, drawn: &AtomicU64) -> Option<Look> 
     };
 
     let find = move || {
-        let v = host.view.lock();
+        let v = host.settled();
         let nodes = ctx.store.read();
         // (drawn again meanwhile: fine, while the numbers mean what they did, there and in the tree)
         let same = |g: u64| g == generation && ctx.store.generation() == generation;

@@ -253,6 +253,7 @@ fn lit_now(view_id: &str, f: Found, special: Special, color: &str) -> Option<Plu
         generation: f.generation,
         finding: false,
         late: false,
+        reading: false,
         again: false,
         nodes: lit.nodes,
         inside: f.inside,
@@ -295,7 +296,7 @@ async fn light(
 ) -> CallResult {
     let newest = || *view.hovers.newest.borrow() == mine;
     let tell = |h| view.hovers.if_newest(mine, || tell(server, view, h));
-    let view_id = host.id.clone();
+    let (view_id, scan_id) = (host.id.clone(), host.scan_id.clone());
     let until = Instant::now() + LASTS;
     let redrawn = host.redrawn.subscribe();
     let slow = |generation| {
@@ -321,6 +322,7 @@ async fn light(
         let late = PluginHover {
             view_id: view_id.clone(),
             late: true,
+            reading: server.monitors.reading(&scan_id),
             ..PluginHover::default()
         };
         tell(Some(late));

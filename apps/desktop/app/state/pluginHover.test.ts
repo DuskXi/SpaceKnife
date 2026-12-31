@@ -65,6 +65,8 @@ describe("what the pointer is on in a plugin", () => {
     expect(await hover({ late: true, generation: 0 })).toBeUndefined();
     expect(hint()).toMatchObject({ nodes: [], inside: [] });
     expect(hint()!.says).toBe("插件「A」指着的，图上一时找不到：图还没跟上刚才的变化，过一会儿再指一次");
+    await hover({ late: true, reading: true });
+    expect(hint()!.says).toBe("插件「A」指着的，图上一时找不到：SpaceKnife 正在重读磁盘，过一会儿再指一次");
     user("pointermove");
     pointerAway();
     expect(hint()).toBeUndefined();

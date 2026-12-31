@@ -339,6 +339,20 @@ pub struct Frame {
     pub taken: Vec<NodeId>,
 }
 
+impl Frame {
+    /// Everything in it has the id that it was drawn with, by what `new_id` says of the old ones.
+    fn still_is(&self, new_id: &dyn Fn(NodeId) -> Option<NodeId>) -> bool {
+        let same = |n: NodeId| new_id(n) == Some(n);
+        let rows = self.draw.node.iter().filter(|n| **n > 0);
+        let above = self.breadcrumb.iter().map(|b| b.0);
+        rows.map(|n| *n as NodeId)
+            .chain(above.filter(|k| *k > 0 && *k < KEY_SMALL))
+            .chain(self.taken.iter().copied())
+            .chain(self.draw.members.values().flatten().copied())
+            .all(same)
+    }
+}
+
 /// Python's `searchsorted(TONE_LIMITS, age, side="right")`; unknown times are the oldest.
 #[inline]
 pub fn band(now: i64, mtime: u32) -> u8 {
@@ -628,7 +642,9 @@ impl View {
             }
         }
         self.hues.remap(new_id);
-        self.last = None;
+        // (a drive that is listed again gets new rows level by level, for minutes, and only the upper
+        // ones are in the picture)
+        self.last = self.last.take().filter(|f| f.still_is(new_id));
     }
 
     /// Blocks to flash in the next frame: node -> change of its allocation (UI-TM-43).

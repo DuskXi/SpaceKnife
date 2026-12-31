@@ -6860,6 +6860,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "reading": {
+          "default": false,
+          "description": "Why it is late: folders where much has changed are being read again",
+          "type": "boolean"
+        },
         "seen": {
           "default": 0,
           "format": "int64",

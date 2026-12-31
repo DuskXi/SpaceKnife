@@ -4073,6 +4073,21 @@ async fn pointing_while_a_drive_is_listed_again() {
         let lit = p.c.ok("view.lit", row).await;
         assert_eq!(lit["nodes"], json!([node("b")]), "{lit}");
     }
+    // what is listed again below all that is drawn changes nothing in the picture: it isn't drawn again
+    let host = server.views.lookup(view.as_str().unwrap()).unwrap();
+    let flat = json!({"view_id": view, "settings": {"detail": 1}});
+    p.c.ok("view.set", flat).await;
+    let drawn = || host.seq.load(std::sync::atomic::Ordering::SeqCst);
+    let (before, below) = (drawn(), node("b/c/three.mp4"));
+    list_again(&server, &h, node("b/c"), true);
+    assert_ne!(node("b/c/three.mp4"), below);
+    server.views.redraw_lost(&server, &h.id);
+    let row = json!({"view_id": view, "paths": [tmp.path().join("b")]});
+    let lit = p.c.ok("view.lit", row).await;
+    assert_eq!(lit["nodes"], json!([node("b")]), "{lit}");
+    assert_eq!(drawn(), before, "it was drawn again for nothing");
+    let deep = json!({"view_id": view, "settings": {"detail": 5}});
+    p.c.ok("view.set", deep).await;
     let paths = json!({"scan_id": id, "paths": [tmp.path().join("b")]});
     let filter = json!({"scan_id": id, "filter": "*.mp4"});
     for (what, told) in [
@@ -4130,5 +4145,27 @@ async fn pointing_while_a_drive_is_listed_again() {
     }
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     busy.join().unwrap();
+    // no picture comes: the user is told, the page only hears what it hears when they are busy
+    assert_eq!(p.call("view.hover", Value::Null).await, Ok(Value::Null));
+    let host = p.server().views.lookup(view.as_str().unwrap()).unwrap();
+    let held = host.lock.lock().await;
+    list_again(p.server(), &h, node(""), true);
+    p.c.drain_events().await;
+    let what = json!({"scan_id": id, "paths": [tmp.path().join("b")]});
+    let call = p.begin("view.hover", what);
+    let q = loop {
+        let q = asked(&p.c, "hover").await;
+        if q["hover"]["view_id"] != "" {
+            break q;
+        }
+    };
+    assert_eq!(q["hover"]["finding"], true, "{q}");
+    let q = asked(&p.c, "hover").await;
+    let h = &q["hover"];
+    assert_eq!((&h["late"], &h["reading"]), (&json!(true), &json!(false)));
+    assert_eq!(h["view_id"], view);
+    let r = p.over(call).await.1.unwrap();
+    assert_eq!(r, json!({"shown": 0, "why": "not_now"}));
+    drop(held);
     p.end().await;
 }
